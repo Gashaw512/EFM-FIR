@@ -1,0 +1,55 @@
+import pytest
+
+from app.core.permissions import ROLE_PERMISSIONS
+
+# (method, path) -> roles that must be allowed (all others must get 403)
+ADMIN = {"admin"}
+INCIDENT_VIEWERS = {"manager", "supervisor", "officer", "readonly"}
+ENDPOINTS = [
+    ("GET", "/api/users", ADMIN),
+    ("GET", "/api/users/roles", ADMIN),
+    ("GET", "/api/dashboard/summary", INCIDENT_VIEWERS),
+    ("GET", "/api/dashboard/charts", INCIDENT_VIEWERS),
+    ("GET", "/api/dashboard/recent-incidents", INCIDENT_VIEWERS),
+    ("GET", "/api/reference/fraud-types", INCIDENT_VIEWERS),
+    ("GET", "/api/reference/statuses", INCIDENT_VIEWERS),
+]
+ALL = {"admin", "manager", "supervisor", "officer", "readonly"}
+
+
+@pytest.mark.parametrize("method,path,allowed", ENDPOINTS)
+def test_endpoint_authorization_matrix(client, actors, method, path, allowed):
+    assert client.request(method, path).status_code == 401  # anonymous
+    for key in ALL:
+        res = client.request(method, path, headers=actors["headers"][key])
+        expected = 200 if key in allowed else 403
+        assert res.status_code == expected, f"{key} on {path}: {res.status_code}"
+
+
+def test_permissions_reported_by_me_match_catalog(client, actors):
+    role_of = {"admin": "System Administrator", "manager": "EFM Manager", "supervisor": "EFM Supervisor",
+               "officer": "EFM Officer", "readonly": "Read-Only EFM User"}
+    for key, role in role_of.items():
+        me = client.get("/api/auth/me", headers=actors["headers"][key]).json()
+        assert set(me["permissions"]) == set(ROLE_PERMISSIONS[role])
+
+
+def test_only_expected_roles_hold_sensitive_permissions():
+    holders = lambda p: {r for r, perms in ROLE_PERMISSIONS.items() if p in perms}  # noqa: E731
+    assert holders("user.manage") == {"System Administrator"}
+    assert holders("audit.view") == {"System Administrator"}
+    assert holders("incident.create") == {"EFM Officer"}
+    assert holders("export.records") == {"EFM Manager"}
+    assert "Read-Only EFM User" not in holders("incident.edit") | holders("incident.review") | holders("incident.create")
+
+
+def test_rbac_sync_is_idempotent(db):
+    from sqlalchemy import func, select
+
+    from app.models import RolePermission
+    from app.services.rbac import sync_rbac
+
+    before = db.scalar(select(func.count()).select_from(RolePermission))
+    sync_rbac(db)
+    db.commit()
+    assert db.scalar(select(func.count()).select_from(RolePermission)) == before
