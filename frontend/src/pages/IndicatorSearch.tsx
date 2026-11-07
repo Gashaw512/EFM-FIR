@@ -1,0 +1,48 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+
+import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, buttonPrimary } from "../components/ui";
+import { api, errorMessage } from "../lib/api";
+import { useAuth } from "../lib/auth";
+
+const TYPES = ["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"] as const;
+interface Result { found: boolean; indicator_type: string; value: string | null; incident_count: number; incident_refs: string[]; first_observed_date: string | null; last_observed_date: string | null; entities: { entity_ref: string; entity_type: string }[]; victims: string[]; related_indicators: { id: string; indicator_type: string; value: string }[]; financial_exposure_by_currency: { currency: string; total_exposure: string }[] }
+interface Ref { id: string; incident_ref?: string; entity_ref?: string; victim_ref?: string }
+
+export default function IndicatorSearch() {
+  const { can } = useAuth();
+  const [type, setType] = useState<(typeof TYPES)[number]>("Bank Account");
+  const [value, setValue] = useState("");
+  const [result, setResult] = useState<Result | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createType, setCreateType] = useState<(typeof TYPES)[number]>("Bank Account");
+  const [createValue, setCreateValue] = useState("");
+  const [incidentId, setIncidentId] = useState("");
+  const [entityId, setEntityId] = useState("");
+  const [victimId, setVictimId] = useState("");
+  const [role, setRole] = useState("");
+  const [error, setError] = useState("");
+  const incidents = useQuery({ queryKey: ["incident-options"], enabled: createOpen,
+    queryFn: async () => (await api.get<{ items: Ref[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
+  const entities = useQuery({ queryKey: ["entity-options"], enabled: createOpen,
+    queryFn: async () => (await api.get<{ items: Ref[] }>("/entities", { params: { page: 1, page_size: 100 } })).data.items });
+  const victims = useQuery({ queryKey: ["victim-options"], enabled: createOpen && can("victim.search"),
+    queryFn: async () => (await api.get<{ items: Ref[] }>("/victims", { params: { page: 1, page_size: 100 } })).data.items });
+  const search = useMutation({ mutationFn: async () => (await api.post<Result>("/indicators/search", { indicator_type: type, value })).data,
+    onSuccess: (data) => { setError(""); setResult(data); }, onError: (e) => setError(errorMessage(e)) });
+  const create = useMutation({ mutationFn: async () => api.post("/indicators", {
+      indicator_type: createType, value: createValue, incident_ids: incidentId ? [incidentId] : [],
+      entity_ids: entityId ? [entityId] : [], victim_ids: victimId ? [victimId] : [], role: role || null,
+    }), onSuccess: () => { setError(""); setCreateOpen(false); setCreateValue(""); setIncidentId(""); setEntityId(""); setVictimId(""); },
+    onError: (e) => setError(errorMessage(e)) });
+  const submitSearch = (e: FormEvent) => { e.preventDefault(); if (!value.trim()) return; search.mutate(); };
+
+  return <div className="space-y-5">
+    <PageHeader title="Fraud Indicators" description="Exact-match historical retrieval only. This registry does not block, score or monitor transactions." actions={can("indicator.create") ? <button className={buttonPrimary} onClick={() => setCreateOpen((x) => !x)}>Register indicator</button> : undefined} />
+    {error && <ErrorState message={error} />}
+    {createOpen && <Card title="Register historical indicator"><form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Indicator type<select className={inputClass} value={createType} onChange={(e) => setCreateType(e.target.value as (typeof TYPES)[number])}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Indicator value<input required className={inputClass} value={createValue} onChange={(e) => setCreateValue(e.target.value)} /></label><label className="text-sm">Related incident<select className={inputClass} value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">No direct incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select></label><label className="text-sm">Associated entity<select className={inputClass} value={entityId} onChange={(e) => setEntityId(e.target.value)}><option value="">None</option>{entities.data?.map((x) => <option key={x.id} value={x.id}>{x.entity_ref}</option>)}</select></label>{can("victim.search") && <label className="text-sm">Associated victim<select className={inputClass} value={victimId} onChange={(e) => setVictimId(e.target.value)}><option value="">None</option>{victims.data?.map((x) => <option key={x.id} value={x.id}>{x.victim_ref}</option>)}</select></label>}<label className="text-sm">Relationship note<input maxLength={100} className={inputClass} value={role} onChange={(e) => setRole(e.target.value)} /></label><div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save indicator</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div></form></Card>}
+    <Card title="Historical indicator search"><form onSubmit={submitSearch} className="grid gap-3 sm:grid-cols-[220px_1fr_auto]"><label className="text-sm">Indicator type<select className={inputClass} value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact value<input required className={inputClass} autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} /></label><button className={`${buttonPrimary} self-end`} disabled={search.isPending}>{search.isPending ? "Searching" : "Search history"}</button></form></Card>
+    {search.isPending && <LoadingState label="Searching protected historical indicators" />}
+    {result && (result.found ? <div className="grid gap-4 xl:grid-cols-2"><Card title="Historical indicator"><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="text-xs text-ink-muted">Type</dt><dd>{result.indicator_type}</dd></div><div><dt className="text-xs text-ink-muted">Value</dt><dd className="break-all">{result.value ?? "Restricted"}</dd></div><div><dt className="text-xs text-ink-muted">Associated incidents</dt><dd>{result.incident_count}</dd></div><div><dt className="text-xs text-ink-muted">First / last observed</dt><dd>{result.first_observed_date ?? "—"} / {result.last_observed_date ?? "—"}</dd></div></dl><h3 className="mt-4 text-sm font-semibold">Related incidents</h3>{result.incident_refs.length ? <ul className="mt-2 list-inside list-disc text-sm">{result.incident_refs.map((ref) => <li key={ref}>{ref}</li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}<h3 className="mt-4 text-sm font-semibold">Associated entities</h3>{result.entities.length ? <ul className="mt-2 list-inside list-disc text-sm">{result.entities.map((entity) => <li key={entity.entity_ref}>{entity.entity_ref} · {entity.entity_type}</li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No entity profiles are linked.</p>}<h3 className="mt-4 text-sm font-semibold">Associated victims</h3>{result.victims.length ? <ul className="mt-2 list-inside list-disc text-sm">{result.victims.map((ref) => <li key={ref}>{ref}</li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No victim profiles are linked or accessible.</p>}</Card><div className="space-y-4"><Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency} className="flex justify-between py-2"><span>{x.currency}</span><span>{x.total_exposure}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card><Card title="Related indicators">{result.related_indicators.length ? <ul className="divide-y divide-line">{result.related_indicators.map((x) => <li key={x.id} className="py-2 text-sm"><span className="font-medium">{x.indicator_type}</span><span className="ml-2 text-ink-muted">{x.value}</span></li>)}</ul> : <EmptyState title="No related indicators" description="Related values appear when they are registered against the same records." />}</Card></div></div> : <EmptyState title="No historical match" description="No exact-match indicator has been recorded for this value." />)}
+  </div>;
+}

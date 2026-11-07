@@ -89,6 +89,15 @@ def test_registration_remains_available_before_optional_reference_values_are_con
     assert response.json()["channel"] is None
 
 
+def test_registering_officer_can_submit_saved_draft_and_submission_is_audited(client, actors, db):
+    category, subtype = _reference_pair(db)
+    saved = _create(client, actors["headers"]["officer"], category, subtype, action="save")
+    submitted = client.post(f"/api/incidents/{saved['id']}/submit", headers=actors["headers"]["officer"])
+    assert submitted.status_code == 200 and submitted.json()["status"] == "Submitted"
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "INCIDENT_SUBMITTED"))
+    assert audit is not None and audit.user_id == actors["users"]["officer"].id
+
+
 def test_incident_registry_filters_pagination_sorting_and_details(client, actors, db):
     category, subtype = _reference_pair(db)
     other_category, other_subtype = _reference_pair(db, "Card Linkage Change", "SIM Swap")
@@ -137,6 +146,9 @@ def test_incident_updates_status_confirmation_and_audit_permissions(client, acto
 
     assert client.patch(f"/api/incidents/{incident_id}", json={"control_gap_identified": "Dual control was not applied"},
                         headers=actors["headers"]["supervisor"]).status_code == 200
+    currency_only = client.patch(f"/api/incidents/{incident_id}", json={"currency": "USD"},
+                                 headers=actors["headers"]["supervisor"])
+    assert currency_only.status_code == 422
     updated = client.patch(
         f"/api/incidents/{incident_id}",
         json={"financial_loss": "800.00", "amount_recovered": "200.00", "currency": "USD"},
@@ -147,6 +159,17 @@ def test_incident_updates_status_confirmation_and_audit_permissions(client, acto
     assert updated.json()["control_gap_identified"] == "Dual control was not applied"
 
     review_status = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Under Review"))
+    submitted = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Submitted"))
+    invalid_jump = client.post(
+        f"/api/incidents/{incident_id}/status", json={"status_id": str(review_status.id), "reason": "Skip submission"},
+        headers=actors["headers"]["manager"],
+    )
+    assert invalid_jump.status_code == 422
+    submitted_result = client.post(
+        f"/api/incidents/{incident_id}/status", json={"status_id": str(submitted.id), "reason": "Submitted for review"},
+        headers=actors["headers"]["manager"],
+    )
+    assert submitted_result.status_code == 200
     status_change = client.post(
         f"/api/incidents/{incident_id}/status", json={"status_id": str(review_status.id), "reason": "Review started"},
         headers=actors["headers"]["manager"],
@@ -189,6 +212,48 @@ def test_incident_updates_status_confirmation_and_audit_permissions(client, acto
     }
     assert all(entry.occurred_at and entry.details for entry in confirmation_audits)
     db.refresh(db.scalar(select(Incident).where(Incident.id == incident_id)))
+
+
+def test_incident_lifecycle_end_to_end(client, actors, db):
+    category, subtype = _reference_pair(db)
+    officer = actors["headers"]["officer"]
+    manager = actors["headers"]["manager"]
+    supervisor = actors["headers"]["supervisor"]
+    saved = _create(client, officer, category, subtype, action="save", financial_loss="0.00", amount_recovered="0.00")
+    assert saved["incident_ref"] and saved["registered_by"] == actors["users"]["officer"].full_name
+    assert client.post(f"/api/incidents/{saved['id']}/submit", headers=officer).json()["status"] == "Submitted"
+
+    def status(name: str):
+        status_id = db.scalar(select(IncidentStatus.id).where(IncidentStatus.name == name))
+        response = client.post(f"/api/incidents/{saved['id']}/status", json={"status_id": str(status_id), "reason": f"Synthetic transition to {name}"}, headers=manager)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert status("Under Review")["status"] == "Under Review"
+    updated = client.patch(f"/api/incidents/{saved['id']}", json={"financial_loss": "100.00", "amount_recovered": "25.00"}, headers=supervisor)
+    assert updated.status_code == 200 and updated.json()["net_loss"] == "75.00"
+    confirmed = client.post(f"/api/incidents/{saved['id']}/confirmation", json={"is_confirmed_fraud": True, "reason": "Synthetic evidence reviewed"}, headers=manager)
+    assert confirmed.status_code == 200 and confirmed.json()["is_confirmed_fraud"] is True
+    assert status("Under Investigation")["status"] == "Under Investigation"
+    assert status("Pending Approval")["status"] == "Pending Approval"
+    assert status("Closed")["status"] == "Closed"
+    reversed_confirmation = client.post(f"/api/incidents/{saved['id']}/confirmation", json={"is_confirmed_fraud": False, "reason": "Synthetic review reversal"}, headers=manager)
+    assert reversed_confirmation.status_code == 200 and reversed_confirmation.json()["is_confirmed_fraud"] is False
+
+    detail = client.get(f"/api/incidents/{saved['id']}", headers=manager).json()
+    assert detail["status"] == "Closed" and detail["net_loss"] == "75.00" and len(detail["status_history"]) == 6
+    dashboard = client.get("/api/dashboard/summary", params={"start_date": "2026-10-12", "end_date": "2026-10-12"}, headers=manager).json()
+    assert dashboard["total_incidents"] == 1 and dashboard["closed_incidents"] == 1 and dashboard["confirmed_incidents"] == 0
+    assert dashboard["financial_totals_by_currency"][0]["outstanding_loss"] == "75.00"
+    queues = client.get("/api/dashboard/work-queues", params={"start_date": "2026-10-12", "end_date": "2026-10-12"}, headers=manager).json()
+    assert [item["incident_ref"] for item in queues["high_critical"]] == [saved["incident_ref"]]
+    assert queues["awaiting_review"] == [] and queues["requiring_follow_up"] == []
+    registry = client.get("/api/incidents", params={"search": saved["incident_ref"]}, headers=manager).json()
+    assert registry["total"] == 1 and registry["items"][0]["status"] == "Closed"
+    export = client.get("/api/reports/incidents.csv", headers=manager)
+    assert export.status_code == 200 and saved["incident_ref"] in export.text
+    actions = set(db.scalars(select(AuditLog.action)).all())
+    assert {"INCIDENT_CREATED", "INCIDENT_SUBMITTED", "INCIDENT_UPDATED", "INCIDENT_STATUS_CHANGED", "INCIDENT_CONFIRMATION_CHANGED", "INCIDENT_REGISTER_EXPORTED"}.issubset(actions)
 
 
 def test_system_administrator_has_redacted_oversight_only(client, actors, db):

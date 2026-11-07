@@ -10,6 +10,7 @@ class CurrencyTotals(BaseModel):
     financial_loss: str
     amount_recovered: str
     outstanding_loss: str
+    recovery_rate: str
 
 
 class DashboardSummary(BaseModel):
@@ -19,6 +20,13 @@ class DashboardSummary(BaseModel):
     under_investigation_incidents: int
     closed_incidents: int
     confirmed_incidents: int
+    new_incidents: int
+    open_incidents: int
+    pending_approval_incidents: int
+    rejected_incidents: int
+    high_critical_incidents: int
+    awaiting_review_incidents: int
+    requiring_follow_up_incidents: int
     financial_totals_by_currency: list[CurrencyTotals]
 
 
@@ -30,9 +38,18 @@ class CountPoint(BaseModel):
 class DashboardCharts(BaseModel):
     monthly: list[CountPoint]
     by_fraud_type: list[CountPoint]
+    by_fraud_subtype: list[CountPoint]
     by_severity: list[CountPoint]
     by_status: list[CountPoint]
     by_source: list[CountPoint]
+    by_channel: list[CountPoint]
+    monthly_financial_loss_by_currency: list["MonthlyFinancialPoint"]
+
+
+class MonthlyFinancialPoint(BaseModel):
+    month: str
+    currency: str
+    financial_loss: str
 
 
 class RecentIncident(BaseModel):
@@ -52,3 +69,9 @@ class RecentIncidentPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class DashboardWorkQueues(BaseModel):
+    high_critical: list[RecentIncident]
+    awaiting_review: list[RecentIncident]
+    requiring_follow_up: list[RecentIncident]

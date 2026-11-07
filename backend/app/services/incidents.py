@@ -1,5 +1,6 @@
 """Incident registry operations using existing incident, financial, history and audit models."""
 import re
+import json
 import uuid
 import zlib
 from datetime import date
@@ -347,6 +348,8 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     recovered = provided.get("amount_recovered", financial.recovered_amount if financial else Decimal("0.00"))
     if recovered > financial_loss:
         raise HTTPException(422, "Amount recovered cannot exceed financial loss")
+    if "currency" in provided and not {"financial_loss", "amount_recovered"}.issubset(provided):
+        raise HTTPException(422, "Changing currency requires both financial_loss and amount_recovered in the new currency")
 
     audit_fields: list[str] = []
     value_mapping = {
@@ -415,8 +418,18 @@ def change_status(
     current = db.get(IncidentStatus, incident.status_id)
     if current.id == target.id:
         raise HTTPException(422, "Incident already has this status")
-    if current.is_terminal and target.name != "Reopened":
-        raise HTTPException(422, "A closed incident must be reopened before changing its status")
+    transitions = {
+        "Draft": {"Submitted"},
+        "Submitted": {"Under Review", "Rejected"},
+        "Under Review": {"Under Investigation", "Pending Approval", "Rejected"},
+        "Under Investigation": {"Pending Approval", "Closed", "Rejected"},
+        "Pending Approval": {"Under Investigation", "Closed", "Rejected"},
+        "Closed": {"Reopened"},
+        "Rejected": {"Reopened"},
+        "Reopened": {"Under Review", "Under Investigation", "Rejected"},
+    }
+    if target.name not in transitions.get(current.name, set()):
+        raise HTTPException(422, f"Status transition from {current.name} to {target.name} is not permitted")
     incident.status_id = target.id
     incident.last_updated_by_id = actor_id
     db.add(
@@ -438,6 +451,29 @@ def change_status(
         new_value={"status": target.name},
         details=data.reason.strip(),
     )
+    db.commit()
+    return _detail(db, incident.id)
+
+
+def submit_incident(db: Session, incident_id: uuid.UUID, actor_id: uuid.UUID) -> IncidentDetail:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise _not_found()
+    if incident.registered_by_id != actor_id:
+        raise HTTPException(403, "Only the registering user may submit this draft")
+    current = db.get(IncidentStatus, incident.status_id)
+    target = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Submitted", IncidentStatus.is_active.is_(True)))
+    if target is None:
+        raise HTTPException(409, "Submitted status is not configured")
+    if current.name != "Draft":
+        raise HTTPException(422, "Only a draft incident can be submitted")
+    incident.status_id = target.id
+    incident.last_updated_by_id = actor_id
+    db.add(IncidentStatusHistory(incident_id=incident.id, from_status_id=current.id, to_status_id=target.id,
+                                  changed_by_id=actor_id, reason="Submitted by registering user"))
+    record_audit(db, user_id=actor_id, action="INCIDENT_SUBMITTED", record_type="incident",
+                 record_ref=incident.incident_ref, previous_value={"status": current.name},
+                 new_value={"status": target.name})
     db.commit()
     return _detail(db, incident.id)
 
@@ -468,11 +504,17 @@ def change_confirmation(
 
 
 def available_channels(db: Session) -> list[str]:
-    return list(
-        db.scalars(
-            select(Incident.fraud_channel)
-            .where(Incident.fraud_channel.is_not(None), Incident.fraud_channel != "")
-            .distinct()
-            .order_by(Incident.fraud_channel)
-        )
-    )
+    observed = set(db.scalars(
+        select(Incident.fraud_channel)
+        .where(Incident.fraud_channel.is_not(None), Incident.fraud_channel != "")
+        .distinct()
+    ))
+    setting = db.get(SystemSetting, "incident_channels")
+    if setting:
+        try:
+            configured = json.loads(setting.value)
+            if isinstance(configured, list) and all(isinstance(value, str) for value in configured):
+                observed.update(value for value in configured if value.strip())
+        except (TypeError, json.JSONDecodeError):
+            pass
+    return sorted(observed, key=str.casefold)

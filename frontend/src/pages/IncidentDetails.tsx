@@ -8,6 +8,14 @@ import { incidentApi, moneyText, type IncidentDetail } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const SEVERITIES = ["Low", "Medium", "High", "Critical"] as const;
+const ALLOWED_NEXT_STATUS: Record<string, string[]> = {
+  Draft: ["Submitted"], Submitted: ["Under Review", "Rejected"],
+  "Under Review": ["Under Investigation", "Pending Approval", "Rejected"],
+  "Under Investigation": ["Pending Approval", "Closed", "Rejected"],
+  "Pending Approval": ["Under Investigation", "Closed", "Rejected"],
+  Closed: ["Reopened"], Rejected: ["Reopened"],
+  Reopened: ["Under Review", "Under Investigation", "Rejected"],
+};
 type EditValues = {
   date_detected: string; channel: string; fraud_category_id: string; fraud_type_id: string; severity: string;
   brief_description: string; control_gap_identified: string; financial_loss: string; amount_recovered: string; currency: string;
@@ -24,7 +32,7 @@ function initialEdit(item: IncidentDetail): EditValues {
 
 export default function IncidentDetails() {
   const { incidentId = "" } = useParams();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["incident", incidentId], queryFn: () => incidentApi.detail(incidentId), enabled: !!incidentId });
   const categories = useQuery({ queryKey: ["incident-categories"], queryFn: incidentApi.categories });
@@ -69,6 +77,11 @@ export default function IncidentDetails() {
     onSuccess: () => { setStatusReason(""); setError(null); invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
+  const submitIncident = useMutation({
+    mutationFn: async () => api.post(`/incidents/${incidentId}/submit`),
+    onSuccess: () => { setError(null); invalidate(); },
+    onError: (reason) => setError(errorMessage(reason)),
+  });
   const confirm = useMutation({
     mutationFn: async () => api.post(`/incidents/${incidentId}/confirmation`, {
       is_confirmed_fraud: !incident?.is_confirmed_fraud, reason: confirmationReason,
@@ -102,7 +115,10 @@ export default function IncidentDetails() {
               {incident.is_confirmed_fraud ? "Confirmed by review" : "Not confirmed"}
             </span>
           </div>
-          {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand/90">Edit incident</button>}
+          <div className="flex gap-2">
+            {can("incident.create") && incident.status === "Draft" && incident.registered_by === user?.full_name && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
+            {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
+          </div>
         </div>
 
         {editing && form ? (
@@ -158,7 +174,7 @@ export default function IncidentDetails() {
             <h2 className="text-sm font-semibold text-ink-strong">Change status</h2>
             <p className="mt-1 text-xs text-ink-muted">Status changes are recorded with the reviewer and reason.</p>
             <div className="mt-3 space-y-3">
-              <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => item.name !== incident.status).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+              <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => ALLOWED_NEXT_STATUS[incident.status]?.includes(item.name)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
               <textarea aria-label="Status change reason" value={statusReason} onChange={(event) => setStatusReason(event.target.value)} maxLength={1000} placeholder="Reason" className={inputClass} />
               <button type="button" disabled={!nextStatus || !statusReason.trim() || changeStatus.isPending} onClick={() => changeStatus.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Update status</button>
             </div>

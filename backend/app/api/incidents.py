@@ -90,6 +90,15 @@ def update(
     return svc.update_incident(db, incident_id, body, ctx.user.id)
 
 
+@router.post("/{incident_id}/submit", response_model=IncidentDetail)
+def submit(
+    incident_id: uuid.UUID,
+    ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
+    db: Session = Depends(get_db),
+) -> IncidentDetail:
+    return svc.submit_incident(db, incident_id, ctx.user.id)
+
+
 @router.post("/{incident_id}/status", response_model=IncidentDetail)
 def change_status(
     incident_id: uuid.UUID,

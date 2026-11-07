@@ -1,37 +1,53 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import Layout from "./components/Layout";
 import { NAV_ITEMS } from "./components/navigation";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { useAuth } from "./lib/auth";
-import AdminUsers from "./pages/AdminUsers";
-import Dashboard from "./pages/Dashboard";
-import IncidentDetails from "./pages/IncidentDetails";
-import IncidentRegistry from "./pages/IncidentRegistry";
-import Login from "./pages/Login";
-import Placeholder from "./pages/Placeholder";
-import RegisterIncident from "./pages/RegisterIncident";
-import SystemStatus from "./pages/SystemStatus";
+import { LoadingState } from "./components/ui";
 import Unauthorized from "./pages/Unauthorized";
+const AdminUsers = lazy(() => import("./pages/AdminUsers"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const IncidentDetails = lazy(() => import("./pages/IncidentDetails"));
+const IncidentRegistry = lazy(() => import("./pages/IncidentRegistry"));
+const Login = lazy(() => import("./pages/Login"));
+const RegisterIncident = lazy(() => import("./pages/RegisterIncident"));
+const Reports = lazy(() => import("./pages/Reports"));
+const ReferenceData = lazy(() => import("./pages/ReferenceData"));
+const AuditTrail = lazy(() => import("./pages/AuditTrail"));
+const EntityRegistry = lazy(() => import("./pages/EntityRegistry"));
+const VictimRegistry = lazy(() => import("./pages/VictimRegistry"));
+const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
+const SystemStatus = lazy(() => import("./pages/SystemStatus"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
 function Home() {
   const { can } = useAuth();
   if (can("incident.view") || can("incident.oversight.view")) return <Dashboard />;
-  const first = NAV_ITEMS.find((n) => n.permission ? can(n.permission) : n.anyPermissions?.some(can));
+  const first = NAV_ITEMS.find((n) => n.permission ? can(n.permission) : n.anyPermissions ? n.anyPermissions.some(can) : true);
   return first ? <Navigate to={first.path} replace /> : <Unauthorized />;
 }
 
-const STUB_ROUTES = NAV_ITEMS.filter((n) => !["/", "/admin", "/incidents"].includes(n.path));
-
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={<LoadingState label="Loading page" />}><Routes>
       <Route path="/login" element={<Login />} />
       <Route element={<ProtectedRoute />}>
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="status" element={<SystemStatus />} />
+          <Route element={<ProtectedRoute permission="entity.view" />}>
+            <Route path="entities" element={<EntityRegistry />} />
+            <Route path="entities/:entityId" element={<EntityRegistry />} />
+          </Route>
+          <Route element={<ProtectedRoute anyPermissions={["victim.view", "victim.search"]} />}>
+            <Route path="victims" element={<VictimRegistry />} />
+            <Route path="victims/:victimId" element={<VictimRegistry />} />
+          </Route>
+          <Route element={<ProtectedRoute permission="indicator.search" />}>
+            <Route path="indicators" element={<IndicatorSearch />} />
+          </Route>
           <Route path="incidents" element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view"]} />}>
             <Route index element={<IncidentRegistry />} />
             <Route path="new" element={<ProtectedRoute permission="incident.create" />}>
@@ -42,14 +58,18 @@ export default function App() {
           <Route element={<ProtectedRoute permission="user.manage" />}>
             <Route path="admin" element={<AdminUsers />} />
           </Route>
-          {STUB_ROUTES.map((n) => (
-            <Route key={n.path} element={<ProtectedRoute permission={n.permission} />}>
-              <Route path={`${n.path.slice(1)}/*`} element={<Placeholder />} />
-            </Route>
-          ))}
-          <Route path="*" element={<Placeholder />} />
+          <Route element={<ProtectedRoute permission="report.view" />}>
+            <Route path="reports" element={<Reports />} />
+          </Route>
+          <Route element={<ProtectedRoute permission="reference.manage" />}>
+            <Route path="references" element={<ReferenceData />} />
+          </Route>
+          <Route element={<ProtectedRoute permission="audit.view" />}>
+            <Route path="audit" element={<AuditTrail />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Route>
-    </Routes>
+    </Routes></Suspense>
   );
 }

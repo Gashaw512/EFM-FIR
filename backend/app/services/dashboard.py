@@ -5,11 +5,11 @@ from datetime import date
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.models import AppUser, FinancialImpact, FraudType, Incident, IncidentSource, IncidentStatus
-from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, RecentIncident, RecentIncidentPage
+from app.models import AppUser, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, InvestigationNote
+from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, RecentIncident, RecentIncidentPage
 
 
-def _conditions(start: date | None, end: date | None, fraud_type_id: uuid.UUID | None, status_id: uuid.UUID | None) -> list:
+def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None) -> list:
     conds = []
     detected = func.coalesce(Incident.date_detected, Incident.incident_date)
     if start:
@@ -20,6 +20,16 @@ def _conditions(start: date | None, end: date | None, fraud_type_id: uuid.UUID |
         conds.append(Incident.fraud_type_id == fraud_type_id)
     if status_id:
         conds.append(Incident.status_id == status_id)
+    if channel:
+        conds.append(Incident.fraud_channel == channel)
+    if severity:
+        conds.append(Incident.severity == severity)
+    if branch_id:
+        conds.append(Incident.branch_id == branch_id)
+    if subtype_id:
+        conds.append(Incident.fraud_subtype_id == subtype_id)
+    if incident_ids is not None:
+        conds.append(Incident.id.in_(incident_ids))
     return conds
 
 
@@ -60,10 +70,14 @@ def summary(db: Session, **filters) -> DashboardSummary:
             financial_loss=format(loss, ".2f"),
             amount_recovered=format(recovered, ".2f"),
             outstanding_loss=format(outstanding, ".2f"),
+            recovery_rate=format((recovered * 100 / loss) if loss else 0, ".2f"),
         )
         for currency, exposure, loss, recovered, outstanding in db.execute(fin)
     ]
 
+    follow_up = db.scalar(_apply(select(func.count(func.distinct(InvestigationNote.incident_id))).join(Incident, Incident.id == InvestigationNote.incident_id).where(InvestigationNote.follow_up_date <= date.today()), conds)) or 0
+    open_count = db.scalar(_apply(select(func.count(Incident.id)).join(IncidentStatus, IncidentStatus.id == Incident.status_id).where(IncidentStatus.is_terminal.is_(False)), conds)) or 0
+    high_critical = db.scalar(_apply(select(func.count(Incident.id)).where(Incident.severity.in_(["High", "Critical"])), conds)) or 0
     return DashboardSummary(
         total_incidents=sum(counts.values()),
         submitted_incidents=counts.get("Submitted", 0),
@@ -71,6 +85,13 @@ def summary(db: Session, **filters) -> DashboardSummary:
         under_investigation_incidents=counts.get("Under Investigation", 0),
         closed_incidents=counts.get("Closed", 0),
         confirmed_incidents=confirmed,
+        new_incidents=counts.get("Submitted", 0),
+        open_incidents=open_count,
+        pending_approval_incidents=counts.get("Pending Approval", 0),
+        rejected_incidents=counts.get("Rejected", 0),
+        high_critical_incidents=high_critical,
+        awaiting_review_incidents=counts.get("Submitted", 0) + counts.get("Pending Approval", 0),
+        requiring_follow_up_incidents=follow_up,
         financial_totals_by_currency=money,
     )
 
@@ -84,6 +105,12 @@ def charts(db: Session, **filters) -> DashboardCharts:
     by_type = db.execute(_apply(
         select(FraudType.name, func.count(Incident.id)).join(FraudType, FraudType.id == Incident.fraud_type_id)
         .group_by(FraudType.name).order_by(func.count(Incident.id).desc(), FraudType.name), conds)).all()
+    subtype_label = func.coalesce(FraudSubtype.name, "Not specified")
+    by_subtype = db.execute(_apply(
+        select(subtype_label, func.count(Incident.id)).select_from(Incident)
+        .outerjoin(FraudSubtype, FraudSubtype.id == Incident.fraud_subtype_id)
+        .group_by(subtype_label).order_by(func.count(Incident.id).desc(), subtype_label), conds
+    )).all()
     severity_label = func.coalesce(Incident.severity, "Not specified")
     by_severity = db.execute(_apply(
         select(severity_label, func.count(Incident.id)).group_by(severity_label)
@@ -97,14 +124,24 @@ def charts(db: Session, **filters) -> DashboardCharts:
         select(source_label, func.count(Incident.id)).select_from(Incident)
         .outerjoin(IncidentSource, IncidentSource.id == Incident.source_id)
         .group_by(source_label).order_by(func.count(Incident.id).desc(), source_label), conds)).all()
+    channel_label = func.coalesce(Incident.fraud_channel, "Not specified")
+    by_channel = db.execute(_apply(select(channel_label, func.count(Incident.id)).group_by(channel_label).order_by(func.count(Incident.id).desc(), channel_label), conds)).all()
+    month_fin = db.execute(_apply(
+        select(month, FinancialImpact.currency, func.sum(FinancialImpact.actual_loss))
+        .select_from(Incident).join(FinancialImpact, FinancialImpact.incident_id == Incident.id)
+        .group_by(month, FinancialImpact.currency).order_by(month, FinancialImpact.currency), conds
+    )).all()
 
     pts = lambda rows: [CountPoint(label=label, count=n) for label, n in rows]  # noqa: E731
     return DashboardCharts(
         monthly=pts(monthly),
         by_fraud_type=pts(by_type),
+        by_fraud_subtype=pts(by_subtype),
         by_severity=pts(by_severity),
         by_status=pts(by_status),
         by_source=pts(by_source),
+        by_channel=pts(by_channel),
+        monthly_financial_loss_by_currency=[MonthlyFinancialPoint(month=m, currency=c, financial_loss=format(v or 0, ".2f")) for m, c, v in month_fin],
     )
 
 
@@ -132,3 +169,24 @@ def recent_incidents(db: Session, *, page: int, page_size: int, **filters) -> Re
         for r in rows
     ]
     return RecentIncidentPage(items=items, total=total, page=page, page_size=page_size)
+
+
+def work_queues(db: Session, **filters):
+    severity_filter = filters.get("severity")
+    high = recent_incidents(db, page=1, page_size=5, **{**filters, "severity": "High"}).items if severity_filter in (None, "High") else []
+    critical = recent_incidents(db, page=1, page_size=5, **{**filters, "severity": "Critical"}).items if severity_filter in (None, "Critical") else []
+    high_critical = sorted({item.id: item for item in high + critical}.values(), key=lambda x: (x.date_detected, x.incident_ref), reverse=True)[:8]
+    review_ids = list(db.scalars(select(IncidentStatus.id).where(IncidentStatus.name.in_(["Submitted", "Pending Approval"]), IncidentStatus.is_active.is_(True))))
+    awaiting = []
+    status_filter = filters.get("status_id")
+    for status_id in review_ids:
+        if status_filter and status_filter != status_id:
+            continue
+        awaiting.extend(recent_incidents(db, page=1, page_size=5, **{**filters, "status_id": status_id}).items)
+    awaiting = sorted({item.id: item for item in awaiting}.values(), key=lambda x: (x.date_detected, x.incident_ref), reverse=True)[:8]
+    due_ids = list(db.scalars(_apply(
+        select(Incident.id).distinct().join(InvestigationNote, InvestigationNote.incident_id == Incident.id)
+        .where(InvestigationNote.follow_up_date <= date.today()), _conditions(**filters)
+    )))
+    due = recent_incidents(db, page=1, page_size=8, incident_ids=due_ids, **filters).items if due_ids else []
+    return {"high_critical": high_critical, "awaiting_review": awaiting, "requiring_follow_up": due}

@@ -1,16 +1,15 @@
 # EFM-FIR Phase Status
 
-Snapshot at the end of Phase 2.
+Snapshot after incident registry, reporting, reference administration, and initial historical intelligence implementation.
 
 ## Completed
 
-### Phase 1: Foundation
-- FastAPI backend, SQLAlchemy 2.0 models for all planned tables, Alembic migration 0001
+### Foundation and authentication
+- FastAPI backend, SQLAlchemy 2.0, PostgreSQL, Alembic, React + TypeScript + Vite
 - Environment-based configuration, health endpoints (`/api/health`, `/api/health/db`)
 - React + TypeScript + Vite + Tailwind frontend with the corporate color palette
 - Reference data seeding: eight fraud types, nine incident sources, eight statuses, five roles
 
-### Phase 2: Authentication, access control, layout, dashboard
 - Username/password login, Argon2id hashing, JWT with expiry, server-side logout (token revocation), `/auth/me`
 - Inactive accounts cannot authenticate; existing tokens of deactivated users stop working
 - Role-based access control enforced by FastAPI dependencies; permissions stored in PostgreSQL
@@ -18,30 +17,27 @@ Snapshot at the end of Phase 2.
 - Audit entries for login, logout, failed login, and user administration (no secrets recorded)
 - Secure first-administrator bootstrap script (no hard-coded credentials)
 - Application shell: collapsible and responsive sidebar, permission-filtered navigation, breadcrumbs, user information, logout, loading/error/empty/unauthorized states
-- Dashboard from live PostgreSQL queries: nine KPIs, four charts (monthly, fraud type, status, source), filters (dates, fraud type, status), paginated recent-incidents table
-- 43 automated backend tests, run against a real PostgreSQL 16 database (migrations built from empty)
-- Migration 0002 (revoked tokens, last login, confirmed-fraud flag)
+- Incident registration, registry, details, review/status/confirmation flows, financial validation and audit history
+- Dashboard and CSV reports backed by PostgreSQL; financial totals grouped by currency
+- Reference data and audit trail pages
+- Entity, victim, and historical indicator APIs/pages added; encryption/HMAC support is implemented for new sensitive values
+- Migrations 0002–0005 extend the initial schema; prior migrations remain unchanged
 
 ## Outstanding
 
-### Phase 3: Incident registry (not started)
-Incident registration form, backend-generated configurable Incident ID, listing/search/filter, detail and edit pages, status history and transitions, financial validation, fraud type administration dropdowns.
-
-### Phase 4: Historical intelligence (not started)
-Entities and identifiers, victims, entity-to-incident and victim-to-incident links, field encryption and keyed HMAC indexes, historical indicator search, related incidents.
-
-### Phase 5: Reporting and administration (not started)
-Reports and exports (Excel/PDF), Excel import/export mapped to the bank's official template, audit trail viewer, append-only audit enforcement at database level, administration of reference data (fraud types, subtypes, statuses, sources, branches, departments, currencies, Incident ID format), investigation notes and evidence storage.
-
-### Phase 6: Testing and deployment preparation (not started)
-Frontend tests, security review, backup/recovery procedures, bank internal deployment preparation.
+### Remaining before controlled UAT
+- Complete interactive browser walkthrough and sign-off from named UAT roles; browser automation is not configured.
+- Complete reference-data management for approved channels/statuses and confirm approved bank values; no operational values should be fabricated.
+- Review legacy plaintext fields, encryption key rotation, audit integrity, rate limiting, session storage, and deployment controls with bank security/governance.
+- Complete bank approval for operations, monitoring, backups, disaster recovery, and secret/key management.
 
 ## Known issues and decisions pending
-1. System Administrator has no incident or dashboard access under the current role matrix; confirm this is intended.
-2. Dashboard totals add amounts across currencies; multi-currency handling must be decided before Phase 3.
-3. "Confirmed fraud" is a boolean flag on incidents (no "Confirmed" status exists); confirm the definition.
-4. No login rate limiting or account lockout.
-5. The access token is kept in `sessionStorage`; an httpOnly cookie with CSRF protection or bank SSO is recommended before production.
-6. No frontend automated tests yet; production bundle is about 787 kB (code-splitting deferred).
-7. Migration 0001 builds tables from current model metadata. Future schema changes must be new migration files; do not edit applied ones.
-8. The application is not production-ready and requires review by the bank's IT security, architecture, data protection, and governance functions. Use synthetic data only.
+1. Alembic head and the configured database both report 0005. The configured database was inspected read-only; no migration or test data was written to it.
+2. Migration 0004 -> 0005 passed on an isolated local PostgreSQL database, preserving a synthetic preexisting incident and existing tables.
+3. The full backend suite passed (62 tests) on a separate isolated PostgreSQL database. Frontend production build passed.
+4. A synthetic UAT dataset (8 incidents, 3 entities, 3 victims, 3 indicators) was created and the seed script's repeat run made no changes. Interactive browser review remains.
+5. Existing legacy plaintext columns/data are not automatically migrated or scrubbed; encryption covers new records written through the new services.
+6. Encryption key rotation/recovery, database-enforced append-only auditing, and login rate limiting are not implemented/verified.
+7. The access token remains in `sessionStorage`; assess bank SSO or hardened cookie-based sessions before production.
+8. No frontend automated test suite is configured. Production bundle splitting is active.
+9. The application requires bank IT security, architecture, data protection, and governance review before production. Use synthetic data only.

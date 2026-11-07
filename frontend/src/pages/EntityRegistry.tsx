@@ -1,0 +1,137 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+
+import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, buttonPrimary } from "../components/ui";
+import { api, errorMessage } from "../lib/api";
+import { useAuth } from "../lib/auth";
+
+interface EntityRow { id: string; entity_ref: string; entity_type: string; full_name: string | null; alias: string | null; association_status: string; first_observed_date: string | null; last_observed_date: string | null; incident_count: number }
+interface EntityPageData { items: EntityRow[]; total: number; page: number; page_size: number }
+interface Association { incident_id: string; incident_ref: string; detection_date: string; role: string | null; association_status: string; source: string | null; evidence_reference: string | null; confidence: string | null; history: { previous_status: string | null; new_status: string; reason: string; evidence_reference: string | null; changed_by: string; changed_at: string }[] }
+interface EntityDetail extends EntityRow { identifiers: Record<string, string[]>; associations: Association[]; notes: string | null }
+interface IncidentRef { id: string; incident_ref: string }
+interface ProfileForm { entity_type: string; full_name: string; alias: string; identification_reference: string; telephone_number: string; email: string; bank_account_references: string; address: string; country_region: string; notes: string; reason: string }
+const EMPTY: ProfileForm = { entity_type: "Individual", full_name: "", alias: "", identification_reference: "", telephone_number: "", email: "", bank_account_references: "", address: "", country_region: "", notes: "", reason: "" };
+const STATUSES = ["Suspected", "Confirmed", "Reported", "Unknown", "Cleared"];
+const PAGE_SIZE = 20;
+
+function profileBody(form: ProfileForm, create: boolean, incidentId?: string, source?: string, evidence?: string) {
+  const body: Record<string, unknown> = { entity_type: form.entity_type, full_name: form.full_name || null, alias: form.alias || null,
+    identification_reference: form.identification_reference || null, telephone_number: form.telephone_number || null,
+    email: form.email || null, bank_account_references: form.bank_account_references.split("\n").map((x) => x.trim()).filter(Boolean),
+    address: form.address || null, country_region: form.country_region || null, notes: form.notes || null };
+  if (create && incidentId) Object.assign(body, { incident_id: incidentId, source, evidence_reference: evidence || null });
+  if (!create) body.reason = form.reason;
+  return body;
+}
+
+export default function EntityRegistry() {
+  const { entityId } = useParams();
+  const { can } = useAuth();
+  const sensitive = can("entity.sensitive.view");
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [searchDraft, setSearchDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<ProfileForm>(EMPTY);
+  const [incidentId, setIncidentId] = useState("");
+  const [linkSource, setLinkSource] = useState("");
+  const [linkEvidence, setLinkEvidence] = useState("");
+  const [reviewStatus, setReviewStatus] = useState("Suspected");
+  const [reviewReason, setReviewReason] = useState("");
+  const [reviewSource, setReviewSource] = useState("");
+  const [reviewEvidence, setReviewEvidence] = useState("");
+  const [confidence, setConfidence] = useState("");
+  const [error, setError] = useState("");
+
+  const list = useQuery({ queryKey: ["entities", search, page, sensitive], enabled: !entityId,
+    queryFn: async () => search && sensitive
+      ? (await api.post<EntityPageData>("/entities/search", { value: search }, { params: { page, page_size: PAGE_SIZE } })).data
+      : (await api.get<EntityPageData>("/entities", { params: { ...(search ? { search } : {}), page, page_size: PAGE_SIZE } })).data });
+  const detail = useQuery({ queryKey: ["entity", entityId], enabled: !!entityId,
+    queryFn: async () => (await api.get<EntityDetail>(`/entities/${entityId}`)).data,
+    refetchOnWindowFocus: false,
+  });
+  const incidents = useQuery({ queryKey: ["incident-options"], enabled: can("entity.edit"),
+    queryFn: async () => (await api.get<{ items: IncidentRef[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
+
+  const create = useMutation({ mutationFn: async (body: Record<string, unknown>) => (await api.post<EntityDetail>("/entities", body)).data,
+    onSuccess: (data) => { setError(""); setCreateOpen(false); void qc.invalidateQueries({ queryKey: ["entities"] }); navigate(`/entities/${data.id}`); },
+    onError: (e) => setError(errorMessage(e)) });
+  const update = useMutation({ mutationFn: async () => api.patch(`/entities/${entityId}`, profileBody(form, false)),
+    onSuccess: () => { setError(""); setEditing(false); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
+    onError: (e) => setError(errorMessage(e)) });
+  const associate = useMutation({ mutationFn: async () => api.post(`/entities/${entityId}/incidents/${incidentId}`, { role: "Associated entity", source: linkSource, evidence_reference: linkEvidence || null }),
+    onSuccess: () => { setError(""); setIncidentId(""); setLinkSource(""); setLinkEvidence(""); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
+    onError: (e) => setError(errorMessage(e)) });
+  const review = useMutation({ mutationFn: async (associationId: string) => api.patch(`/entities/${entityId}/incidents/${associationId}/review`, {
+      association_status: reviewStatus, reason: reviewReason, source: reviewSource || null,
+      evidence_reference: reviewEvidence || null, confidence: confidence || null }),
+    onSuccess: () => { setError(""); setReviewReason(""); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
+    onError: (e) => setError(errorMessage(e)) });
+
+  const onCreate = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const data = new FormData(e.currentTarget);
+    create.mutate(profileBody(form, true, String(data.get("incident_id") || "") || undefined,
+      String(data.get("source") || ""), String(data.get("evidence") || ""))); };
+  const bind = (key: keyof ProfileForm) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value })) });
+
+  if (entityId) {
+    if (detail.isLoading) return <LoadingState label="Loading entity profile" />;
+    if (detail.error || !detail.data) return <ErrorState message={errorMessage(detail.error)} onRetry={() => void detail.refetch()} />;
+    const entity = detail.data;
+    const beginEdit = () => { setForm({ ...EMPTY, entity_type: entity.entity_type,
+      full_name: entity.full_name ?? "", alias: entity.alias ?? "", identification_reference: entity.identifiers["Identification Reference"]?.[0] ?? "",
+      telephone_number: entity.identifiers["Telephone Number"]?.[0] ?? "", email: entity.identifiers["Email Address"]?.[0] ?? "",
+      bank_account_references: (entity.identifiers["Bank Account"] ?? []).join("\n"), address: entity.identifiers.Address?.[0] ?? "",
+      country_region: entity.identifiers["Country/Region"]?.[0] ?? "", notes: entity.notes ?? "" }); setEditing(true); };
+    return <div className="space-y-5">
+      <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to entities</Link>} />
+      {error && <ErrorState message={error} />}
+      <Card title="Entity profile">
+        {!sensitive && <p className="mb-3 text-sm text-ink-muted">Personal identifiers are restricted for your role.</p>}
+        {editing ? <form onSubmit={(e) => { e.preventDefault(); update.mutate(); }} className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
+          {(["full_name", "alias", "identification_reference", "telephone_number", "email", "address", "country_region"] as const).map((k) => <label key={k} className="text-sm capitalize">{k.replace(/_/g, " ")}<input className={inputClass} {...bind(k)} /></label>)}
+          <label className="text-sm sm:col-span-2">Bank account references, one per line<textarea rows={3} className={inputClass} {...bind("bank_account_references")} /></label>
+          <label className="text-sm sm:col-span-2">Notes<textarea rows={3} className={inputClass} {...bind("notes")} /></label>
+          <label className="text-sm sm:col-span-2">Reason for change<input className={inputClass} required minLength={5} {...bind("reason")} /></label>
+          <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={update.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setEditing(false)}>Cancel</button></div>
+        </form> : <div className="grid gap-3 sm:grid-cols-2"><div><div className="text-xs text-ink-muted">Full name</div><div>{entity.full_name ?? "Not recorded or restricted"}</div></div><div><div className="text-xs text-ink-muted">Alias</div><div>{entity.alias ?? "Not recorded or restricted"}</div></div><div><div className="text-xs text-ink-muted">Observed period</div><div>{entity.first_observed_date ?? "—"} to {entity.last_observed_date ?? "—"}</div></div>{Object.entries(entity.identifiers).filter(([k]) => !["Full Name", "Alias"].includes(k)).map(([kind, values]) => <div key={kind}><div className="text-xs text-ink-muted">{kind}</div><div className="break-all">{values.join(", ")}</div></div>)}{entity.notes && <div className="sm:col-span-2"><div className="text-xs text-ink-muted">Notes</div><div>{entity.notes}</div></div>}{can("entity.edit") && sensitive && <button className="mt-2 w-fit rounded border px-3 py-2 text-sm" onClick={beginEdit}>Edit profile</button>}</div>}
+      </Card>
+      <Card title="Related incidents">
+        {can("entity.edit") && <form onSubmit={(e) => { e.preventDefault(); associate.mutate(); }} className="mb-4 grid gap-2 sm:grid-cols-4">
+          <select className={inputClass} required value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">Select incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select>
+          <input className={inputClass} required maxLength={255} placeholder="Information source" value={linkSource} onChange={(e) => setLinkSource(e.target.value)} />
+          <input className={inputClass} maxLength={255} placeholder="Evidence reference (optional)" value={linkEvidence} onChange={(e) => setLinkEvidence(e.target.value)} />
+          <button className={buttonPrimary} disabled={associate.isPending}>Associate incident</button>
+        </form>}
+        {entity.associations.length === 0 ? <EmptyState title="No related incidents" description="This profile has no incident associations." /> : <div className="space-y-4">{entity.associations.map((a) => <div key={a.incident_id} className="rounded-md border border-line p-3"><div className="flex flex-wrap justify-between gap-2"><div><Link className="font-semibold text-brand" to={`/incidents/${a.incident_id}`}>{a.incident_ref}</Link><div className="text-xs text-ink-muted">{a.detection_date} · {a.role ?? "Association"}</div></div><span className="rounded bg-surface-alt px-2 py-1 text-xs font-medium">{a.association_status}</span></div><div className="mt-2 text-xs text-ink-muted">Source: {a.source ?? "Not recorded"} · Evidence: {a.evidence_reference ?? "Not recorded"} · Confidence: {a.confidence ?? "Not assessed"}</div>
+          {can("entity.review") && <form onSubmit={(e) => { e.preventDefault(); review.mutate(a.incident_id); }} className="mt-3 grid gap-2 sm:grid-cols-5"><select className={inputClass} value={reviewStatus} onChange={(e) => setReviewStatus(e.target.value)}>{STATUSES.filter((s) => s !== a.association_status).map((s) => <option key={s}>{s}</option>)}</select><input className={inputClass} required minLength={5} placeholder="Review reason" value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Source" value={reviewSource} onChange={(e) => setReviewSource(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Evidence reference" value={reviewEvidence} onChange={(e) => setReviewEvidence(e.target.value)} /><div className="flex gap-2"><input className={inputClass} type="number" min="0" max="100" step="0.01" required={reviewStatus === "Confirmed"} placeholder="Confidence %" value={confidence} onChange={(e) => setConfidence(e.target.value)} /><button className="rounded border px-2 text-sm" disabled={review.isPending}>Review</button></div></form>}
+          <ol className="mt-3 divide-y divide-line">{a.history.map((h, idx) => <li key={`${h.changed_at}-${idx}`} className="py-2 text-xs"><b>{h.previous_status ?? "Initial"} → {h.new_status}</b> · {h.changed_by} · {new Date(h.changed_at).toLocaleString()}<div>{h.reason}</div></li>)}</ol>
+        </div>)}</div>}
+      </Card>
+    </div>;
+  }
+
+  return <div className="space-y-5">
+    <PageHeader title="Entity Registry" description="Historical profiles of individuals and organizations associated with reported incidents. Association does not establish guilt." actions={can("entity.create") ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Register entity</button> : undefined} />
+    {error && <ErrorState message={error} />}
+    {createOpen && <Card title="Register entity profile"><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
+      <label className="text-sm">Full name<input className={inputClass} {...bind("full_name")} /></label>
+      <label className="text-sm">Alias<input className={inputClass} {...bind("alias")} /></label>
+      <label className="text-sm">Identification reference<input className={inputClass} {...bind("identification_reference")} /></label>
+      <label className="text-sm">Telephone<input className={inputClass} {...bind("telephone_number")} /></label>
+      <label className="text-sm">Email<input className={inputClass} type="email" {...bind("email")} /></label>
+      <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-medium text-brand">Additional profile details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">Bank account references, one per line<textarea rows={3} className={inputClass} {...bind("bank_account_references")} /></label><label className="text-sm">Address<textarea rows={3} className={inputClass} {...bind("address")} /></label><label className="text-sm">Country / Region<input className={inputClass} {...bind("country_region")} /></label><label className="text-sm">Notes<textarea rows={3} className={inputClass} {...bind("notes")} /></label></div></details>
+      <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-medium text-brand">Associate with an incident (optional)</summary><div className="mt-3 grid gap-3 sm:grid-cols-3"><select className={inputClass} name="incident_id"><option value="">No incident association</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select><input className={inputClass} name="source" maxLength={255} placeholder="Information source" /><input className={inputClass} name="evidence" maxLength={255} placeholder="Evidence reference" /></div></details>
+      <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div>
+    </form></Card>}
+    <Card title="Search entity profiles"><form onSubmit={(e) => { e.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="flex flex-wrap gap-2"><input className={`${inputClass} max-w-lg`} value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} placeholder={sensitive ? "Exact name, alias, identifier or entity ID" : "Entity ID"} /><button className={buttonPrimary}>Search</button><button type="button" className="rounded border px-3" onClick={() => { setSearch(""); setSearchDraft(""); setPage(1); }}>Clear</button></form></Card>
+    {list.isLoading ? <LoadingState label="Loading entity registry" /> : list.error ? <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} /> : list.data?.items.length === 0 ? <EmptyState title="No entities found" description="Try a different search or register an entity from a reported incident." /> : <Card title="Entity profiles"><div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Entity ID", "Name", "Type", "Association", "Incidents", "First observed", "Last observed"].map((h) => <th key={h} className="px-3 py-3">{h}</th>)}</tr></thead><tbody>{list.data?.items.map((row) => <tr key={row.id} className="border-t border-line"><td className="px-3 py-3"><Link className="font-medium text-brand" to={`/entities/${row.id}`}>{row.entity_ref}</Link></td><td className="px-3 py-3">{row.full_name ?? "Restricted / not recorded"}{row.alias && <div className="text-xs text-ink-muted">Alias: {row.alias}</div>}</td><td className="px-3 py-3">{row.entity_type}</td><td className="px-3 py-3">{row.association_status}</td><td className="px-3 py-3">{row.incident_count}</td><td className="px-3 py-3">{row.first_observed_date ?? "—"}</td><td className="px-3 py-3">{row.last_observed_date ?? "—"}</td></tr>)}</tbody></table></div>{list.data && <Pagination page={page} pageSize={PAGE_SIZE} total={list.data.total} onChange={setPage} />}</Card>}
+  </div>;
+}

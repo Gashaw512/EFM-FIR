@@ -24,7 +24,8 @@ def test_empty_database_returns_zeros_and_empty_lists(client, actors):
     s = client.get("/api/dashboard/summary", headers=h).json()
     assert s["total_incidents"] == 0 and s["financial_totals_by_currency"] == []
     c = client.get("/api/dashboard/charts", headers=h).json()
-    assert c == {"monthly": [], "by_fraud_type": [], "by_severity": [], "by_status": [], "by_source": []}
+    assert c == {"monthly": [], "by_fraud_type": [], "by_severity": [], "by_status": [], "by_source": [],
+                 "by_fraud_subtype": [], "by_channel": [], "monthly_financial_loss_by_currency": []}
     r = client.get("/api/dashboard/recent-incidents", headers=h).json()
     assert r["items"] == [] and r["total"] == 0
 
@@ -38,9 +39,12 @@ def test_summary_calculations(client, actors, db):
     assert s["under_investigation_incidents"] == 1
     assert s["closed_incidents"] == 1
     assert s["confirmed_incidents"] == 2
+    assert s["new_incidents"] == 1 and s["open_incidents"] == 4
+    assert s["pending_approval_incidents"] == 0 and s["rejected_incidents"] == 0
+    assert s["high_critical_incidents"] == 3 and s["awaiting_review_incidents"] == 1
     assert s["financial_totals_by_currency"] == [{
         "currency": "ETB", "total_financial_exposure": "3360.50", "financial_loss": "1610.25",
-        "amount_recovered": "605.00", "outstanding_loss": "1005.25",
+        "amount_recovered": "605.00", "outstanding_loss": "1005.25", "recovery_rate": "37.57",
     }]
 
 
@@ -73,9 +77,9 @@ def test_dashboard_keeps_financial_totals_separate_by_currency(client, actors, d
     assert response.status_code == 200
     assert response.json()["financial_totals_by_currency"] == [
         {"currency": "ETB", "total_financial_exposure": "150.00", "financial_loss": "100.00",
-         "amount_recovered": "25.00", "outstanding_loss": "75.00"},
+         "amount_recovered": "25.00", "outstanding_loss": "75.00", "recovery_rate": "25.00"},
         {"currency": "USD", "total_financial_exposure": "75.00", "financial_loss": "50.00",
-         "amount_recovered": "10.00", "outstanding_loss": "40.00"},
+         "amount_recovered": "10.00", "outstanding_loss": "40.00", "recovery_rate": "20.00"},
     ]
 
 
@@ -91,6 +95,7 @@ def test_chart_data(client, actors, db):
         "Critical": 1, "High": 2, "Low": 1, "Medium": 1}
     assert {p["label"]: p["count"] for p in c["by_source"]} == {
         "Customer Reported": 2, "Branch Reported": 1, "Internal Audit": 1, "Not specified": 1}
+    assert c["monthly_financial_loss_by_currency"][0] == {"month": "2026-01", "currency": "ETB", "financial_loss": "1300.25"}
 
 
 def test_recent_incidents_fields_ordering_and_pagination(client, actors, db):

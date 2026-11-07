@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { lazy, Suspense, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { moneyText } from "../lib/incidents";
+
+const CountChart = lazy(() => import("../components/DashboardCountChart"));
 
 interface Summary {
   total_incidents: number;
@@ -13,12 +15,20 @@ interface Summary {
   under_investigation_incidents: number;
   closed_incidents: number;
   confirmed_incidents: number;
+  new_incidents: number;
+  open_incidents: number;
+  pending_approval_incidents: number;
+  rejected_incidents: number;
+  high_critical_incidents: number;
+  awaiting_review_incidents: number;
+  requiring_follow_up_incidents: number;
   financial_totals_by_currency: {
     currency: string;
     total_financial_exposure: string;
     financial_loss: string;
     amount_recovered: string;
     outstanding_loss: string;
+    recovery_rate: string;
   }[];
 }
 interface Point {
@@ -28,9 +38,12 @@ interface Point {
 interface Charts {
   monthly: Point[];
   by_fraud_type: Point[];
+  by_fraud_subtype: Point[];
   by_severity: Point[];
   by_status: Point[];
   by_source: Point[];
+  by_channel: Point[];
+  monthly_financial_loss_by_currency: { month: string; currency: string; financial_loss: string }[];
 }
 interface Recent {
   id: string;
@@ -49,6 +62,7 @@ interface RecentPage {
   page: number;
   page_size: number;
 }
+interface WorkQueues { high_critical: Recent[]; awaiting_review: Recent[]; requiring_follow_up: Recent[] }
 interface RefItem {
   id: string;
   name: string;
@@ -57,10 +71,14 @@ interface Filters {
   start_date: string;
   end_date: string;
   fraud_type_id: string;
+  subtype_id: string;
   status_id: string;
+  channel: string;
+  severity: string;
+  branch_id: string;
 }
 
-const EMPTY: Filters = { start_date: "", end_date: "", fraud_type_id: "", status_id: "" };
+const EMPTY: Filters = { start_date: "", end_date: "", fraud_type_id: "", subtype_id: "", status_id: "", channel: "", severity: "", branch_id: "" };
 const PAGE_SIZE = 10;
 function clean(f: Filters) {
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ""));
@@ -75,37 +93,6 @@ function Kpi({ label, value, tone }: { label: string; value: string; tone?: "acc
   );
 }
 
-function CountChart({ title, data, vertical = false }: { title: string; data: Point[]; vertical?: boolean }) {
-  return (
-    <Card title={title}>
-      {data.length === 0 ? (
-        <EmptyState title="No data to display" description="Charts populate as incidents are registered." />
-      ) : (
-        <div className="h-64" role="img" aria-label={title}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout={vertical ? "vertical" : "horizontal"} margin={{ left: vertical ? 8 : 0, right: 8 }}>
-              <CartesianGrid stroke="#E2E8F0" strokeDasharray="3 3" horizontal={!vertical} vertical={vertical} />
-              {vertical ? (
-                <>
-                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
-                  <YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 11, fill: "#1E293B" }} />
-                </>
-              ) : (
-                <>
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#64748B" }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
-                </>
-              )}
-              <Tooltip cursor={{ fill: "#F1F5F9" }} />
-              <Bar dataKey="count" name="Incidents" fill="#112E82" radius={[2, 2, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-    </Card>
-  );
-}
-
 export default function Dashboard() {
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
@@ -113,13 +100,24 @@ export default function Dashboard() {
   const params = clean(applied);
 
   const types = useQuery({ queryKey: ["ref-types"], queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-types")).data });
+  const subtypes = useQuery({
+    queryKey: ["dashboard-subtypes", draft.fraud_type_id],
+    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: draft.fraud_type_id } })).data,
+    enabled: !!draft.fraud_type_id,
+  });
   const statuses = useQuery({ queryKey: ["ref-statuses"], queryFn: async () => (await api.get<RefItem[]>("/reference/statuses")).data });
+  const channels = useQuery({ queryKey: ["ref-channels"], queryFn: async () => (await api.get<string[]>("/reference/channels")).data });
+  const branches = useQuery({ queryKey: ["ref-branches"], queryFn: async () => (await api.get<RefItem[]>("/reference/branches")).data });
   const summary = useQuery({ queryKey: ["dash-summary", applied], queryFn: async () => (await api.get<Summary>("/dashboard/summary", { params })).data });
   const charts = useQuery({ queryKey: ["dash-charts", applied], queryFn: async () => (await api.get<Charts>("/dashboard/charts", { params })).data });
   const recent = useQuery({
     queryKey: ["dash-recent", applied, page],
     queryFn: async () => (await api.get<RecentPage>("/dashboard/recent-incidents", { params: { ...params, page, page_size: PAGE_SIZE } })).data,
     placeholderData: (prev) => prev,
+  });
+  const workQueues = useQuery({
+    queryKey: ["dash-work-queues", applied],
+    queryFn: async () => (await api.get<WorkQueues>("/dashboard/work-queues", { params })).data,
   });
 
   const invalidRange = draft.start_date !== "" && draft.end_date !== "" && draft.start_date > draft.end_date;
@@ -136,7 +134,7 @@ export default function Dashboard() {
   const set = (k: keyof Filters) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
 
   const s = summary.data;
-  const loadError = summary.error ?? charts.error ?? recent.error;
+  const loadError = summary.error ?? charts.error ?? recent.error ?? workQueues.error;
 
   return (
     <div>
@@ -147,7 +145,7 @@ export default function Dashboard() {
           e.preventDefault();
           apply();
         }}
-        className="mb-6 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-6"
+        className="mb-6 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
       >
         <div>
           <label htmlFor="f-start" className="mb-1 block text-xs font-medium text-ink-muted">Start date</label>
@@ -158,10 +156,16 @@ export default function Dashboard() {
           <input id="f-end" type="date" value={draft.end_date} onChange={set("end_date")} className={inputClass} />
         </div>
         <div>
-          <label htmlFor="f-type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud type</label>
-          <select id="f-type" value={draft.fraud_type_id} onChange={set("fraud_type_id")} className={inputClass}>
+          <label htmlFor="f-type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud category</label>
+          <select id="f-type" value={draft.fraud_type_id} onChange={(e) => setDraft((d) => ({ ...d, fraud_type_id: e.target.value, subtype_id: "" }))} className={inputClass}>
             <option value="">All types</option>
             {types.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="f-subtype" className="mb-1 block text-xs font-medium text-ink-muted">Fraud type</label>
+          <select id="f-subtype" value={draft.subtype_id} onChange={set("subtype_id")} disabled={!draft.fraud_type_id} className={inputClass}>
+            <option value="">All types</option>{subtypes.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
         <div>
@@ -171,7 +175,25 @@ export default function Dashboard() {
             {statuses.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
-        <div className="flex items-end gap-2 lg:col-span-2">
+        <div>
+          <label htmlFor="f-channel" className="mb-1 block text-xs font-medium text-ink-muted">Channel</label>
+          <select id="f-channel" value={draft.channel} onChange={set("channel")} className={inputClass}>
+            <option value="">All channels</option>{channels.data?.map((channel) => <option key={channel} value={channel}>{channel}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="f-severity" className="mb-1 block text-xs font-medium text-ink-muted">Severity</label>
+          <select id="f-severity" value={draft.severity} onChange={set("severity")} className={inputClass}>
+            <option value="">All severities</option>{["Low", "Medium", "High", "Critical"].map((v) => <option key={v}>{v}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="f-branch" className="mb-1 block text-xs font-medium text-ink-muted">Branch</label>
+          <select id="f-branch" value={draft.branch_id} onChange={set("branch_id")} className={inputClass}>
+            <option value="">All branches</option>{branches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+        <div className="flex items-end gap-2">
           <button type="submit" disabled={invalidRange} className="inline-flex items-center rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50">Apply filters</button>
           <button type="button" onClick={reset} className={buttonSecondary}>Reset</button>
         </div>
@@ -179,18 +201,24 @@ export default function Dashboard() {
       </form>
 
       {loadError ? (
-        <ErrorState message={errorMessage(loadError)} onRetry={() => { void summary.refetch(); void charts.refetch(); void recent.refetch(); }} />
-      ) : summary.isLoading || !s ? (
+        <ErrorState message={errorMessage(loadError)} onRetry={() => { void summary.refetch(); void charts.refetch(); void recent.refetch(); void workQueues.refetch(); }} />
+      ) : summary.isLoading || !s || workQueues.isLoading ? (
         <LoadingState label="Loading dashboard" />
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <Kpi label="Total incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
-            <Kpi label="Submitted" value={s.submitted_incidents.toLocaleString()} />
+          <Kpi label="New incidents" value={s.new_incidents.toLocaleString()} />
+          <Kpi label="Open incidents" value={s.open_incidents.toLocaleString()} />
             <Kpi label="Under review" value={s.under_review_incidents.toLocaleString()} />
             <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
             <Kpi label="Closed" value={s.closed_incidents.toLocaleString()} />
+          <Kpi label="Pending approval" value={s.pending_approval_incidents.toLocaleString()} />
+          <Kpi label="Rejected" value={s.rejected_incidents.toLocaleString()} />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
+          <Kpi label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
+          <Kpi label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
+          <Kpi label="Requiring follow-up" value={s.requiring_follow_up_incidents.toLocaleString()} />
           </div>
           <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are records marked confirmed by an authorized reviewer. Reported incidents remain unconfirmed until that review action is recorded.</p>
 
@@ -198,25 +226,43 @@ export default function Dashboard() {
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Financial totals by currency</h2>
             {s.financial_totals_by_currency.length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : (
               <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
-                <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Currency", "Financial loss", "Recovered", "Outstanding loss"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>)}</tr></thead>
+              <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Currency", "Financial loss", "Recovered", "Outstanding loss", "Recovery rate"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>)}</tr></thead>
                 <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency} className="border-t border-line">
                   <th scope="row" className="px-4 py-3 font-semibold text-ink">{row.currency}</th>
                   <td className="px-4 py-3 text-right">{moneyText(row.financial_loss)}</td>
                   <td className="px-4 py-3 text-right">{moneyText(row.amount_recovered)}</td>
                   <td className="px-4 py-3 text-right">{moneyText(row.outstanding_loss)}</td>
+                  <td className="px-4 py-3 text-right">{row.recovery_rate}%</td>
                 </tr>)}</tbody>
               </table></div>
             )}
             <p className="border-t border-line px-4 py-2 text-xs text-ink-muted">Outstanding loss is financial loss less recovered amount. Currencies are not converted or combined.</p>
           </section>
 
-          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+          <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="mt-6 grid gap-4 lg:grid-cols-2">
             <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} />
             <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} />
             <CountChart title="Incidents by fraud category" data={charts.data?.by_fraud_type ?? []} vertical />
+            <CountChart title="Incidents by fraud type" data={charts.data?.by_fraud_subtype ?? []} vertical />
             <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} />
             <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
-          </div>
+            <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical />
+          </div></Suspense>
+          <section className="mt-6 rounded-lg border border-line bg-white">
+            <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly financial loss by currency</h2>
+            {(charts.data?.monthly_financial_loss_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Financial loss</th></tr></thead><tbody>{charts.data?.monthly_financial_loss_by_currency.map((r) => <tr key={`${r.month}-${r.currency}`} className="border-t border-line"><td className="px-4 py-2">{r.month}</td><td className="px-4 py-2">{r.currency}</td><td className="px-4 py-2 text-right">{moneyText(r.financial_loss)}</td></tr>)}</tbody></table></div>}
+          </section>
+
+          <section className="mt-6 grid gap-4 xl:grid-cols-3" aria-label="Incident work queues">
+            {([
+              ["High and Critical incidents", workQueues.data?.high_critical ?? []],
+              ["Awaiting review", workQueues.data?.awaiting_review ?? []],
+              ["Follow-up dates due", workQueues.data?.requiring_follow_up ?? []],
+            ] as const).map(([title, items]) => <Card key={title} title={title}>
+              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-brand hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
+            </Card>)}
+          </section>
+          <p className="mt-2 text-xs text-ink-muted">Follow-up queue uses investigation notes with a follow-up date on or before today. The current note model does not track completion, so completed follow-ups may still appear.</p>
 
           <section className="mt-6 rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Recent incidents</h2>

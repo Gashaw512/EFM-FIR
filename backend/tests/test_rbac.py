@@ -14,6 +14,11 @@ ENDPOINTS = [
     ("GET", "/api/dashboard/recent-incidents", OVERSIGHT_VIEWERS),
     ("GET", "/api/reference/fraud-types", OVERSIGHT_VIEWERS),
     ("GET", "/api/reference/statuses", OVERSIGHT_VIEWERS),
+    ("GET", "/api/entities", {"manager", "supervisor", "officer", "readonly"}),
+    ("GET", "/api/victims", {"manager", "supervisor", "officer"}),
+    ("POST", "/api/entities/search", {"supervisor", "officer"}),
+    ("POST", "/api/victims/search", {"supervisor", "officer"}),
+    ("POST", "/api/indicators/search", {"manager", "supervisor", "officer"}),
 ]
 ALL = {"admin", "manager", "supervisor", "officer", "readonly"}
 
@@ -22,9 +27,11 @@ ALL = {"admin", "manager", "supervisor", "officer", "readonly"}
 def test_endpoint_authorization_matrix(client, actors, method, path, allowed):
     assert client.request(method, path).status_code == 401  # anonymous
     for key in ALL:
-        res = client.request(method, path, headers=actors["headers"][key])
-        expected = 200 if key in allowed else 403
-        assert res.status_code == expected, f"{key} on {path}: {res.status_code}"
+        res = client.request(method, path, headers=actors["headers"][key],
+                             json={"value": "synthetic-lookup", "indicator_type": "Other"} if method == "POST" else None)
+        # Authorized requests may fail request validation for an empty lookup payload, but must pass RBAC.
+        expected = {200, 422} if key in allowed else {403}
+        assert res.status_code in expected, f"{key} on {path}: {res.status_code}"
 
 
 def test_permissions_reported_by_me_match_catalog(client, actors):
@@ -44,6 +51,8 @@ def test_only_expected_roles_hold_sensitive_permissions():
     assert holders("incident.oversight.view") == {"System Administrator"}
     assert "System Administrator" not in holders("incident.create") | holders("incident.edit") | holders("incident.review")
     assert "Read-Only EFM User" not in holders("incident.edit") | holders("incident.review") | holders("incident.create")
+    assert "System Administrator" not in holders("entity.sensitive.view") | holders("victim.sensitive.view") | holders("indicator.reveal")
+    assert "Read-Only EFM User" not in holders("victim.search") | holders("indicator.search") | holders("indicator.reveal")
 
 
 def test_rbac_sync_is_idempotent(db):

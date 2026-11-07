@@ -1,0 +1,39 @@
+# EFM-FIR UAT Test Plan
+
+## Test environment and evidence
+
+- Backend automated suite: **62 passed** on a dedicated local PostgreSQL database created only for testing; pytest rebuilt only that database's `public` schema.
+- Migration test: **pass** from revision 0004 to 0005 on a separate isolated local database. It preserved a synthetic incident and existing tables and verified new tables, foreign keys, indexes, and the 0005 revision.
+- Synthetic demonstration seed: **pass**, 8 incidents, 3 entities, 3 victims, and 3 indicators loaded into an isolated database with `UAT` names; a second run made no changes, and encrypted entity/victim/indicator values decrypted with the local UAT keys.
+- Frontend production build: **pass** (see final report). Browser-driven tests are not configured; visual interaction scenarios remain for UAT.
+- Configured database: read-only `alembic current` returned `0005 (head)`. No upgrade, reset, drop, truncate, or seed was run against it. This differs from the earlier reported revision 0004 and must be reconciled before any deployment action.
+
+The UAT seed uses exact fraud type labels requested for demonstration, approved existing source/status rows, and explicitly synthetic `UAT` branch/profile values. It must only target a local database with `uat` or `test` in the database name. Local-only UAT encryption/HMAC keys are stored in ignored `backend/.env.uat`; never reuse these keys in a bank environment.
+
+## Scenarios
+
+| ID | Scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| DB-01 | Inspect Alembic chain/current revision | Single forward head; report actual configured revision without writes | Heads show 0005; configured DB returned 0005 | PASS |
+| DB-02 | Upgrade isolated revision 0004 to 0005 | New schema objects present; old tables and incident/financial record preserved | Isolated migration verifier passed | PASS |
+| DB-03 | Rollback handling | Downgrade is refused; recovery uses backup restore or a corrective forward migration | 0005 is explicitly forward-only; no downgrade attempted | PASS / documented |
+| AUTH-01 | Login, logout, invalid/expired/revoked tokens | Secure login works; revoked/invalid sessions are denied | Existing authentication integration tests passed | PASS (automated) |
+| INC-01 | Register and update incident | Required validation, generated reference, authenticated registrar, financial consistency, audit history | Existing incident lifecycle tests passed | PASS (automated) |
+| INC-02 | Search, filter, sort, paginate incident register | Results and totals reflect query parameters | Existing incident registry tests passed | PASS (automated) |
+| ENTITY-01 | Create, edit, and duplicate-check an entity | Protected identifiers stored encrypted; duplicate identifier rejected | Entity API tests passed; synthetic ciphertext/HMAC assertions passed | PASS (automated) |
+| ENTITY-02 | Review association as supervisor; try as officer | Authorized confirmation requires evidence, reason and confidence; history/audit written; officer is denied review | Entity review and denial tests passed | PASS (automated) |
+| VICTIM-01 | Create, search, edit, and associate victim | PII is masked by role and encrypted at rest; duplicate identifier rejected | Victim API tests passed; update, search, and two-currency links verified | PASS (automated) |
+| IND-01 | Register/search exact repeated indicator | Matching incident history and exposure are grouped by currency; unauthorized reveal/search is denied | Indicator tests passed for exact search, masking, reveal, two currencies, and denied roles | PASS (automated) |
+| DASH-01 | Dashboard filters and financial aggregation | Database-backed counts respond to filters; currencies remain separate | Existing dashboard/filter/multi-currency tests passed | PASS (automated) |
+| RPT-01 | CSV report export | Permission-checked, filtered, injection-safe output and export audit | Existing CSV export tests passed | PASS (automated) |
+| RPT-02 | Report on historical entity/indicator associations | Authorized association/history summary can be filtered and exported | Current reports cover incident registers and grouped incident summaries; entity/indicator reports are not implemented | NOT IMPLEMENTED |
+| REF-01 | Manage approved channels and statuses | Authorized administrator can maintain existing approved source/status rows | Current reference UI/API manages fraud types/subtypes and branches; channel/status administration is not implemented | NOT IMPLEMENTED |
+| AUD-01 | Review protected-data access and actions in audit trail | Sensitive searches/views and changes have actor/action/reference audit events | Existing audit assertions plus entity/indicator audit assertions passed | PASS (automated) |
+| RBAC-01 | Exercise role endpoint matrix, including Administrator | Backend denies disallowed reads/changes; administrator has only oversight scope | Expanded endpoint matrix and role-catalog tests passed | PASS (automated) |
+| UI-01 | Click through all navigation pages and actions | No broken route, dead action, or misleading success state | Route map inspected; build passes; no browser automation/manual walkthrough run | NOT RUN — perform with UAT users |
+| UI-02 | Login/logout and responsive behavior in supported browsers | Pages render, forms and navigation work at supported screen sizes | No browser automation is configured | NOT RUN — perform with UAT users |
+| UAT-01 | Review synthetic dataset through the application | Eight requested fraud examples, multiple currencies/branches/parties, and repeated indicators are discoverable | Seed completed on isolated UAT DB (8 incidents, 3 entities, 3 victims, 3 indicators); interactive review remains | PARTIAL |
+
+## UAT execution sign-off
+
+Before management or business UAT, use named UAT accounts with least-privilege roles, confirm the target database name/revision in the change record, and complete UI-01/UI-02/UAT-01. Record tester, date, browser, test account role, result, and defect reference in the table above. Do not use live customer identifiers or copy synthetic profiles into the operational database.

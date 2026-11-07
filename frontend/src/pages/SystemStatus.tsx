@@ -23,7 +23,7 @@ export default function SystemStatus() {
     <div className="max-w-xl">
       <h1 className="text-xl font-semibold text-ink-strong">System Status</h1>
       <p className="mb-4 mt-1 text-sm text-ink-muted">
-        Connectivity checks for the Phase 1 foundation. The dashboard is delivered in Phase 2.
+        Current connectivity checks for the EFM-FIR API and configured PostgreSQL service.
       </p>
       <div className="rounded-lg border border-line bg-white px-5">
         <StatusRow label="FastAPI backend" loading={api_.isLoading} ok={api_.isSuccess} detail={api_.isSuccess ? "Reachable" : "Unreachable"} />

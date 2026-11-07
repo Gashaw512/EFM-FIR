@@ -8,13 +8,17 @@ from app.models.incident import (
     InvestigationNote,
     RelatedIncident,
 )
-from app.models.parties import Entity, EntityIdentifier, IncidentEntity, IncidentVictim, Victim
+from app.models.parties import (
+    Entity, EntityAssociationHistory, EntityIdentifier, EntityIndicator, HistoricalIndicator,
+    IncidentEntity, IncidentIndicator, IncidentVictim, Victim, VictimIndicator,
+)
 from app.models.reference import Branch, FraudSubtype, FraudType, IncidentSource, IncidentStatus, SystemSetting
 
 __all__ = [
     "AppUser", "Permission", "RevokedToken", "Role", "RolePermission", "UserRole",
     "AuditLog", "EvidenceMetadata", "FinancialImpact", "Incident", "IncidentStatusHistory",
     "InvestigationNote", "RelatedIncident",
-    "Entity", "EntityIdentifier", "IncidentEntity", "IncidentVictim", "Victim",
+    "Entity", "EntityAssociationHistory", "EntityIdentifier", "EntityIndicator", "HistoricalIndicator",
+    "IncidentEntity", "IncidentIndicator", "IncidentVictim", "Victim", "VictimIndicator",
     "Branch", "FraudSubtype", "FraudType", "IncidentSource", "IncidentStatus", "SystemSetting",
 ]

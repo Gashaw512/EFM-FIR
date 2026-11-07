@@ -4,9 +4,9 @@ Confidential - Internal Use Only. Independent registry for historical fraud inci
 
 ## Status
 
-- Phase 1 (foundation): complete.
-- Phase 2 (authentication, role-based access control, layout, dashboard, user management): complete.
-- Phase 3 onward (incident registry and later modules): not started. Dashboard figures are real queries and show zeros until incidents exist.
+- Foundation, authentication, role-based access control, incident registry, dashboard, reporting, reference administration, and audit viewer are implemented.
+- Initial entity, victim, and historical indicator registries are implemented using migration 0005; backend workflows pass isolated PostgreSQL tests. Complete the interactive scenarios in `UAT_TEST_PLAN.md` before business sign-off.
+- Alembic head: 0005. Apply migrations only through a controlled change to the intended database.
 
 ## Prerequisites
 
@@ -68,13 +68,13 @@ Permissions are enforced by FastAPI dependencies on every endpoint; hiding menu 
 
 | Role | Permissions |
 |---|---|
-| System Administrator | user.manage, reference.manage, audit.view |
-| EFM Manager | incident.view, incident.review, report.view, export.records |
-| EFM Supervisor | incident.view, incident.edit, incident.review, report.view |
-| EFM Officer | incident.view, incident.create, incident.edit |
-| Read-Only EFM User | incident.view, report.view |
+| System Administrator | incident.oversight.view, user.manage, reference.manage, audit.view |
+| EFM Manager | incident.view, incident.review, report.view, export.records, masked entity/victim access, indicator.search |
+| EFM Supervisor | incident.view, incident.edit, incident.review, report.view, authorized sensitive entity/victim and indicator permissions |
+| EFM Officer | incident.view, incident.create, incident.edit, entity create/edit, victim create/search, indicator search/create |
+| Read-Only EFM User | incident.view, report.view, masked entity access |
 
-The matrix lives in `backend/app/core/permissions.py` and is synchronised into the database by the seed script. The System Administrator role deliberately has no incident access, so administrators land on the Administration page.
+The matrix lives in `backend/app/core/permissions.py` and is synchronised into the database by the seed script. System Administrator incident access is restricted to redacted oversight; it does not include incident editing, export, or sensitive entity/victim access.
 
 ## Security notes
 
@@ -87,13 +87,11 @@ The matrix lives in `backend/app/core/permissions.py` and is synchronised into t
 
 - Secrets (`JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `HMAC_LOOKUP_KEY`) come from environment variables only. Never commit `.env`.
 - The Incident ID format is a configurable setting; the placeholder `EFM-FRD-<year>-<sequence>` is used until the bank provides its official rule.
-- Fraud types, sources, and statuses are seeded into the database from the specification and are editable through the administration module (Phase 5). Branch lists and the official Excel template mapping must be supplied by the bank.
+- Reference dropdowns use the existing database reference rows. Add or change operational values only after the bank approves them; branch lists and the official Excel template mapping must be supplied by the bank.
 
 ## Roadmap
 
-1. Foundation (done)
-2. Authentication, roles, layout, dashboard (done)
-3. Incident registry
-4. Entity, victim, and historical search
-5. Reports, Excel import/export, audit trail, administration
-6. Testing, security review, deployment preparation
+1. Foundation, authentication, roles, dashboard, and incident registry (implemented)
+2. Initial entity, victim, and historical indicator repositories (implemented; isolated DB workflow tests outstanding)
+3. Complete approved reference-data lifecycle and Excel import
+4. End-to-end testing, security review, and deployment preparation

@@ -1,0 +1,119 @@
+# EFM-FIR Deployment Readiness
+
+**Status: Not approved for production deployment.** This document describes the existing application and deployment controls still needed. No deployment was performed, and the development server must not be exposed to the bank network.
+
+## Architecture
+
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Axios, Lucide React, and Recharts. Production output is static files from `frontend/dist`.
+- **Backend:** Python 3.11+, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic, psycopg 3, JWT authentication, and Argon2id password hashes.
+- **Database:** PostgreSQL. Current migration graph is linear `0001 -> 0002 -> 0003 -> 0004 -> 0005`.
+- **Application shape:** one API process, one PostgreSQL database, and a separately served frontend. There are no Docker/compose deployment manifests or production reverse-proxy configuration in the repository.
+- **Scope:** standalone manual registry and historical retrieval. There is no Clari5 connection, monitoring engine, automated transaction blocking, or scoring engine.
+
+## Current database verification
+
+`alembic heads` reported `0005 (head)`. A read-only `alembic current` against the configured database also returned `0005 (head)`, although the supplied environment context said that database was at 0004. No operation was performed against the configured database beyond this revision read. Verify the intended server, database name, owner, and change record with the database administrator before deployment work; do not infer production state from the local `.env`.
+
+The 0004-to-0005 migration was exercised in an isolated local PostgreSQL database with a synthetic preexisting incident. It preserved the existing incident and tables and created the new structures and indexes. Migration 0005 is forward-only: its downgrade raises an exception. Recovery requires a verified pre-change backup restore into a controlled recovery database or a corrective forward migration. Never attempt to edit applied migrations 0001–0005.
+
+## Backend deployment requirements
+
+- Use a bank-approved, patched Python runtime and isolated virtual environment; pin and scan approved dependency versions before release.
+- Serve FastAPI through an approved production ASGI process manager and internal reverse proxy. Do not use `uvicorn --reload` in production.
+- Set `APP_ENV=production` so interactive API docs are disabled. Configure strict allowed CORS origins for the deployed frontend only.
+- Use least-privilege database credentials. Separate schema migration credentials from the runtime application role where practical; the runtime role should not own the database or be able to alter schema.
+- Configure connection limits, timeouts, health checks, process supervision, and a controlled shutdown policy based on bank infrastructure standards.
+- Ensure exception responses remain generic and logs do not contain request bodies, credentials, tokens, full account/customer identifiers, or encryption/HMAC material.
+
+## Frontend deployment requirements
+
+- Build with the approved Node.js LTS release using the lockfile (`npm ci`, then `npm run build`).
+- Serve `frontend/dist` as static content through an approved internal web tier. Configure SPA fallback to `index.html`, appropriate cache headers, and a restrictive Content Security Policy after validating API requirements.
+- Route `/api` only to the approved internal backend address. Do not publish the Vite development server or its proxy to the bank network.
+- Configure API origin, TLS, CORS, and browser session policy with the bank web/security teams.
+
+## PostgreSQL and migrations
+
+- Use a supported, bank-approved PostgreSQL release with TLS where connections cross trust boundaries, encrypted storage, least-privilege roles, monitored capacity, and reviewed `pg_hba.conf` rules.
+- Preserve backups and test restoration before any production migration. Confirm schema revision and server/database identity before maintenance.
+- Deployment migration sequence: take/verify backup; review migration SQL; apply `alembic upgrade head` once through the approved release job; query `alembic current`; verify application health and key record counts; retain logs and approval evidence.
+- 0005 adds protected entity/victim fields, entity association review metadata/history, indicator/link tables, and permissions. It was approved as a new forward-only migration. Do not run it automatically during application startup.
+- Rollback: there is no supported Alembic downgrade from 0005. If application rollback is required, use the pre-migration backup only under the bank's restore procedure or prepare and review a forward compatibility/fix migration. A database restore may lose writes made after the backup; coordinate and record that decision.
+- Keep database backups encrypted, access-controlled, and covered by retention, offsite replication, and restore testing. Include encryption/HMAC key recovery in backup and disaster-recovery planning.
+
+## Environment variables and secret management
+
+Backend settings in `backend/app/core/config.py`:
+
+| Variable | Purpose | Deployment handling |
+|---|---|---|
+| `DATABASE_URL` | SQLAlchemy PostgreSQL connection | Inject from approved secret/configuration service; never use the developer database |
+| `JWT_SECRET` | Signs access tokens | Generate high-entropy value, store/rotate under bank policy |
+| `JWT_ALGORITHM` | Token algorithm | Keep to the approved configured algorithm; do not accept algorithm from a token |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access-token lifetime | Set to approved session policy; current default is 30 minutes |
+| `FIELD_ENCRYPTION_KEY` | Encrypts new sensitive profile/indicator fields | Stable, high-entropy key in approved KMS/HSM/secret store; plan key versioning, rotation, and recovery before live PII |
+| `HMAC_LOOKUP_KEY` | Enables exact-match lookup of protected values | Separate high-entropy secret; preserve securely for lookup continuity and plan rotation |
+| `APP_ENV` | Runtime mode | Set `production` to suppress API docs |
+| `CORS_ORIGINS` | Allowed browser origins | Exact deployed internal origins only |
+| `INCIDENT_ID_PREFIX`, `INCIDENT_ID_SEQ_DIGITS` | Incident ID settings | Replace with the bank-approved ID convention before production |
+
+Do not put production keys in source control, build artifacts, command history, incident records, or a copied developer `.env`. The ignored `backend/.env.uat` created for this local synthetic demo contains UAT-only random keys and must never be promoted or reused for a bank environment. Existing encrypted values require the matching key to decrypt; key loss is a data recovery event.
+
+## Access control and audit
+
+- Permissions are checked by FastAPI dependencies; frontend navigation filtering is not the security boundary.
+- Preserve the five existing roles. System Administrator has redacted incident oversight plus user/reference/audit administration, but no incident modification/export or sensitive victim/entity/indicator access by default.
+- Review the role matrix against approved job duties before assigning accounts. Use named accounts, strong onboarding/offboarding, periodic access recertification, MFA/SSO integration if available, and approved service-account controls.
+- Export endpoints require export permission and emit audit events. Keep exported files within approved protected storage, apply retention controls, and prevent public/static hosting.
+- Audit events are application-written, but append-only protection at the database level is not implemented/verified. Audit integrity and privileged DBA access need a bank-approved control before production.
+
+## Backup, recovery, logging, and monitoring
+
+- Establish scheduled encrypted full/incremental backups or PostgreSQL point-in-time recovery, offsite copies, retention, monitoring, and named recovery owners.
+- Rehearse restoration into an isolated environment and verify incident counts, currencies, audit records, encrypted-field decryption, and key availability.
+- Configure centralized, structured, redacted application and database logs, retention, time synchronization, alert thresholds, and access review. The repository does not configure a production logging/monitoring stack.
+- Use `/api/health` for liveness and `/api/health/db` for database readiness. Restrict health endpoint exposure at the reverse proxy as appropriate; do not make operational diagnostics public.
+- Monitor API availability, database connections/locks/capacity, migration state, backup success, failed authentication rates, export activity, and encryption failures. Define incident response and escalation.
+
+## Production security gaps / blockers
+
+1. No login throttling, lockout, MFA, or bank SSO integration is implemented.
+2. JWT is stored in browser `sessionStorage`; session theft/XSS impact and the preferred cookie/SSO model require security review.
+3. Encryption/HMAC implementation has no key version/rotation workflow. Legacy plaintext columns/data are not migrated or scrubbed, so do not assume all historical data is encrypted.
+4. Audit data has no database-enforced append-only control or tamper-evident chain.
+5. No production reverse-proxy, CSP, deployment manifests, centralized logging, monitoring, backup/restore automation, or disaster-recovery runbook is configured here.
+6. Backend full suite passes on isolated PostgreSQL, and frontend production build passes, but there is no browser automation. Complete the interactive scenarios in `UAT_TEST_PLAN.md`.
+7. Reference administration does not yet manage approved channel/status values, and reports do not yet cover historical entity/indicator associations. Confirm these scope gaps with business owners before UAT sign-off.
+8. Excel import and the approved bank template mapping are not implemented; CSV exports are available for current incident/grouped reports.
+9. Complete bank security, privacy, architecture, records-retention, data residency, backup/recovery, and operational approval before handling live banking data.
+
+## Controlled local UAT commands (PowerShell)
+
+Run the commands from an approved local UAT workstation only. `UAT_DATABASE_URL` must point to the already seeded local database and must not be the configured operational database. Load the ignored UAT-only keys from `backend/.env.uat` without displaying them:
+
+```powershell
+Set-Location "D:\Wegagen Material\project\EFM-FIR\backend"
+$env:UAT_DATABASE_URL = & .venv\Scripts\python.exe -c "from app.core.config import get_settings; from sqlalchemy.engine import make_url; print(make_url(get_settings().database_url).set(database='efm_fir_uat_63ad95d3').render_as_string(hide_password=False))"
+Get-Content .env.uat | Where-Object { $_ -match '^(FIELD_ENCRYPTION_KEY|HMAC_LOOKUP_KEY)=' } | ForEach-Object {
+    $parts = $_.Split('=', 2)
+    Set-Item -Path ("Env:" + $parts[0]) -Value $parts[1]
+}
+$env:DATABASE_URL = $env:UAT_DATABASE_URL
+alembic current
+Remove-Item Env:DATABASE_URL
+python -m scripts.seed_uat_data
+$env:DATABASE_URL = $env:UAT_DATABASE_URL
+python -m scripts.create_admin --username uat-admin --full-name "UAT Administrator"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second PowerShell window, build/serve locally (do not bind to a bank-facing interface):
+
+```powershell
+Set-Location "D:\Wegagen Material\project\EFM-FIR\frontend"
+npm ci
+npm run build
+npm run dev -- --host 127.0.0.1
+```
+
+For bank deployment, replace these local commands with the reviewed internal release pipeline, approved reverse proxy, secret injection, and monitoring procedures. No deployment is authorized by this document.

@@ -5,6 +5,7 @@ per session. Business tables are emptied after every test. All data is synthetic
 """
 import os
 import uuid
+from secrets import token_urlsafe
 from datetime import date
 from decimal import Decimal
 
@@ -14,6 +15,8 @@ TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://postgres
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-0123456789"
 os.environ["ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
+os.environ["FIELD_ENCRYPTION_KEY"] = token_urlsafe(48)
+os.environ["HMAC_LOOKUP_KEY"] = token_urlsafe(48)
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -47,7 +50,7 @@ def _clean():
     yield
     with engine.begin() as conn:
         conn.execute(text(
-            "TRUNCATE audit_logs, revoked_tokens, related_incidents, incident_status_history, incident_entities, "
+            "TRUNCATE audit_logs, revoked_tokens, entity_association_history, incident_indicators, entity_indicators, victim_indicators, historical_indicators, related_incidents, incident_status_history, incident_entities, "
             "incident_victims, investigation_notes, evidence_metadata, financial_impacts, incidents, entities, victims, "
             "user_roles, app_users CASCADE"
         ))

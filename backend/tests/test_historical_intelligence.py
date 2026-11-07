@@ -1,0 +1,144 @@
+from datetime import date
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import select
+
+from app.models import (
+    AuditLog, EntityIdentifier, FinancialImpact, FraudType, HistoricalIndicator,
+    Incident, IncidentStatus, Victim,
+)
+
+
+def add_incident(db, user, *, ref, when, fraud_type, status, exposure="0", loss="0", recovered="0", severity=None):
+    fraud_type_row = db.scalar(select(FraudType).where(FraudType.name == fraud_type))
+    status_row = db.scalar(select(IncidentStatus).where(IncidentStatus.name == status))
+    incident = Incident(incident_ref=ref, incident_date=when, date_detected=when,
+        fraud_type_id=fraud_type_row.id, status_id=status_row.id,
+        brief_description=f"SYNTHETIC TEST ONLY: {ref}", registered_by_id=user.id, severity=severity)
+    db.add(incident)
+    db.flush()
+    db.add(FinancialImpact(incident_id=incident.id, currency="ETB", total_exposure=Decimal(exposure),
+        actual_loss=Decimal(loss), recovered_amount=Decimal(recovered)))
+    db.commit()
+    return incident
+
+
+def test_entity_create_update_confirm_and_history(client, actors, db):
+    officer = actors["users"]["officer"]
+    incident = add_incident(db, officer, ref="EFM-ENT-UAT-001", when=date(2026, 1, 12),
+                            fraud_type="Social Engineering Fraud", status="Submitted", severity="High")
+    created = client.post("/api/entities", headers=actors["headers"]["officer"], json={
+        "entity_type": "Individual", "full_name": "UAT Synthetic Person 101",
+        "telephone_number": "+999000000101", "incident_id": str(incident.id),
+        "source": "Synthetic UAT source", "evidence_reference": "UAT-EVIDENCE-101",
+    })
+    assert created.status_code == 201, created.text
+    entity = created.json()
+    assert entity["full_name"] == "UAT Synthetic Person 101"
+    assert entity["associations"][0]["association_status"] == "Reported"
+
+    identifier = db.scalar(select(EntityIdentifier).where(EntityIdentifier.entity_id == entity["id"]))
+    assert b"UAT Synthetic Person 101" not in identifier.value_encrypted
+    assert len(identifier.lookup_hmac) == 64
+
+    updated = client.patch(f"/api/entities/{entity['id']}", headers=actors["headers"]["officer"], json={
+        "alias": "UAT Alias 101", "reason": "Synthetic UAT correction",
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["alias"] == "UAT Alias 101"
+
+    confirmed = client.patch(f"/api/entities/{entity['id']}/incidents/{incident.id}/review",
+        headers=actors["headers"]["supervisor"], json={
+            "association_status": "Confirmed", "reason": "Synthetic test evidence reviewed",
+            "source": "Synthetic UAT evidence", "evidence_reference": "UAT-REVIEW-101", "confidence": "92.00",
+        })
+    assert confirmed.status_code == 200, confirmed.text
+    association = confirmed.json()["associations"][0]
+    assert association["association_status"] == "Confirmed"
+    assert [row["new_status"] for row in association["history"]] == ["Reported", "Confirmed"]
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "ENTITY_ASSOCIATION_REVIEWED")) is not None
+
+    denied = client.patch(f"/api/entities/{entity['id']}/incidents/{incident.id}/review",
+        headers=actors["headers"]["officer"], json={"association_status": "Cleared", "reason": "Not authorized"})
+    assert denied.status_code == 403
+
+
+def test_entity_duplicate_identifier_is_rejected(client, actors):
+    body = {"entity_type": "Individual", "full_name": "UAT Synthetic Person 102", "email": "person102@uat.invalid"}
+    first = client.post("/api/entities", headers=actors["headers"]["officer"], json=body)
+    assert first.status_code == 201
+    second = client.post("/api/entities", headers=actors["headers"]["officer"], json=body)
+    assert second.status_code == 409
+
+
+def test_victim_encryption_duplicate_search_and_incident_finances(client, actors, db):
+    officer = actors["users"]["officer"]
+    etb = add_incident(db, officer, ref="EFM-VIC-UAT-001", when=date(2026, 2, 1),
+                       fraud_type="Social Engineering Fraud", status="Submitted", loss="900", recovered="100")
+    usd = add_incident(db, officer, ref="EFM-VIC-UAT-002", when=date(2026, 3, 1),
+                       fraud_type="Card Linkage Change", status="Submitted", loss="500", recovered="50")
+    usd_financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == usd.id))
+    usd_financial.currency = "USD"
+    db.commit()
+
+    body = {"full_name": "UAT Synthetic Victim 101", "customer_reference": "SYN-UAT-CUST-101",
+            "account_reference": "SYN-UAT-ACCT-101", "telephone_number": "+999000000201"}
+    created = client.post("/api/victims", headers=actors["headers"]["officer"], json=body)
+    assert created.status_code == 201, created.text
+    victim = created.json()
+    assert victim["full_name"] == "[restricted]"
+    stored = db.get(Victim, UUID(victim["id"]))
+    assert b"UAT Synthetic Victim 101" not in stored.full_name_encrypted
+    assert stored.customer_reference is None
+
+    assert client.post("/api/victims", headers=actors["headers"]["officer"], json=body).status_code == 409
+    for incident in (etb, usd):
+        linked = client.post(f"/api/victims/{victim['id']}/incidents/{incident.id}",
+                             headers=actors["headers"]["officer"])
+        assert linked.status_code == 201, linked.text
+
+    exact = client.post("/api/victims/search", headers=actors["headers"]["supervisor"], json={"value": "SYN-UAT-CUST-101"})
+    assert exact.status_code == 200, exact.text
+    assert exact.json()["items"][0]["full_name"] == "UAT Synthetic Victim 101"
+    assert {row["currency"] for row in exact.json()["items"][0]["links"]} == {"ETB", "USD"}
+    assert Decimal(exact.json()["items"][0]["links"][0]["net_loss"]) in {Decimal("800.00"), Decimal("450.00")}
+
+    changed = client.patch(f"/api/victims/{victim['id']}", headers=actors["headers"]["supervisor"], json={
+        "full_name": "UAT Synthetic Victim 101 Corrected", "reason": "Synthetic UAT spelling correction",
+    })
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["full_name"].endswith("Corrected")
+    assert client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["admin"]).status_code == 403
+
+
+def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, db):
+    officer = actors["users"]["officer"]
+    first = add_incident(db, officer, ref="EFM-IND-UAT-001", when=date(2026, 4, 1),
+                         fraud_type="Social Engineering Fraud", status="Submitted", exposure="1000", loss="800", recovered="100")
+    second = add_incident(db, officer, ref="EFM-IND-UAT-002", when=date(2026, 5, 1),
+                          fraud_type="Card Linkage Change", status="Submitted", exposure="300", loss="250", recovered="0")
+    second_financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == second.id))
+    second_financial.currency = "USD"
+    db.commit()
+    body = {"indicator_type": "Beneficiary Account", "value": "SYN-UAT-BENEFICIARY-201",
+            "incident_ids": [str(first.id), str(second.id)]}
+    created = client.post("/api/indicators", headers=actors["headers"]["officer"], json=body)
+    assert created.status_code == 201, created.text
+    assert client.get("/api/indicators", headers=actors["headers"]["officer"]).status_code == 405
+
+    search_body = {"indicator_type": "Beneficiary Account", "value": body["value"]}
+    masked = client.post("/api/indicators/search", headers=actors["headers"]["officer"], json=search_body)
+    assert masked.status_code == 200, masked.text
+    assert masked.json()["value"] == "[restricted]"
+    assert set(masked.json()["incident_refs"]) == {"EFM-IND-UAT-001", "EFM-IND-UAT-002"}
+    assert {row["currency"] for row in masked.json()["financial_exposure_by_currency"]} == {"ETB", "USD"}
+    assert masked.json()["incident_count"] == 2
+
+    revealed = client.post("/api/indicators/search", headers=actors["headers"]["supervisor"], json=search_body)
+    assert revealed.status_code == 200
+    assert revealed.json()["value"] == body["value"]
+    assert client.post("/api/indicators/search", headers=actors["headers"]["readonly"], json=search_body).status_code == 403
+    assert client.post("/api/indicators/search", headers=actors["headers"]["admin"], json=search_body).status_code == 403
+    assert db.scalar(select(HistoricalIndicator).where(HistoricalIndicator.lookup_hmac.is_not(None))) is not None
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "INDICATOR_SEARCHED")) is not None
