@@ -116,7 +116,7 @@ export default function IncidentDetails() {
             </span>
           </div>
           <div className="flex gap-2">
-            {can("incident.create") && incident.status === "Draft" && incident.registered_by === user?.full_name && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
+            {can("incident.create") && incident.status === "Draft" && incident.registered_by === user?.full_name && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
             {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
           </div>
         </div>
@@ -137,7 +137,7 @@ export default function IncidentDetails() {
               {editField("Amount recovered", "amount_recovered", <input id="edit-amount_recovered" type="number" min="0" step="0.01" required value={form.amount_recovered} onChange={setValue("amount_recovered")} className={inputClass} />)}
             </div>
             {editField("Control gap identified", "control_gap_identified", <textarea id="edit-control_gap_identified" maxLength={10000} rows={3} value={form.control_gap_identified} onChange={setValue("control_gap_identified")} className={inputClass} />)}
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(false)} className="rounded-md border border-line px-4 py-2 text-sm text-ink">Cancel</button><button type="submit" disabled={update.isPending} className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{update.isPending ? "Saving" : "Save changes"}</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(false)} className="rounded-md border border-line px-4 py-2 text-sm text-ink">Cancel</button><button type="submit" disabled={update.isPending} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{update.isPending ? "Saving" : "Save changes"}</button></div>
           </form>
         ) : (
           <dl className="grid gap-x-6 gap-y-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -176,7 +176,7 @@ export default function IncidentDetails() {
             <div className="mt-3 space-y-3">
               <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => ALLOWED_NEXT_STATUS[incident.status]?.includes(item.name)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
               <textarea aria-label="Status change reason" value={statusReason} onChange={(event) => setStatusReason(event.target.value)} maxLength={1000} placeholder="Reason" className={inputClass} />
-              <button type="button" disabled={!nextStatus || !statusReason.trim() || changeStatus.isPending} onClick={() => changeStatus.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Update status</button>
+              <button type="button" disabled={!nextStatus || !statusReason.trim() || changeStatus.isPending} onClick={() => changeStatus.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">Update status</button>
             </div>
           </div>
           <div className="rounded-lg border border-line bg-white p-5">

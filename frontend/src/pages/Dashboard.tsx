@@ -194,7 +194,7 @@ export default function Dashboard() {
           </select>
         </div>
         <div className="flex items-end gap-2">
-          <button type="submit" disabled={invalidRange} className="inline-flex items-center rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50">Apply filters</button>
+          <button type="submit" disabled={invalidRange} className="inline-flex items-center rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90 disabled:opacity-50">Apply filters</button>
           <button type="button" onClick={reset} className={buttonSecondary}>Reset</button>
         </div>
         {invalidRange && <p className="text-xs text-danger sm:col-span-2 lg:col-span-6">Start date must not be after end date.</p>}
@@ -259,7 +259,7 @@ export default function Dashboard() {
               ["Awaiting review", workQueues.data?.awaiting_review ?? []],
               ["Follow-up dates due", workQueues.data?.requiring_follow_up ?? []],
             ] as const).map(([title, items]) => <Card key={title} title={title}>
-              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-brand hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
+              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
             </Card>)}
           </section>
           <p className="mt-2 text-xs text-ink-muted">Follow-up queue uses investigation notes with a follow-up date on or before today. The current note model does not track completion, so completed follow-ups may still appear.</p>

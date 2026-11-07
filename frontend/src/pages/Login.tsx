@@ -6,6 +6,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { buttonPrimary, inputClass } from "../components/ui";
+import WegagenLogo from "../components/WegagenLogo";
 import { errorMessage } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
@@ -43,15 +44,16 @@ export default function Login() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface px-4">
       <div className="w-full max-w-sm overflow-hidden rounded-lg border border-line bg-white">
-        <div className="border-b-4 border-brand-accent bg-brand px-6 py-6 text-white">
-          <div className="text-xl font-semibold tracking-wide">EFM-FIR</div>
-          <div className="text-sm text-white/80">Enterprise Fraud Incident Registry</div>
-          <div className="mt-1 text-xs text-white/60">Enterprise Fraud Management Division</div>
+        <div className="border-b border-line bg-white px-6 py-6 text-center">
+          <WegagenLogo className="mx-auto h-20 w-full max-w-[15rem]" />
+          <h1 className="mt-3 text-xl font-semibold tracking-wide text-ink-strong">EFM-FIR</h1>
+          <p className="mt-1 text-sm text-ink">Enterprise Fraud Incident Registry</p>
+          <p className="mt-1 text-xs text-ink-muted">Enterprise Fraud Management Division</p>
         </div>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 p-6" noValidate>
-          <h1 className="flex items-center gap-2 text-base font-semibold text-ink-strong">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-ink-strong">
             <Lock size={16} aria-hidden /> Sign in
-          </h1>
+          </h2>
           {error && (
             <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
               {error}

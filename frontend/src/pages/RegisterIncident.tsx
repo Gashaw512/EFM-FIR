@@ -123,7 +123,7 @@ export default function RegisterIncident() {
               setServerError(null);
               save.mutate(form);
             }
-          }} className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50">{save.isPending ? "Submitting" : "Submit"}</button>
+          }} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90 disabled:opacity-50">{save.isPending ? "Submitting" : "Submit"}</button>
         </div>
       </form>
     </div>

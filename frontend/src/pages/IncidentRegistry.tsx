@@ -52,7 +52,7 @@ export default function IncidentRegistry() {
       <PageHeader
         title="Incident Registry"
         description="Search and review manually registered fraud incidents. Financial values remain grouped by their recorded currency."
-        actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
+        actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
       />
 
       <form onSubmit={(event) => { event.preventDefault(); setPage(1); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -79,7 +79,7 @@ export default function IncidentRegistry() {
                 {["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity", "Brief Description", "Financial Loss", "Recovered", "Net Loss", "Status", "Registered By"].map((label) => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}
               </tr></thead>
               <tbody>{incidents.data.items.map((item) => <tr key={item.id} className="border-t border-line hover:bg-surface/70">
-                <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} className="text-brand underline-offset-2 hover:underline">{item.incident_ref}</Link></td>
+                <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} className="text-ink-strong underline-offset-2 hover:underline">{item.incident_ref}</Link></td>
                 <td className="whitespace-nowrap px-3 py-3">{item.date_detected}</td><td className="px-3 py-3">{item.channel ?? "—"}</td>
                 <td className="px-3 py-3">{item.fraud_category}</td><td className="px-3 py-3">{item.fraud_type ?? "—"}</td>
                 <td className="px-3 py-3">{item.severity ?? "—"}</td><td className="max-w-xs truncate px-3 py-3" title={item.brief_description}>{item.brief_description}</td>

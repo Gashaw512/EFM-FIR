@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --efm-orange: 255 102 0; /* #FF6600 */
+  --efm-navy: 15 23 42; /* #0F172A */
+  --efm-slate: 51 65 85; /* #334155 */
+  --efm-white: 255 255 255; /* #FFFFFF */
+  --efm-border: rgb(var(--efm-slate) / 0.2);
+  --efm-chart-hover: rgb(var(--efm-slate) / 0.05);
+}
+
 body {
-  @apply bg-surface text-ink antialiased;
+  @apply bg-white text-ink antialiased;
 }

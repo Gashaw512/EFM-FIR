@@ -29,7 +29,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
       <div>
         <p className="text-ink">{message}</p>
         {onRetry && (
-          <button type="button" onClick={onRetry} className="mt-2 font-medium text-brand underline">
+          <button type="button" onClick={onRetry} className="mt-2 font-medium text-ink-strong underline">
             Try again
           </button>
         )}
@@ -96,6 +96,6 @@ export function StatusBadge({ status }: { status: string }) {
 export const inputClass =
   "w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand";
 export const buttonPrimary =
-  "inline-flex items-center justify-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50";
 export const buttonSecondary =
   "inline-flex items-center justify-center gap-2 rounded-md border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-surface-alt disabled:opacity-50";

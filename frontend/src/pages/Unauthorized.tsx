@@ -7,7 +7,7 @@ export default function Unauthorized() {
       <ShieldAlert size={32} className="mx-auto text-warning" aria-hidden />
       <h1 className="mt-3 text-lg font-semibold text-ink-strong">Access denied</h1>
       <p className="mt-2 text-sm text-ink-muted">Your account does not have permission to view this page. Contact a System Administrator if you need access.</p>
-      <Link to="/" className="mt-4 inline-block text-sm font-medium text-brand underline">
+      <Link to="/" className="mt-4 inline-block text-sm font-medium text-ink-strong underline">
         Return to the start page
       </Link>
     </div>

@@ -4,10 +4,20 @@ export default {
   theme: {
     extend: {
       colors: {
-        brand: { DEFAULT: "#112E82", accent: "#FFB612" },
-        ink: { DEFAULT: "#1E293B", strong: "#0F172A", muted: "#64748B" },
-        surface: { DEFAULT: "#F8FAFC", alt: "#F1F5F9" },
-        line: "#E2E8F0",
+        brand: {
+          DEFAULT: "rgb(var(--efm-orange) / <alpha-value>)",
+          accent: "rgb(var(--efm-orange) / <alpha-value>)",
+        },
+        ink: {
+          DEFAULT: "rgb(var(--efm-slate) / <alpha-value>)",
+          strong: "rgb(var(--efm-navy) / <alpha-value>)",
+          muted: "rgb(var(--efm-slate) / <alpha-value>)",
+        },
+        surface: {
+          DEFAULT: "rgb(var(--efm-white) / <alpha-value>)",
+          alt: "rgb(var(--efm-slate) / 0.04)",
+        },
+        line: "rgb(var(--efm-slate) / 0.2)",
         success: "#15803D",
         warning: "#D97706",
         danger: "#DC2626",
