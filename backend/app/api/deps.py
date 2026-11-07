@@ -65,3 +65,14 @@ def require_permission(code: str) -> Callable[[AuthContext], AuthContext]:
         return ctx
 
     return checker
+
+
+def require_any_permission(*codes: str) -> Callable[[AuthContext], AuthContext]:
+    """Dependency factory for endpoints accessible through one of several explicit grants."""
+
+    def checker(ctx: AuthContext = Depends(get_auth_context)) -> AuthContext:
+        if not ctx.permissions.intersection(codes):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to perform this action")
+        return ctx
+
+    return checker

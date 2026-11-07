@@ -1,0 +1,110 @@
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+Severity = Literal["Low", "Medium", "High", "Critical"]
+CreateAction = Literal["save", "submit"]
+
+
+class IncidentCreate(BaseModel):
+    date_detected: date
+    channel: str | None = Field(default=None, max_length=100)
+    fraud_category_id: uuid.UUID
+    fraud_type_id: uuid.UUID | None = None
+    severity: Severity
+    brief_description: str = Field(min_length=1, max_length=500)
+    control_gap_identified: str | None = Field(default=None, max_length=10000)
+    financial_loss: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
+    amount_recovered: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
+    currency: str = Field(default="ETB", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+    action: CreateAction = "save"
+
+    @model_validator(mode="after")
+    def _recovery_cannot_exceed_loss(self):
+        if self.amount_recovered > self.financial_loss:
+            raise ValueError("Amount recovered cannot exceed financial loss")
+        return self
+
+
+class IncidentUpdate(BaseModel):
+    date_detected: date | None = None
+    channel: str | None = Field(default=None, max_length=100)
+    fraud_category_id: uuid.UUID | None = None
+    fraud_type_id: uuid.UUID | None = None
+    severity: Severity | None = None
+    brief_description: str | None = Field(default=None, min_length=1, max_length=500)
+    control_gap_identified: str | None = Field(default=None, max_length=10000)
+    financial_loss: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    amount_recovered: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided")
+        return self
+
+
+class IncidentStatusChange(BaseModel):
+    status_id: uuid.UUID
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class IncidentConfirmationChange(BaseModel):
+    is_confirmed_fraud: bool
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class IncidentListItem(BaseModel):
+    id: uuid.UUID
+    incident_ref: str
+    date_detected: date
+    channel: str | None
+    fraud_category: str
+    fraud_type: str | None
+    severity: str | None
+    brief_description: str
+    financial_loss: str
+    amount_recovered: str
+    net_loss: str
+    currency: str
+    status: str
+    registered_by: str
+
+
+class StatusHistoryItem(BaseModel):
+    from_status: str | None
+    to_status: str
+    changed_by: str
+    changed_at: datetime
+    reason: str | None
+
+
+class IncidentDetail(IncidentListItem):
+    view_scope: Literal["full", "oversight"]
+    fraud_category_id: uuid.UUID
+    fraud_type_id: uuid.UUID | None
+    incident_date: date
+    date_reported: date | None
+    detailed_description: str | None
+    control_gap_identified: str | None
+    detection_method: str | None
+    incident_location: str | None
+    external_reference: str | None
+    transaction_reference: str | None
+    investigation_status: str | None
+    is_confirmed_fraud: bool
+    assigned_officer: str | None
+    created_at: datetime
+    updated_at: datetime
+    status_history: list[StatusHistoryItem]
+
+
+class IncidentPage(BaseModel):
+    items: list[IncidentListItem]
+    total: int
+    page: int
+    page_size: int

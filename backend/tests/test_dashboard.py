@@ -2,29 +2,29 @@ from datetime import date
 
 from sqlalchemy import select
 
-from app.models import FraudType, IncidentStatus
+from app.models import FinancialImpact, FraudType, Incident, IncidentStatus
 from tests.conftest import add_incident
 
 
 def _seed(db, user):
     add_incident(db, user, ref="T-1", when=date(2026, 1, 10), fraud_type="Card Linkage Change", status="Submitted",
-                 source="Customer Reported", exposure="1000.50", loss="800.25", recovered="100.00")
+                 source="Customer Reported", exposure="1000.50", loss="800.25", recovered="100.00", severity="High")
     add_incident(db, user, ref="T-2", when=date(2026, 1, 20), fraud_type="Card Linkage Change", status="Under Review",
-                 source="Customer Reported", exposure="2000", loss="500", recovered="500", confirmed=True)
+                 source="Customer Reported", exposure="2000", loss="500", recovered="500", confirmed=True, severity="Critical")
     add_incident(db, user, ref="T-3", when=date(2026, 2, 5), fraud_type="Social Engineering Fraud", status="Under Investigation",
-                 source="Branch Reported", exposure="300", loss="300", recovered="0", confirmed=True)
+                 source="Branch Reported", exposure="300", loss="300", recovered="0", confirmed=True, severity="Medium")
     add_incident(db, user, ref="T-4", when=date(2026, 3, 1), fraud_type="DR from No DR", status="Closed",
-                 exposure="50", loss="0", recovered="0")
+                 exposure="50", loss="0", recovered="0", severity="Low")
     add_incident(db, user, ref="T-5", when=date(2026, 3, 15), fraud_type="DR from No DR", status="Draft",
-                 source="Internal Audit", exposure="10", loss="10", recovered="5")
+                 source="Internal Audit", exposure="10", loss="10", recovered="5", severity="High")
 
 
 def test_empty_database_returns_zeros_and_empty_lists(client, actors):
     h = actors["headers"]["officer"]
     s = client.get("/api/dashboard/summary", headers=h).json()
-    assert all(v == 0 for v in s.values()), s
+    assert s["total_incidents"] == 0 and s["financial_totals_by_currency"] == []
     c = client.get("/api/dashboard/charts", headers=h).json()
-    assert c == {"monthly": [], "by_fraud_type": [], "by_status": [], "by_source": []}
+    assert c == {"monthly": [], "by_fraud_type": [], "by_severity": [], "by_status": [], "by_source": []}
     r = client.get("/api/dashboard/recent-incidents", headers=h).json()
     assert r["items"] == [] and r["total"] == 0
 
@@ -38,24 +38,45 @@ def test_summary_calculations(client, actors, db):
     assert s["under_investigation_incidents"] == 1
     assert s["closed_incidents"] == 1
     assert s["confirmed_incidents"] == 2
-    assert s["total_financial_exposure"] == 3360.50
-    assert s["actual_financial_loss"] == 1610.25
-    assert s["recovered_amount"] == 605.00
+    assert s["financial_totals_by_currency"] == [{
+        "currency": "ETB", "total_financial_exposure": "3360.50", "financial_loss": "1610.25",
+        "amount_recovered": "605.00", "outstanding_loss": "1005.25",
+    }]
 
 
 def test_summary_filters(client, actors, db):
     _seed(db, actors["users"]["officer"])
     h = actors["headers"]["manager"]
     s = client.get("/api/dashboard/summary", params={"start_date": "2026-01-01", "end_date": "2026-01-31"}, headers=h).json()
-    assert s["total_incidents"] == 2 and s["total_financial_exposure"] == 3000.50 and s["confirmed_incidents"] == 1
+    assert s["total_incidents"] == 2 and s["financial_totals_by_currency"][0]["total_financial_exposure"] == "3000.50" and s["confirmed_incidents"] == 1
     ft = db.scalar(select(FraudType.id).where(FraudType.name == "DR from No DR"))
     s = client.get("/api/dashboard/summary", params={"fraud_type_id": str(ft)}, headers=h).json()
-    assert s["total_incidents"] == 2 and s["closed_incidents"] == 1 and s["total_financial_exposure"] == 60
+    assert s["total_incidents"] == 2 and s["closed_incidents"] == 1 and s["financial_totals_by_currency"][0]["total_financial_exposure"] == "60.00"
     st = db.scalar(select(IncidentStatus.id).where(IncidentStatus.name == "Closed"))
     s = client.get("/api/dashboard/summary", params={"status_id": str(st), "fraud_type_id": str(ft)}, headers=h).json()
     assert s["total_incidents"] == 1
     bad = client.get("/api/dashboard/summary", params={"start_date": "2026-05-01", "end_date": "2026-01-01"}, headers=h)
     assert bad.status_code == 422
+
+
+def test_dashboard_keeps_financial_totals_separate_by_currency(client, actors, db):
+    user = actors["users"]["officer"]
+    add_incident(db, user, ref="CUR-ETB", when=date(2026, 4, 1), fraud_type="Card Linkage Change", status="Submitted",
+                 exposure="150", loss="100", recovered="25")
+    usd_incident = add_incident(db, user, ref="CUR-USD", when=date(2026, 4, 2), fraud_type="Card Linkage Change", status="Submitted",
+                                exposure="75", loss="50", recovered="10")
+    usd_financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == usd_incident.id))
+    usd_financial.currency = "USD"
+    db.commit()
+
+    response = client.get("/api/dashboard/summary", headers=actors["headers"]["manager"])
+    assert response.status_code == 200
+    assert response.json()["financial_totals_by_currency"] == [
+        {"currency": "ETB", "total_financial_exposure": "150.00", "financial_loss": "100.00",
+         "amount_recovered": "25.00", "outstanding_loss": "75.00"},
+        {"currency": "USD", "total_financial_exposure": "75.00", "financial_loss": "50.00",
+         "amount_recovered": "10.00", "outstanding_loss": "40.00"},
+    ]
 
 
 def test_chart_data(client, actors, db):
@@ -66,6 +87,8 @@ def test_chart_data(client, actors, db):
     assert types == {"Card Linkage Change": 2, "DR from No DR": 2, "Social Engineering Fraud": 1}
     assert {p["label"]: p["count"] for p in c["by_status"]} == {
         "Submitted": 1, "Under Review": 1, "Under Investigation": 1, "Closed": 1, "Draft": 1}
+    assert {p["label"]: p["count"] for p in c["by_severity"]} == {
+        "Critical": 1, "High": 2, "Low": 1, "Medium": 1}
     assert {p["label"]: p["count"] for p in c["by_source"]} == {
         "Customer Reported": 2, "Branch Reported": 1, "Internal Audit": 1, "Not specified": 1}
 
@@ -77,9 +100,9 @@ def test_recent_incidents_fields_ordering_and_pagination(client, actors, db):
     assert page1["total"] == 5 and len(page1["items"]) == 2
     assert [i["incident_ref"] for i in page1["items"]] == ["T-5", "T-4"]  # most recently registered first
     item = page1["items"][0]
-    assert set(item) == {"id", "incident_ref", "incident_date", "fraud_type", "brief_description", "total_exposure",
+    assert set(item) == {"id", "incident_ref", "date_detected", "fraud_type", "brief_description", "financial_loss",
                          "currency", "status", "registered_by"}
-    assert item["registered_by"] == "Officer" and item["status"] == "Draft" and item["total_exposure"] == 10
+    assert item["registered_by"] == "Officer" and item["status"] == "Draft" and item["financial_loss"] == "10.00"
     page3 = client.get("/api/dashboard/recent-incidents", params={"page": 3, "page_size": 2}, headers=h).json()
     assert [i["incident_ref"] for i in page3["items"]] == ["T-1"]
     assert client.get("/api/dashboard/recent-incidents", params={"page_size": 1000}, headers=h).status_code == 422

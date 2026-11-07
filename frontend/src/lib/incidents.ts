@@ -1,0 +1,91 @@
+import { api } from "./api";
+
+export type Severity = "Low" | "Medium" | "High" | "Critical";
+
+export interface RefItem {
+  id: string;
+  name: string;
+}
+
+export interface IncidentListItem {
+  id: string;
+  incident_ref: string;
+  date_detected: string;
+  channel: string | null;
+  fraud_category: string;
+  fraud_type: string | null;
+  severity: Severity | null;
+  brief_description: string;
+  financial_loss: string;
+  amount_recovered: string;
+  net_loss: string;
+  currency: string;
+  status: string;
+  registered_by: string;
+}
+
+export interface StatusHistoryItem {
+  from_status: string | null;
+  to_status: string;
+  changed_by: string;
+  changed_at: string;
+  reason: string | null;
+}
+
+export interface IncidentDetail extends IncidentListItem {
+  view_scope: "full" | "oversight";
+  fraud_category_id: string;
+  fraud_type_id: string | null;
+  incident_date: string;
+  date_reported: string | null;
+  detailed_description: string | null;
+  control_gap_identified: string | null;
+  detection_method: string | null;
+  incident_location: string | null;
+  external_reference: string | null;
+  transaction_reference: string | null;
+  investigation_status: string | null;
+  is_confirmed_fraud: boolean;
+  assigned_officer: string | null;
+  created_at: string;
+  updated_at: string;
+  status_history: StatusHistoryItem[];
+}
+
+export interface IncidentPage {
+  items: IncidentListItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export function moneyText(value: string): string {
+  const [whole = "0", fraction = "00"] = value.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${grouped}.${fraction.padEnd(2, "0").slice(0, 2)}`;
+}
+
+export function netLossText(loss: string, recovered: string): string {
+  try {
+    const cents = (text: string) => {
+      const [whole = "0", fraction = ""] = text.split(".");
+      return BigInt(whole || "0") * 100n + BigInt((fraction + "00").slice(0, 2));
+    };
+    const value = cents(loss) - cents(recovered);
+    const sign = value < 0n ? "-" : "";
+    const absolute = value < 0n ? -value : value;
+    return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+  } catch {
+    return "—";
+  }
+}
+
+export const incidentApi = {
+  list: async (params: Record<string, string | number>) => (await api.get<IncidentPage>("/incidents", { params })).data,
+  detail: async (id: string) => (await api.get<IncidentDetail>(`/incidents/${id}`)).data,
+  categories: async () => (await api.get<RefItem[]>("/reference/fraud-types")).data,
+  types: async (categoryId: string) =>
+    (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
+  statuses: async () => (await api.get<RefItem[]>("/reference/statuses")).data,
+  channels: async () => (await api.get<string[]>("/reference/channels")).data,
+};

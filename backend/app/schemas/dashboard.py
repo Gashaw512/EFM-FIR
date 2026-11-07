@@ -4,6 +4,14 @@ from datetime import date
 from pydantic import BaseModel
 
 
+class CurrencyTotals(BaseModel):
+    currency: str
+    total_financial_exposure: str
+    financial_loss: str
+    amount_recovered: str
+    outstanding_loss: str
+
+
 class DashboardSummary(BaseModel):
     total_incidents: int
     submitted_incidents: int
@@ -11,9 +19,7 @@ class DashboardSummary(BaseModel):
     under_investigation_incidents: int
     closed_incidents: int
     confirmed_incidents: int
-    total_financial_exposure: float
-    actual_financial_loss: float
-    recovered_amount: float
+    financial_totals_by_currency: list[CurrencyTotals]
 
 
 class CountPoint(BaseModel):
@@ -24,6 +30,7 @@ class CountPoint(BaseModel):
 class DashboardCharts(BaseModel):
     monthly: list[CountPoint]
     by_fraud_type: list[CountPoint]
+    by_severity: list[CountPoint]
     by_status: list[CountPoint]
     by_source: list[CountPoint]
 
@@ -31,10 +38,10 @@ class DashboardCharts(BaseModel):
 class RecentIncident(BaseModel):
     id: uuid.UUID
     incident_ref: str
-    incident_date: date
+    date_detected: date
     fraud_type: str
     brief_description: str
-    total_exposure: float
+    financial_loss: str
     currency: str | None
     status: str
     registered_by: str

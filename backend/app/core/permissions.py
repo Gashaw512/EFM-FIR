@@ -1,6 +1,7 @@
 """Permission catalog and role matrix. The database is synced from this by app.services.rbac."""
 
 INCIDENT_VIEW = "incident.view"
+INCIDENT_OVERSIGHT_VIEW = "incident.oversight.view"
 INCIDENT_CREATE = "incident.create"
 INCIDENT_EDIT = "incident.edit"
 INCIDENT_REVIEW = "incident.review"
@@ -12,6 +13,7 @@ AUDIT_VIEW = "audit.view"
 
 PERMISSIONS: dict[str, str] = {
     INCIDENT_VIEW: "View incidents and the incident dashboard",
+    INCIDENT_OVERSIGHT_VIEW: "View redacted incident and dashboard oversight summaries",
     INCIDENT_CREATE: "Register new incidents",
     INCIDENT_EDIT: "Edit incident information",
     INCIDENT_REVIEW: "Review incidents and update review/investigation status",
@@ -29,7 +31,7 @@ EFM_OFFICER = "EFM Officer"
 READ_ONLY = "Read-Only EFM User"
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
-    SYSTEM_ADMINISTRATOR: [USER_MANAGE, REFERENCE_MANAGE, AUDIT_VIEW],
+    SYSTEM_ADMINISTRATOR: [INCIDENT_OVERSIGHT_VIEW, USER_MANAGE, REFERENCE_MANAGE, AUDIT_VIEW],
     EFM_MANAGER: [INCIDENT_VIEW, INCIDENT_REVIEW, REPORT_VIEW, EXPORT_RECORDS],
     EFM_SUPERVISOR: [INCIDENT_VIEW, INCIDENT_EDIT, INCIDENT_REVIEW, REPORT_VIEW],
     EFM_OFFICER: [INCIDENT_VIEW, INCIDENT_CREATE, INCIDENT_EDIT],

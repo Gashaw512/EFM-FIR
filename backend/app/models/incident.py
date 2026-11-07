@@ -43,6 +43,8 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     reporting_department: Mapped[str | None] = mapped_column(String(150))
     reporting_officer: Mapped[str | None] = mapped_column(String(150))
     brief_description: Mapped[str] = mapped_column(String(500), nullable=False)
+    severity: Mapped[str | None] = mapped_column(String(20))
+    control_gap_identified: Mapped[str | None] = mapped_column(Text)
     detailed_description: Mapped[str | None] = mapped_column(Text)
     detection_method: Mapped[str | None] = mapped_column(String(200))
     fraud_channel: Mapped[str | None] = mapped_column(String(100))

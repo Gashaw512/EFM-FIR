@@ -1,0 +1,478 @@
+"""Incident registry operations using existing incident, financial, history and audit models."""
+import re
+import uuid
+import zlib
+from datetime import date
+from decimal import Decimal
+
+from fastapi import HTTPException, status
+from sqlalchemy import Select, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
+
+from app.core.config import get_settings
+from app.models import (
+    AppUser,
+    FinancialImpact,
+    FraudSubtype,
+    FraudType,
+    Incident,
+    IncidentSource,
+    IncidentStatus,
+    IncidentStatusHistory,
+    SystemSetting,
+)
+from app.schemas.incident import (
+    IncidentConfirmationChange,
+    IncidentCreate,
+    IncidentDetail,
+    IncidentListItem,
+    IncidentPage,
+    IncidentStatusChange,
+    IncidentUpdate,
+    StatusHistoryItem,
+)
+from app.services.audit import record_audit
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found")
+
+
+def _bundle_query():
+    assigned_user = aliased(AppUser)
+    return (
+        select(
+            Incident,
+            FraudType.name,
+            FraudSubtype.name,
+            IncidentStatus.name,
+            AppUser.full_name,
+            FinancialImpact,
+            assigned_user.full_name,
+        )
+        .join(FraudType, FraudType.id == Incident.fraud_type_id)
+        .outerjoin(FraudSubtype, FraudSubtype.id == Incident.fraud_subtype_id)
+        .join(IncidentStatus, IncidentStatus.id == Incident.status_id)
+        .join(AppUser, AppUser.id == Incident.registered_by_id)
+        .outerjoin(FinancialImpact, FinancialImpact.incident_id == Incident.id)
+        .outerjoin(assigned_user, assigned_user.id == Incident.assigned_officer_id)
+    )
+
+
+def _amount(value: Decimal | None) -> str:
+    return format(value or Decimal("0.00"), ".2f")
+
+
+def _item(row) -> IncidentListItem:
+    incident, category, fraud_type, incident_status, registered_by, financial, _assigned = row
+    loss = financial.actual_loss if financial else Decimal("0.00")
+    recovered = financial.recovered_amount if financial else Decimal("0.00")
+    return IncidentListItem(
+        id=incident.id,
+        incident_ref=incident.incident_ref,
+        date_detected=incident.date_detected or incident.incident_date,
+        channel=incident.fraud_channel,
+        fraud_category=category,
+        fraud_type=fraud_type,
+        severity=incident.severity,
+        brief_description=incident.brief_description,
+        financial_loss=_amount(loss),
+        amount_recovered=_amount(recovered),
+        net_loss=_amount(loss - recovered),
+        currency=financial.currency if financial else "ETB",
+        status=incident_status,
+        registered_by=registered_by,
+    )
+
+
+def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> IncidentDetail:
+    row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
+    if row is None:
+        raise _not_found()
+    incident, _category, _fraud_type, _incident_status, _registered, _financial, assigned = row
+    item = _item(row)
+    if oversight:
+        return IncidentDetail(
+            **item.model_dump(),
+            view_scope="oversight",
+            fraud_category_id=incident.fraud_type_id,
+            fraud_type_id=incident.fraud_subtype_id,
+            incident_date=incident.incident_date,
+            date_reported=incident.date_reported,
+            detailed_description=None,
+            control_gap_identified=None,
+            detection_method=None,
+            incident_location=None,
+            external_reference=None,
+            transaction_reference=None,
+            investigation_status=None,
+            is_confirmed_fraud=incident.is_confirmed_fraud,
+            assigned_officer=None,
+            created_at=incident.created_at,
+            updated_at=incident.updated_at,
+            status_history=[],
+        )
+
+    from_status = aliased(IncidentStatus)
+    to_status = aliased(IncidentStatus)
+    history_rows = db.execute(
+        select(
+            from_status.name,
+            to_status.name,
+            AppUser.full_name,
+            IncidentStatusHistory.changed_at,
+            IncidentStatusHistory.reason,
+        )
+        .select_from(IncidentStatusHistory)
+        .outerjoin(from_status, from_status.id == IncidentStatusHistory.from_status_id)
+        .join(to_status, to_status.id == IncidentStatusHistory.to_status_id)
+        .join(AppUser, AppUser.id == IncidentStatusHistory.changed_by_id)
+        .where(IncidentStatusHistory.incident_id == incident_id)
+        .order_by(IncidentStatusHistory.changed_at, IncidentStatusHistory.id)
+    ).all()
+    return IncidentDetail(
+        **item.model_dump(),
+        view_scope="full",
+        fraud_category_id=incident.fraud_type_id,
+        fraud_type_id=incident.fraud_subtype_id,
+        incident_date=incident.incident_date,
+        date_reported=incident.date_reported,
+        detailed_description=incident.detailed_description,
+        control_gap_identified=incident.control_gap_identified,
+        detection_method=incident.detection_method,
+        incident_location=incident.incident_location,
+        external_reference=incident.external_reference,
+        transaction_reference=incident.transaction_reference,
+        investigation_status=incident.investigation_status,
+        is_confirmed_fraud=incident.is_confirmed_fraud,
+        assigned_officer=assigned,
+        created_at=incident.created_at,
+        updated_at=incident.updated_at,
+        status_history=[
+            StatusHistoryItem(
+                from_status=old,
+                to_status=new,
+                changed_by=actor,
+                changed_at=at,
+                reason=reason,
+            )
+            for old, new, actor, at, reason in history_rows
+        ],
+    )
+
+
+def _validate_type_pair(db: Session, category_id: uuid.UUID, subtype_id: uuid.UUID | None) -> None:
+    category = db.get(FraudType, category_id)
+    if category is None or not category.is_active:
+        raise HTTPException(422, "Fraud category is not available")
+    if subtype_id is None:
+        return
+    subtype = db.get(FraudSubtype, subtype_id)
+    if subtype is None or not subtype.is_active or subtype.fraud_type_id != category_id:
+        raise HTTPException(422, "Fraud type does not belong to the selected category")
+
+
+def _status(db: Session, name: str) -> IncidentStatus:
+    row = db.scalar(select(IncidentStatus).where(IncidentStatus.name == name, IncidentStatus.is_active.is_(True)))
+    if row is None:
+        raise HTTPException(422, f"Required incident status '{name}' is not configured")
+    return row
+
+
+def _next_reference(db: Session, detected_on: date) -> str:
+    settings = get_settings()
+    configured = db.get(SystemSetting, "incident_id_format")
+    template = configured.value if configured else "{prefix}-{year}-{seq}"
+    if template.count("{seq}") != 1:
+        raise HTTPException(500, "Incident ID format setting is invalid")
+    prefix = settings.incident_id_prefix.strip()
+    try:
+        before, after = template.split("{seq}")
+        head = before.format(prefix=prefix, year=detected_on.year)
+        tail = after.format(prefix=prefix, year=detected_on.year)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(500, "Incident ID format setting is invalid") from exc
+
+    lock_key = zlib.crc32(f"efm-fir-incident-id:{prefix}".encode("utf-8"))
+    if lock_key >= 2**31:
+        lock_key -= 2**32
+    db.execute(select(func.pg_advisory_xact_lock(lock_key, detected_on.year)))
+
+    pattern = re.compile(r"^" + re.escape(head) + r"(\d+)" + re.escape(tail) + r"$")
+    refs = db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.like(f"{head}%"))).all()
+    last = max((int(match.group(1)) for ref in refs if (match := pattern.fullmatch(ref))), default=0)
+    sequence = str(last + 1).zfill(settings.incident_id_seq_digits)
+    try:
+        return template.format(prefix=prefix, year=detected_on.year, seq=sequence)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(500, "Incident ID format setting is invalid") from exc
+
+
+def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> IncidentDetail:
+    _validate_type_pair(db, data.fraud_category_id, data.fraud_type_id)
+    initial_status = _status(db, "Draft" if data.action == "save" else "Submitted")
+    incident = Incident(
+        incident_ref=_next_reference(db, data.date_detected),
+        incident_date=data.date_detected,
+        date_detected=data.date_detected,
+        fraud_type_id=data.fraud_category_id,
+        fraud_subtype_id=data.fraud_type_id,
+        status_id=initial_status.id,
+        brief_description=data.brief_description.strip(),
+        severity=data.severity,
+        control_gap_identified=(data.control_gap_identified or "").strip() or None,
+        fraud_channel=(data.channel or "").strip() or None,
+        registered_by_id=actor_id,
+        last_updated_by_id=actor_id,
+        is_confirmed_fraud=False,
+    )
+    db.add(incident)
+    db.flush()
+    financial = FinancialImpact(
+        incident_id=incident.id,
+        currency=data.currency.upper(),
+        actual_loss=data.financial_loss,
+        recovered_amount=data.amount_recovered,
+    )
+    db.add(financial)
+    db.add(
+        IncidentStatusHistory(
+            incident_id=incident.id,
+            from_status_id=None,
+            to_status_id=initial_status.id,
+            changed_by_id=actor_id,
+            reason="Initial registration",
+        )
+    )
+    record_audit(
+        db,
+        user_id=actor_id,
+        action="INCIDENT_CREATED",
+        record_type="incident",
+        record_ref=incident.incident_ref,
+        new_value={
+            "status": initial_status.name,
+            "fraud_category_id": str(incident.fraud_type_id),
+            "fraud_type_id": str(incident.fraud_subtype_id) if incident.fraud_subtype_id else None,
+            "severity": incident.severity,
+            "currency": financial.currency,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Could not allocate a unique Incident ID; please retry") from exc
+    return _detail(db, incident.id)
+
+
+def list_incidents(
+    db: Session,
+    *,
+    search: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    category_id: uuid.UUID | None,
+    type_id: uuid.UUID | None,
+    severity: str | None,
+    status_id: uuid.UUID | None,
+    page: int,
+    page_size: int,
+    sort_by: str,
+    sort_order: str,
+) -> IncidentPage:
+    detected = func.coalesce(Incident.date_detected, Incident.incident_date)
+    conds = []
+    if search:
+        term = f"%{search.strip()}%"
+        conds.append(Incident.incident_ref.ilike(term) | Incident.brief_description.ilike(term))
+    if date_from:
+        conds.append(detected >= date_from)
+    if date_to:
+        conds.append(detected <= date_to)
+    if category_id:
+        conds.append(Incident.fraud_type_id == category_id)
+    if type_id:
+        conds.append(Incident.fraud_subtype_id == type_id)
+    if severity:
+        conds.append(Incident.severity == severity)
+    if status_id:
+        conds.append(Incident.status_id == status_id)
+
+    count_stmt = select(func.count(Incident.id))
+    for condition in conds:
+        count_stmt = count_stmt.where(condition)
+    total = db.scalar(count_stmt) or 0
+
+    sort_columns = {
+        "date_detected": detected,
+        "incident_ref": Incident.incident_ref,
+        "severity": Incident.severity,
+        "financial_loss": FinancialImpact.actual_loss,
+        "status": IncidentStatus.name,
+        "created_at": Incident.created_at,
+    }
+    sort_col = sort_columns[sort_by]
+    sort_expr = sort_col.asc() if sort_order == "asc" else sort_col.desc()
+    stmt = _bundle_query()
+    for condition in conds:
+        stmt = stmt.where(condition)
+    rows = db.execute(
+        stmt.order_by(sort_expr.nulls_last(), Incident.incident_ref.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return IncidentPage(items=[_item(row) for row in rows], total=total, page=page, page_size=page_size)
+
+
+def get_incident(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> IncidentDetail:
+    return _detail(db, incident_id, oversight=oversight)
+
+
+def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, actor_id: uuid.UUID) -> IncidentDetail:
+    row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
+    if row is None:
+        raise _not_found()
+    incident = row[0]
+    financial = row[5]
+    provided = data.model_dump(exclude_unset=True)
+
+    next_category = provided.get("fraud_category_id", incident.fraud_type_id)
+    next_type = provided.get("fraud_type_id", incident.fraud_subtype_id)
+    if "fraud_category_id" in provided or "fraud_type_id" in provided:
+        _validate_type_pair(db, next_category, next_type)
+
+    financial_loss = provided.get("financial_loss", financial.actual_loss if financial else Decimal("0.00"))
+    recovered = provided.get("amount_recovered", financial.recovered_amount if financial else Decimal("0.00"))
+    if recovered > financial_loss:
+        raise HTTPException(422, "Amount recovered cannot exceed financial loss")
+
+    audit_fields: list[str] = []
+    value_mapping = {
+        "date_detected": "date_detected",
+        "channel": "fraud_channel",
+        "fraud_category_id": "fraud_type_id",
+        "fraud_type_id": "fraud_subtype_id",
+        "severity": "severity",
+        "brief_description": "brief_description",
+        "control_gap_identified": "control_gap_identified",
+    }
+    for api_field, model_field in value_mapping.items():
+        if api_field in provided:
+            value = provided[api_field]
+            if api_field in ("channel", "brief_description") and value is not None:
+                value = value.strip()
+            if api_field == "channel":
+                value = value or None
+            if api_field == "control_gap_identified":
+                value = (value or "").strip() or None
+            if api_field == "date_detected":
+                incident.incident_date = value
+            if api_field in ("fraud_category_id", "fraud_type_id"):
+                value = next_category if api_field == "fraud_category_id" else next_type
+            setattr(incident, model_field, value)
+            audit_fields.append(api_field)
+
+    if financial is None:
+        financial = FinancialImpact(incident_id=incident.id)
+        db.add(financial)
+    if "financial_loss" in provided:
+        financial.actual_loss = provided["financial_loss"]
+        audit_fields.append("financial_loss")
+    if "amount_recovered" in provided:
+        financial.recovered_amount = provided["amount_recovered"]
+        audit_fields.append("amount_recovered")
+    if "currency" in provided:
+        financial.currency = provided["currency"].upper()
+        audit_fields.append("currency")
+
+    if not audit_fields:
+        raise HTTPException(422, "At least one editable field must be provided")
+    incident.last_updated_by_id = actor_id
+    record_audit(
+        db,
+        user_id=actor_id,
+        action="INCIDENT_UPDATED",
+        record_type="incident",
+        record_ref=incident.incident_ref,
+        previous_value={"changed_fields": audit_fields},
+        new_value={"changed_fields": audit_fields},
+    )
+    db.commit()
+    return _detail(db, incident.id)
+
+
+def change_status(
+    db: Session, incident_id: uuid.UUID, data: IncidentStatusChange, actor_id: uuid.UUID
+) -> IncidentDetail:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise _not_found()
+    target = db.get(IncidentStatus, data.status_id)
+    if target is None or not target.is_active:
+        raise HTTPException(422, "Incident status is not available")
+    current = db.get(IncidentStatus, incident.status_id)
+    if current.id == target.id:
+        raise HTTPException(422, "Incident already has this status")
+    if current.is_terminal and target.name != "Reopened":
+        raise HTTPException(422, "A closed incident must be reopened before changing its status")
+    incident.status_id = target.id
+    incident.last_updated_by_id = actor_id
+    db.add(
+        IncidentStatusHistory(
+            incident_id=incident.id,
+            from_status_id=current.id,
+            to_status_id=target.id,
+            changed_by_id=actor_id,
+            reason=data.reason.strip(),
+        )
+    )
+    record_audit(
+        db,
+        user_id=actor_id,
+        action="INCIDENT_STATUS_CHANGED",
+        record_type="incident",
+        record_ref=incident.incident_ref,
+        previous_value={"status": current.name},
+        new_value={"status": target.name},
+        details=data.reason.strip(),
+    )
+    db.commit()
+    return _detail(db, incident.id)
+
+
+def change_confirmation(
+    db: Session, incident_id: uuid.UUID, data: IncidentConfirmationChange, actor_id: uuid.UUID
+) -> IncidentDetail:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise _not_found()
+    if incident.is_confirmed_fraud == data.is_confirmed_fraud:
+        raise HTTPException(422, "Incident already has this confirmation status")
+    before = incident.is_confirmed_fraud
+    incident.is_confirmed_fraud = data.is_confirmed_fraud
+    incident.last_updated_by_id = actor_id
+    record_audit(
+        db,
+        user_id=actor_id,
+        action="INCIDENT_CONFIRMATION_CHANGED",
+        record_type="incident",
+        record_ref=incident.incident_ref,
+        previous_value={"is_confirmed_fraud": before},
+        new_value={"is_confirmed_fraud": data.is_confirmed_fraud},
+        details=data.reason.strip(),
+    )
+    db.commit()
+    return _detail(db, incident.id)
+
+
+def available_channels(db: Session) -> list[str]:
+    return list(
+        db.scalars(
+            select(Incident.fraud_channel)
+            .where(Incident.fraud_channel.is_not(None), Incident.fraud_channel != "")
+            .distinct()
+            .order_by(Incident.fraud_channel)
+        )
+    )

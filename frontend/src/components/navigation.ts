@@ -16,13 +16,14 @@ export interface NavItem {
   label: string;
   path: string;
   icon: LucideIcon;
-  permission: string;
+  permission?: string;
+  anyPermissions?: string[];
 }
 
 // Items are shown only when the signed-in user holds the permission. The backend enforces the same rules independently.
 export const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", path: "/", icon: LayoutDashboard, permission: "incident.view" },
-  { label: "Incident Registry", path: "/incidents", icon: FileText, permission: "incident.view" },
+  { label: "Dashboard", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
+  { label: "Incident Registry", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
   { label: "Entity Intelligence", path: "/entities", icon: UserX, permission: "incident.view" },
   { label: "Victim Registry", path: "/victims", icon: Users, permission: "incident.view" },
   { label: "Historical Search", path: "/search", icon: Search, permission: "incident.view" },

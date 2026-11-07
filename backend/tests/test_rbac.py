@@ -5,14 +5,15 @@ from app.core.permissions import ROLE_PERMISSIONS
 # (method, path) -> roles that must be allowed (all others must get 403)
 ADMIN = {"admin"}
 INCIDENT_VIEWERS = {"manager", "supervisor", "officer", "readonly"}
+OVERSIGHT_VIEWERS = INCIDENT_VIEWERS | {"admin"}
 ENDPOINTS = [
     ("GET", "/api/users", ADMIN),
     ("GET", "/api/users/roles", ADMIN),
-    ("GET", "/api/dashboard/summary", INCIDENT_VIEWERS),
-    ("GET", "/api/dashboard/charts", INCIDENT_VIEWERS),
-    ("GET", "/api/dashboard/recent-incidents", INCIDENT_VIEWERS),
-    ("GET", "/api/reference/fraud-types", INCIDENT_VIEWERS),
-    ("GET", "/api/reference/statuses", INCIDENT_VIEWERS),
+    ("GET", "/api/dashboard/summary", OVERSIGHT_VIEWERS),
+    ("GET", "/api/dashboard/charts", OVERSIGHT_VIEWERS),
+    ("GET", "/api/dashboard/recent-incidents", OVERSIGHT_VIEWERS),
+    ("GET", "/api/reference/fraud-types", OVERSIGHT_VIEWERS),
+    ("GET", "/api/reference/statuses", OVERSIGHT_VIEWERS),
 ]
 ALL = {"admin", "manager", "supervisor", "officer", "readonly"}
 
@@ -40,6 +41,8 @@ def test_only_expected_roles_hold_sensitive_permissions():
     assert holders("audit.view") == {"System Administrator"}
     assert holders("incident.create") == {"EFM Officer"}
     assert holders("export.records") == {"EFM Manager"}
+    assert holders("incident.oversight.view") == {"System Administrator"}
+    assert "System Administrator" not in holders("incident.create") | holders("incident.edit") | holders("incident.review")
     assert "Read-Only EFM User" not in holders("incident.edit") | holders("incident.review") | holders("incident.create")
 
 

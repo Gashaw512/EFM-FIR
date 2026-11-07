@@ -11,7 +11,7 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const items = NAV_ITEMS.filter((n) => can(n.permission));
+  const items = NAV_ITEMS.filter((n) => n.permission ? can(n.permission) : n.anyPermissions?.some(can));
   const current = NAV_ITEMS.find((n) => (n.path === "/" ? pathname === "/" : pathname.startsWith(n.path)));
   const crumb = current?.label ?? (pathname.startsWith("/status") ? "System Status" : "Page");
 

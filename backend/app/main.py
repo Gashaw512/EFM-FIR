@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, dashboard, health, reference, users
+from app.api import auth, dashboard, health, incidents, reference, users
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -22,5 +22,5 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for r in (health.router, auth.router, users.router, dashboard.router, reference.router):
+for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router):
     app.include_router(r, prefix="/api")

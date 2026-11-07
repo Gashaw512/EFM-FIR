@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
+import { moneyText } from "../lib/incidents";
 
 interface Summary {
   total_incidents: number;
@@ -12,9 +13,13 @@ interface Summary {
   under_investigation_incidents: number;
   closed_incidents: number;
   confirmed_incidents: number;
-  total_financial_exposure: number;
-  actual_financial_loss: number;
-  recovered_amount: number;
+  financial_totals_by_currency: {
+    currency: string;
+    total_financial_exposure: string;
+    financial_loss: string;
+    amount_recovered: string;
+    outstanding_loss: string;
+  }[];
 }
 interface Point {
   label: string;
@@ -23,16 +28,17 @@ interface Point {
 interface Charts {
   monthly: Point[];
   by_fraud_type: Point[];
+  by_severity: Point[];
   by_status: Point[];
   by_source: Point[];
 }
 interface Recent {
   id: string;
   incident_ref: string;
-  incident_date: string;
+  date_detected: string;
   fraud_type: string;
   brief_description: string;
-  total_exposure: number;
+  financial_loss: string;
   currency: string | null;
   status: string;
   registered_by: string;
@@ -56,8 +62,6 @@ interface Filters {
 
 const EMPTY: Filters = { start_date: "", end_date: "", fraud_type_id: "", status_id: "" };
 const PAGE_SIZE = 10;
-const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 function clean(f: Filters) {
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ""));
 }
@@ -187,16 +191,30 @@ export default function Dashboard() {
             <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
             <Kpi label="Closed" value={s.closed_incidents.toLocaleString()} />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
-            <Kpi label="Total financial exposure" value={money(s.total_financial_exposure)} />
-            <Kpi label="Actual financial loss" value={money(s.actual_financial_loss)} />
-            <Kpi label="Recovered amount" value={money(s.recovered_amount)} />
           </div>
-          <p className="mt-2 text-xs text-ink-muted">Amounts are summed as recorded on incidents; currency conversion is not applied.</p>
+          <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are records marked confirmed by an authorized reviewer. Reported incidents remain unconfirmed until that review action is recorded.</p>
+
+          <section className="mt-4 overflow-hidden rounded-lg border border-line bg-white">
+            <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Financial totals by currency</h2>
+            {s.financial_totals_by_currency.length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : (
+              <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
+                <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Currency", "Financial loss", "Recovered", "Outstanding loss"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>)}</tr></thead>
+                <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency} className="border-t border-line">
+                  <th scope="row" className="px-4 py-3 font-semibold text-ink">{row.currency}</th>
+                  <td className="px-4 py-3 text-right">{moneyText(row.financial_loss)}</td>
+                  <td className="px-4 py-3 text-right">{moneyText(row.amount_recovered)}</td>
+                  <td className="px-4 py-3 text-right">{moneyText(row.outstanding_loss)}</td>
+                </tr>)}</tbody>
+              </table></div>
+            )}
+            <p className="border-t border-line px-4 py-2 text-xs text-ink-muted">Outstanding loss is financial loss less recovered amount. Currencies are not converted or combined.</p>
+          </section>
 
           <div className="mt-6 grid gap-4 lg:grid-cols-2">
             <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} />
             <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} />
-            <CountChart title="Incidents by fraud type" data={charts.data?.by_fraud_type ?? []} vertical />
+            <CountChart title="Incidents by fraud category" data={charts.data?.by_fraud_type ?? []} vertical />
+            <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} />
             <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
           </div>
 
@@ -209,7 +227,7 @@ export default function Dashboard() {
                 <table className="w-full text-left text-sm">
                   <thead className="bg-surface-alt text-xs uppercase text-ink-muted">
                     <tr>
-                      {["Incident ID", "Date", "Fraud type", "Description", "Exposure", "Status", "Registered by"].map((h) => (
+                      {["Incident ID", "Detection date", "Fraud category", "Description", "Financial loss", "Status", "Registered by"].map((h) => (
                         <th key={h} scope="col" className="px-4 py-2 font-medium">{h}</th>
                       ))}
                     </tr>
@@ -218,10 +236,10 @@ export default function Dashboard() {
                     {recent.data?.items.map((r) => (
                       <tr key={r.id} className="border-t border-line">
                         <td className="whitespace-nowrap px-4 py-2 font-medium text-ink-strong">{r.incident_ref}</td>
-                        <td className="whitespace-nowrap px-4 py-2">{r.incident_date}</td>
+                        <td className="whitespace-nowrap px-4 py-2">{r.date_detected}</td>
                         <td className="px-4 py-2">{r.fraud_type}</td>
                         <td className="max-w-xs truncate px-4 py-2" title={r.brief_description}>{r.brief_description}</td>
-                        <td className="whitespace-nowrap px-4 py-2 text-right">{r.currency ?? ""} {money(r.total_exposure)}</td>
+                        <td className="whitespace-nowrap px-4 py-2 text-right">{r.currency ?? ""} {moneyText(r.financial_loss)}</td>
                         <td className="px-4 py-2"><StatusBadge status={r.status} /></td>
                         <td className="px-4 py-2">{r.registered_by}</td>
                       </tr>

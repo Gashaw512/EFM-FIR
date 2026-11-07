@@ -98,13 +98,19 @@ def actors(db, client):
 
 
 def add_incident(db, user, *, ref, when, fraud_type, status, source=None, exposure="0", loss="0", recovered="0",
-                 confirmed=False, desc="Synthetic incident"):
+                 confirmed=False, desc="Synthetic incident", severity=None, subtype=None):
     ft = db.scalar(select(FraudType).where(FraudType.name == fraud_type))
+    sub = None
+    if subtype:
+        from app.models import FraudSubtype
+
+        sub = db.scalar(select(FraudSubtype).where(FraudSubtype.name == subtype, FraudSubtype.fraud_type_id == ft.id))
     st = db.scalar(select(IncidentStatus).where(IncidentStatus.name == status))
     src = db.scalar(select(IncidentSource).where(IncidentSource.name == source)) if source else None
     inc = Incident(
-        incident_ref=ref, incident_date=when, fraud_type_id=ft.id, status_id=st.id, source_id=src.id if src else None,
-        brief_description=desc, registered_by_id=user.id, is_confirmed_fraud=confirmed,
+        incident_ref=ref, incident_date=when, date_detected=when, fraud_type_id=ft.id,
+        fraud_subtype_id=sub.id if sub else None, status_id=st.id, source_id=src.id if src else None,
+        brief_description=desc, severity=severity, registered_by_id=user.id, is_confirmed_fraud=confirmed,
     )
     db.add(inc)
     db.flush()

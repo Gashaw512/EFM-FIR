@@ -4,13 +4,14 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import AuthContext, require_permission
-from app.core.permissions import INCIDENT_VIEW
+from app.api.deps import AuthContext, require_any_permission
+from app.core.permissions import INCIDENT_OVERSIGHT_VIEW, INCIDENT_VIEW
 from app.db.session import get_db
 from app.schemas.dashboard import DashboardCharts, DashboardSummary, RecentIncidentPage
 from app.services import dashboard as svc
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+_READ = require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW)
 
 
 class Filters:
@@ -27,12 +28,12 @@ class Filters:
 
 
 @router.get("/summary", response_model=DashboardSummary)
-def summary(f: Filters = Depends(), _: AuthContext = Depends(require_permission(INCIDENT_VIEW)), db: Session = Depends(get_db)):
+def summary(f: Filters = Depends(), _: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
     return svc.summary(db, **f.kwargs)
 
 
 @router.get("/charts", response_model=DashboardCharts)
-def charts(f: Filters = Depends(), _: AuthContext = Depends(require_permission(INCIDENT_VIEW)), db: Session = Depends(get_db)):
+def charts(f: Filters = Depends(), _: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
     return svc.charts(db, **f.kwargs)
 
 
@@ -41,7 +42,7 @@ def recent(
     f: Filters = Depends(),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=100),
-    _: AuthContext = Depends(require_permission(INCIDENT_VIEW)),
+    _: AuthContext = Depends(_READ),
     db: Session = Depends(get_db),
 ):
     return svc.recent_incidents(db, page=page, page_size=page_size, **f.kwargs)
