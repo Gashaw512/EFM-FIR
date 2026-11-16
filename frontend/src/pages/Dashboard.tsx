@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -94,6 +95,10 @@ function Kpi({ label, value, tone }: { label: string; value: string; tone?: "acc
   );
 }
 
+function CompactMetric({ label, value }: { label: string; value: string }) {
+  return <div><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 text-lg font-semibold text-ink-strong">{value}</dd></div>;
+}
+
 export default function Dashboard() {
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
@@ -136,18 +141,24 @@ export default function Dashboard() {
 
   const s = summary.data;
   const loadError = summary.error ?? charts.error ?? recent.error ?? workQueues.error;
+  const activeFilterCount = Object.values(applied).filter(Boolean).length;
 
   return (
     <div>
       <PageHeader title="Dashboard" description="Summary of registered fraud incidents, calculated from the registry database." />
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          apply();
-        }}
-        className="mb-6 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
-      >
+      <details className="group mb-5 rounded-lg border border-line bg-white">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-strong">
+          <span>Dashboard filters</span>
+          <span className="flex items-center gap-2 text-xs font-normal text-ink-muted">{activeFilterCount ? `${activeFilterCount} active` : "No filters applied"}<ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden /></span>
+        </summary>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply();
+          }}
+          className="grid gap-3 border-t border-line p-4 sm:grid-cols-2 lg:grid-cols-4"
+        >
         <div>
           <label htmlFor="f-start" className="mb-1 block text-xs font-medium text-ink-muted">Start date</label>
           <input id="f-start" type="date" value={draft.start_date} onChange={set("start_date")} className={inputClass} />
@@ -199,7 +210,8 @@ export default function Dashboard() {
           <button type="button" onClick={reset} className={buttonSecondary}>Reset</button>
         </div>
         {invalidRange && <p className="text-xs text-danger sm:col-span-2 lg:col-span-6">Start date must not be after end date.</p>}
-      </form>
+        </form>
+      </details>
 
       {loadError ? (
         <ErrorState message={errorMessage(loadError)} onRetry={() => { void summary.refetch(); void charts.refetch(); void recent.refetch(); void workQueues.refetch(); }} />
@@ -207,21 +219,27 @@ export default function Dashboard() {
         <LoadingState label="Loading dashboard" />
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            <Kpi label="Total incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
-          <Kpi label="New incidents" value={s.new_incidents.toLocaleString()} />
-          <Kpi label="Open incidents" value={s.open_incidents.toLocaleString()} />
-            <Kpi label="Under review" value={s.under_review_incidents.toLocaleString()} />
-            <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
-            <Kpi label="Closed" value={s.closed_incidents.toLocaleString()} />
-          <Kpi label="Pending approval" value={s.pending_approval_incidents.toLocaleString()} />
-          <Kpi label="Rejected" value={s.rejected_incidents.toLocaleString()} />
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi label="Registered incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
-          <Kpi label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
-          <Kpi label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
-          <Kpi label="Requiring follow-up" value={s.requiring_follow_up_incidents.toLocaleString()} />
+            <Kpi label="Open incidents" value={s.open_incidents.toLocaleString()} />
+            <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
           </div>
           <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are records marked confirmed by an authorized reviewer. Reported incidents remain unconfirmed until that review action is recorded.</p>
+
+          <details className="mt-3 rounded-lg border border-line bg-white">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Status and follow-up counts</summary>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line p-4 sm:grid-cols-4">
+              <CompactMetric label="New / submitted" value={s.new_incidents.toLocaleString()} />
+              <CompactMetric label="Under review" value={s.under_review_incidents.toLocaleString()} />
+              <CompactMetric label="Pending approval" value={s.pending_approval_incidents.toLocaleString()} />
+              <CompactMetric label="Closed" value={s.closed_incidents.toLocaleString()} />
+              <CompactMetric label="Rejected" value={s.rejected_incidents.toLocaleString()} />
+              <CompactMetric label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
+              <CompactMetric label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
+              <CompactMetric label="Follow-up dates due" value={s.requiring_follow_up_incidents.toLocaleString()} />
+            </dl>
+          </details>
 
           <section className="mt-4 overflow-hidden rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Financial totals by currency</h2>
@@ -240,22 +258,33 @@ export default function Dashboard() {
             <p className="border-t border-line px-4 py-2 text-xs text-ink-muted">Outstanding loss is financial loss less recovered amount. Currencies are not converted or combined.</p>
           </section>
 
-          <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="mt-6 grid gap-4 lg:grid-cols-2">
+          <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="mt-5 grid gap-4 lg:grid-cols-2">
             <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} />
-            <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} />
             <CountChart title="Incidents by fraud category" data={charts.data?.by_fraud_type ?? []} vertical />
-            <CountChart title="Incidents by fraud type" data={charts.data?.by_fraud_subtype ?? []} vertical />
             <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} />
-            <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
-            <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical />
-            <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical />
           </div></Suspense>
-          <section className="mt-6 rounded-lg border border-line bg-white">
+          <details className="mt-4 rounded-lg border border-line bg-white">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Additional breakdowns and trends</summary>
+            <div className="space-y-5 border-t border-line p-4">
+              <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="grid gap-4 lg:grid-cols-2">
+                <CountChart title="Incidents by fraud type" data={charts.data?.by_fraud_subtype ?? []} vertical />
+                <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} />
+                <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical />
+                <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical />
+                <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
+              </div></Suspense>
+              <section className="overflow-hidden rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly financial loss by currency</h2>
             {(charts.data?.monthly_financial_loss_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Financial loss</th></tr></thead><tbody>{charts.data?.monthly_financial_loss_by_currency.map((r) => <tr key={`${r.month}-${r.currency}`} className="border-t border-line"><td className="px-4 py-2">{r.month}</td><td className="px-4 py-2">{r.currency}</td><td className="px-4 py-2 text-right">{moneyText(r.financial_loss)}</td></tr>)}</tbody></table></div>}
           </section>
+            </div>
+          </details>
 
-          <section className="mt-6 grid gap-4 xl:grid-cols-3" aria-label="Incident work queues">
+          <details className="mt-5 rounded-lg border border-line bg-white">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">
+              Work queues <span className="ml-2 text-xs font-normal text-ink-muted">{s.awaiting_review_incidents} awaiting review · {s.high_critical_incidents} high / critical · {s.requiring_follow_up_incidents} follow-up dates due</span>
+            </summary>
+          <section className="grid gap-4 border-t border-line p-4 xl:grid-cols-3" aria-label="Incident work queues">
             {([
               ["High and Critical incidents", workQueues.data?.high_critical ?? []],
               ["Awaiting review", workQueues.data?.awaiting_review ?? []],
@@ -264,7 +293,8 @@ export default function Dashboard() {
               {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
             </Card>)}
           </section>
-          <p className="mt-2 text-xs text-ink-muted">Follow-up queue uses investigation notes with a follow-up date on or before today. The current note model does not track completion, so completed follow-ups may still appear.</p>
+          <p className="px-4 pb-4 text-xs text-ink-muted">Follow-up queue uses investigation notes with a follow-up date on or before today. The current note model does not track completion, so completed follow-ups may still appear.</p>
+          </details>
 
           <section className="mt-6 rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Recent incidents</h2>
