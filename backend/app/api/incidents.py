@@ -8,11 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_auth_context, require_any_permission, require_permission
 from app.core.permissions import (
+    ENTITY_VIEW,
     INCIDENT_CREATE,
     INCIDENT_EDIT,
     INCIDENT_OVERSIGHT_VIEW,
     INCIDENT_REVIEW,
     INCIDENT_VIEW,
+    INDICATOR_REVEAL,
+    INDICATOR_SEARCH,
 )
 from app.db.session import get_db
 from app.models import FinancialImpact, Incident, IncidentStatusHistory
@@ -177,7 +180,19 @@ def detail(
     ctx: AuthContext = Depends(_READ),
     db: Session = Depends(get_db),
 ) -> IncidentDetail:
-    return svc.get_incident(db, incident_id, oversight=INCIDENT_VIEW not in ctx.permissions)
+    result = svc.get_incident(
+        db,
+        incident_id,
+        oversight=INCIDENT_VIEW not in ctx.permissions,
+        include_entities=ENTITY_VIEW in ctx.permissions,
+        include_indicators=INDICATOR_SEARCH in ctx.permissions,
+        reveal_indicators=INDICATOR_REVEAL in ctx.permissions,
+    )
+    if INDICATOR_REVEAL in ctx.permissions and result.associated_indicators:
+        record_audit(db, user_id=ctx.user.id, action="INCIDENT_INDICATORS_VIEWED", record_type="incident",
+                     record_ref=result.incident_ref, details=f"revealed_indicators={len(result.associated_indicators)}")
+        db.commit()
+    return result
 
 
 @router.patch("/{incident_id}", response_model=IncidentDetail)

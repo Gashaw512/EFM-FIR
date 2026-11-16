@@ -24,9 +24,9 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
   { label: "Fraud Incident Registry", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
-  { label: "Entity Registry", path: "/entities", icon: UserRound, permission: "entity.view" },
+  { label: "People & Organizations", path: "/entities", icon: UserRound, permission: "entity.view" },
   { label: "Victim Registry", path: "/victims", icon: Users, anyPermissions: ["victim.view", "victim.search"] },
-  { label: "Fraud Indicators", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },
+  { label: "Identifiers & Indicators", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },
   { label: "Reports & Analytics", path: "/reports", icon: BarChart3, permission: "report.view" },
   { label: "Reference Data", path: "/references", icon: ListChecks, permission: "reference.manage" },
   { label: "Audit Trail", path: "/audit", icon: ScrollText, permission: "audit.view" },

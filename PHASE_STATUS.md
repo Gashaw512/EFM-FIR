@@ -11,7 +11,7 @@ Implemented modules include authentication and user administration, incident reg
 Recorded during the latest role-flow review:
 
 - Backend Python compilation: passed.
-- Backend automated suite: **67 passed** against a newly created isolated PostgreSQL test database.
+- Backend automated suite: **70 passed** against a newly created isolated PostgreSQL test database.
 - Frontend TypeScript check: passed.
 - Frontend production build: **not verified**. `npm run build` reached Vite but esbuild failed to start with `spawn EPERM`; the request to retry outside the sandbox was declined.
 - Browser walkthrough: not run; browser automation is not configured.
@@ -36,5 +36,9 @@ Earlier isolated verification exercised migration 0004 to 0005 and recorded pres
 - Draft submission is restricted to its registering user; reviewers cannot bypass that action through a direct status change.
 - Officers may search victims using an exact protected identifier but cannot browse the full victim directory.
 - Whitespace-only incident descriptions and status/intelligence review reasons are rejected by validation.
+- Incident details now show authorized entity and indicator links plus related historical incidents. Users can search and explicitly link existing profiles/indicators or add a new indicator for the current incident; no profile is created from incident text.
+- Identifier values in incident details remain masked unless the user has the indicator reveal permission. Revealed values generate an audit event.
+- Entity names and aliases can identify possible matches but do not alone block a profile; duplicate protected identifiers still block duplicate entity creation. Indicators retain type-specific normalized matching.
+- Navigation now labels the modules “People & Organizations” and “Identifiers & Indicators.”
 
 No permission grants were expanded and no schema changes were made.

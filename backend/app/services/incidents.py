@@ -14,26 +14,35 @@ from sqlalchemy.orm import Session, aliased
 from app.core.config import get_settings
 from app.models import (
     AppUser,
+    Entity,
     FinancialImpact,
     FraudSubtype,
     FraudType,
     Incident,
+    IncidentEntity,
+    IncidentIndicator,
     IncidentSource,
     IncidentStatus,
     IncidentStatusHistory,
+    HistoricalIndicator,
+    RelatedIncident,
     SystemSetting,
 )
 from app.schemas.incident import (
     IncidentConfirmationChange,
     IncidentCreate,
     IncidentDetail,
+    IncidentEntityAssociation,
+    IncidentIndicatorAssociation,
     IncidentListItem,
     IncidentPage,
     IncidentStatusChange,
+    RelatedHistoricalIncident,
     IncidentUpdate,
     StatusHistoryItem,
 )
 from app.services.audit import record_audit
+from app.services.field_crypto import decrypt_field
 
 
 def _not_found() -> HTTPException:
@@ -87,7 +96,15 @@ def _item(row) -> IncidentListItem:
     )
 
 
-def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> IncidentDetail:
+def _detail(
+    db: Session,
+    incident_id: uuid.UUID,
+    *,
+    oversight: bool = False,
+    include_entities: bool = False,
+    include_indicators: bool = False,
+    reveal_indicators: bool = False,
+) -> IncidentDetail:
     row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
     if row is None:
         raise _not_found()
@@ -133,6 +150,102 @@ def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> 
         .where(IncidentStatusHistory.incident_id == incident_id)
         .order_by(IncidentStatusHistory.changed_at, IncidentStatusHistory.id)
     ).all()
+    associated_entities = []
+    if include_entities:
+        rows = db.execute(
+            select(IncidentEntity.entity_id, Entity.entity_ref, Entity.entity_type, IncidentEntity.association_status)
+            .join(Entity, Entity.id == IncidentEntity.entity_id)
+            .where(IncidentEntity.incident_id == incident_id)
+            .order_by(Entity.entity_ref)
+        )
+        associated_entities = [IncidentEntityAssociation(
+            entity_id=entity_id, entity_ref=entity_ref, entity_type=entity_type, association_status=association_status
+        ) for entity_id, entity_ref, entity_type, association_status in rows]
+
+    associated_indicators = []
+    if include_indicators:
+        rows = db.execute(
+            select(IncidentIndicator.indicator_id, HistoricalIndicator.indicator_type,
+                   HistoricalIndicator.value_encrypted, IncidentIndicator.role)
+            .join(HistoricalIndicator, HistoricalIndicator.id == IncidentIndicator.indicator_id)
+            .where(IncidentIndicator.incident_id == incident_id)
+            .order_by(HistoricalIndicator.indicator_type, IncidentIndicator.indicator_id)
+        )
+        associated_indicators = []
+        for indicator_id, indicator_type, encrypted_value, role in rows:
+            associated_indicators.append(IncidentIndicatorAssociation(
+                indicator_id=indicator_id,
+                indicator_type=indicator_type,
+                value=decrypt_field(encrypted_value) if reveal_indicators else "[restricted]",
+                role=role,
+            ))
+
+    related_by_id: dict[uuid.UUID, tuple[str, set[str]]] = {}
+
+    def add_related(other_id: uuid.UUID, other_ref: str, relationship: str) -> None:
+        if other_id == incident_id:
+            return
+        if other_id not in related_by_id:
+            related_by_id[other_id] = (other_ref, set())
+        related_by_id[other_id][1].add(relationship)
+
+    if include_entities:
+        current_link = aliased(IncidentEntity)
+        other_link = aliased(IncidentEntity)
+        rows = db.execute(
+            select(Incident.id, Incident.incident_ref)
+            .select_from(current_link)
+            .join(other_link, other_link.entity_id == current_link.entity_id)
+            .join(Incident, Incident.id == other_link.incident_id)
+            .where(current_link.incident_id == incident_id, other_link.incident_id != incident_id)
+            .distinct()
+            .limit(100)
+        )
+        for other_id, other_ref in rows:
+            add_related(other_id, other_ref, "Shared person or organization")
+
+    if include_indicators:
+        current_link = aliased(IncidentIndicator)
+        other_link = aliased(IncidentIndicator)
+        rows = db.execute(
+            select(Incident.id, Incident.incident_ref)
+            .select_from(current_link)
+            .join(other_link, other_link.indicator_id == current_link.indicator_id)
+            .join(Incident, Incident.id == other_link.incident_id)
+            .where(current_link.incident_id == incident_id, other_link.incident_id != incident_id)
+            .distinct()
+            .limit(100)
+        )
+        for other_id, other_ref in rows:
+            add_related(other_id, other_ref, "Shared indicator")
+
+    if include_entities or include_indicators:
+        related = aliased(Incident)
+        direct_rows = db.execute(
+            select(related.id, related.incident_ref, RelatedIncident.relationship_type)
+            .select_from(RelatedIncident)
+            .join(related, related.id == RelatedIncident.related_incident_id)
+            .where(RelatedIncident.incident_id == incident_id)
+            .limit(100)
+        )
+        for other_id, other_ref, relationship_type in direct_rows:
+            add_related(other_id, other_ref, relationship_type)
+
+        direct_rows = db.execute(
+            select(related.id, related.incident_ref, RelatedIncident.relationship_type)
+            .select_from(RelatedIncident)
+            .join(related, related.id == RelatedIncident.incident_id)
+            .where(RelatedIncident.related_incident_id == incident_id)
+            .limit(100)
+        )
+        for other_id, other_ref, relationship_type in direct_rows:
+            add_related(other_id, other_ref, relationship_type)
+
+    related_historical_incidents = [
+        RelatedHistoricalIncident(incident_id=other_id, incident_ref=other_ref, relationship="; ".join(sorted(reasons)))
+        for other_id, (other_ref, reasons) in sorted(related_by_id.items(), key=lambda item: item[1][0])[:100]
+    ]
+
     return IncidentDetail(
         **item.model_dump(),
         view_scope="full",
@@ -162,6 +275,9 @@ def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> 
             )
             for old, new, actor, at, reason in history_rows
         ],
+        associated_entities=associated_entities,
+        associated_indicators=associated_indicators,
+        related_historical_incidents=related_historical_incidents,
     )
 
 
@@ -329,8 +445,17 @@ def list_incidents(
     return IncidentPage(items=[_item(row) for row in rows], total=total, page=page, page_size=page_size)
 
 
-def get_incident(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> IncidentDetail:
-    return _detail(db, incident_id, oversight=oversight)
+def get_incident(
+    db: Session,
+    incident_id: uuid.UUID,
+    *,
+    oversight: bool = False,
+    include_entities: bool = False,
+    include_indicators: bool = False,
+    reveal_indicators: bool = False,
+) -> IncidentDetail:
+    return _detail(db, incident_id, oversight=oversight, include_entities=include_entities,
+                   include_indicators=include_indicators, reveal_indicators=reveal_indicators)
 
 
 def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, actor_id: uuid.UUID) -> IncidentDetail:

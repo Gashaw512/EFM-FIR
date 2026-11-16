@@ -43,13 +43,14 @@ def _save_identifiers(db: Session, entity_id: uuid.UUID, values: dict[str, list[
             raise HTTPException(422, "Identifier type is invalid")
         for value in items:
             digest = lookup_hmac(kind, value)
-            db.execute(select(func.pg_advisory_xact_lock(cast(func.hashtext(digest), BigInteger))))
-            duplicate = db.scalar(select(EntityIdentifier.entity_id).where(
-                EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest,
-                EntityIdentifier.entity_id != entity_id,
-            ).limit(1))
-            if duplicate:
-                raise HTTPException(409, "An entity with the same protected identifier already exists")
+            if kind not in {"Full Name", "Alias"}:
+                db.execute(select(func.pg_advisory_xact_lock(cast(func.hashtext(digest), BigInteger))))
+                duplicate = db.scalar(select(EntityIdentifier.entity_id).where(
+                    EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest,
+                    EntityIdentifier.entity_id != entity_id,
+                ).limit(1))
+                if duplicate:
+                    raise HTTPException(409, "An entity with the same protected identifier already exists")
             exists = db.scalar(select(EntityIdentifier).where(EntityIdentifier.entity_id == entity_id,
                 EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest))
             if exists:

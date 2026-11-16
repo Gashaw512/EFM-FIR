@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -28,7 +28,10 @@ function profileBody(form: ProfileForm, create: boolean, incidentId?: string, so
 
 export default function EntityRegistry() {
   const { entityId } = useParams();
+  const [searchParams] = useSearchParams();
   const { can } = useAuth();
+  const canCreateEntity = can("entity.create");
+  const incidentFromQuery = searchParams.get("incidentId") ?? "";
   const sensitive = can("entity.sensitive.view");
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -39,6 +42,7 @@ export default function EntityRegistry() {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<ProfileForm>(EMPTY);
   const [incidentId, setIncidentId] = useState("");
+  const [createIncidentId, setCreateIncidentId] = useState("");
   const [linkSource, setLinkSource] = useState("");
   const [linkEvidence, setLinkEvidence] = useState("");
   const [reviewStatus, setReviewStatus] = useState("Suspected");
@@ -48,6 +52,13 @@ export default function EntityRegistry() {
   const [confidence, setConfidence] = useState("");
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (incidentFromQuery && canCreateEntity) {
+      setCreateOpen(true);
+      setCreateIncidentId(incidentFromQuery);
+    }
+  }, [incidentFromQuery, canCreateEntity]);
+
   const list = useQuery({ queryKey: ["entities", search, page, sensitive], enabled: !entityId,
     queryFn: async () => search && sensitive
       ? (await api.post<EntityPageData>("/entities/search", { value: search }, { params: { page, page_size: PAGE_SIZE } })).data
@@ -56,11 +67,13 @@ export default function EntityRegistry() {
     queryFn: async () => (await api.get<EntityDetail>(`/entities/${entityId}`)).data,
     refetchOnWindowFocus: false,
   });
+  const sourceIncident = useQuery({ queryKey: ["incident-option", incidentFromQuery], enabled: !!incidentFromQuery && canCreateEntity,
+    queryFn: async () => (await api.get<IncidentRef>(`/incidents/${incidentFromQuery}`)).data });
   const incidents = useQuery({ queryKey: ["incident-options"], enabled: can("entity.edit"),
     queryFn: async () => (await api.get<{ items: IncidentRef[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
 
   const create = useMutation({ mutationFn: async (body: Record<string, unknown>) => (await api.post<EntityDetail>("/entities", body)).data,
-    onSuccess: (data) => { setError(""); setCreateOpen(false); void qc.invalidateQueries({ queryKey: ["entities"] }); navigate(`/entities/${data.id}`); },
+    onSuccess: (data) => { setError(""); setCreateOpen(false); void qc.invalidateQueries({ queryKey: ["entities"] }); navigate(incidentFromQuery ? `/incidents/${incidentFromQuery}` : `/entities/${data.id}`); },
     onError: (e) => setError(errorMessage(e)) });
   const update = useMutation({ mutationFn: async () => api.patch(`/entities/${entityId}`, profileBody(form, false)),
     onSuccess: () => { setError(""); setEditing(false); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
@@ -75,7 +88,7 @@ export default function EntityRegistry() {
     onError: (e) => setError(errorMessage(e)) });
 
   const onCreate = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const data = new FormData(e.currentTarget);
-    create.mutate(profileBody(form, true, String(data.get("incident_id") || "") || undefined,
+    create.mutate(profileBody(form, true, createIncidentId || undefined,
       String(data.get("source") || ""), String(data.get("evidence") || ""))); };
   const bind = (key: keyof ProfileForm) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value })) });
 
@@ -118,9 +131,9 @@ export default function EntityRegistry() {
   }
 
   return <div className="space-y-5">
-    <PageHeader title="Entity Registry" description="People and organizations linked to reported incidents. A link is not a finding of wrongdoing." actions={can("entity.create") ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Register entity</button> : undefined} />
+    <PageHeader title="People & Organizations" description="Reusable profiles linked to reported incidents. An association is not a finding of wrongdoing." actions={canCreateEntity ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Add person or organization</button> : undefined} />
     {error && <ErrorState message={error} />}
-    {createOpen && <Card title="Register entity profile"><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
+    {createOpen && <Card title="Add person or organization"><p className="mb-3 text-sm text-ink-muted">Search existing profiles before adding a new one. A matching name alone may refer to a different person or organization.</p><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
       <label className="text-sm">Full name<input className={inputClass} {...bind("full_name")} /></label>
       <label className="text-sm">Alias<input className={inputClass} {...bind("alias")} /></label>
@@ -128,10 +141,10 @@ export default function EntityRegistry() {
       <label className="text-sm">Telephone<input className={inputClass} {...bind("telephone_number")} /></label>
       <label className="text-sm">Email<input className={inputClass} type="email" {...bind("email")} /></label>
       <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-medium text-ink-strong">Additional profile details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">Bank account references, one per line<textarea rows={3} className={inputClass} {...bind("bank_account_references")} /></label><label className="text-sm">Address<textarea rows={3} className={inputClass} {...bind("address")} /></label><label className="text-sm">Country / Region<input className={inputClass} {...bind("country_region")} /></label><label className="text-sm">Notes<textarea rows={3} className={inputClass} {...bind("notes")} /></label></div></details>
-      <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-medium text-ink-strong">Associate with an incident (optional)</summary><div className="mt-3 grid gap-3 sm:grid-cols-3"><select className={inputClass} name="incident_id"><option value="">No incident association</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select><input className={inputClass} name="source" maxLength={255} placeholder="Information source" /><input className={inputClass} name="evidence" maxLength={255} placeholder="Evidence reference" /></div></details>
+      <details className="sm:col-span-2" open={!!createIncidentId}><summary className="cursor-pointer text-sm font-medium text-ink-strong">Link to an incident (optional)</summary><div className="mt-3 grid gap-3 sm:grid-cols-3"><select className={inputClass} value={createIncidentId} onChange={(event) => setCreateIncidentId(event.target.value)}><option value="">No incident selected</option>{sourceIncident.data && <option value={sourceIncident.data.id}>{sourceIncident.data.incident_ref}</option>}{incidents.data?.filter((i) => i.id !== sourceIncident.data?.id).map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select><input className={inputClass} name="source" required={!!createIncidentId} maxLength={255} placeholder="Association source" /><input className={inputClass} name="evidence" maxLength={255} placeholder="Evidence reference (optional)" /></div></details>
       <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div>
     </form></Card>}
-    <Card title="Search entity profiles"><form onSubmit={(e) => { e.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="flex flex-wrap gap-2"><input className={`${inputClass} max-w-lg`} value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} placeholder={sensitive ? "Exact name, alias, identifier or entity ID" : "Entity ID"} /><button className={buttonPrimary}>Search</button><button type="button" className="rounded border px-3" onClick={() => { setSearch(""); setSearchDraft(""); setPage(1); }}>Clear</button></form></Card>
-    {list.isLoading ? <LoadingState label="Loading entity registry" /> : list.error ? <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} /> : list.data?.items.length === 0 ? <EmptyState title="No entities found" description="Try a different search or register an entity from a reported incident." /> : <Card title="Entity profiles"><div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Entity ID", "Name", "Type", "Association", "Incidents", "First observed", "Last observed"].map((h) => <th key={h} className="px-3 py-3">{h}</th>)}</tr></thead><tbody>{list.data?.items.map((row) => <tr key={row.id} className="border-t border-line"><td className="px-3 py-3"><Link className="font-medium text-ink-strong" to={`/entities/${row.id}`}>{row.entity_ref}</Link></td><td className="px-3 py-3">{row.full_name ?? "Restricted / not recorded"}{row.alias && <div className="text-xs text-ink-muted">Alias: {row.alias}</div>}</td><td className="px-3 py-3">{row.entity_type}</td><td className="px-3 py-3">{row.association_status}</td><td className="px-3 py-3">{row.incident_count}</td><td className="px-3 py-3">{row.first_observed_date ?? "—"}</td><td className="px-3 py-3">{row.last_observed_date ?? "—"}</td></tr>)}</tbody></table></div>{list.data && <Pagination page={page} pageSize={PAGE_SIZE} total={list.data.total} onChange={setPage} />}</Card>}
+    <Card title="Find an existing person or organization"><form onSubmit={(e) => { e.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="flex flex-wrap gap-2"><input className={`${inputClass} max-w-lg`} value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} placeholder={sensitive ? "Exact name, alias, identifier or profile ID" : "Profile ID"} /><button className={buttonPrimary}>Search</button><button type="button" className="rounded border px-3" onClick={() => { setSearch(""); setSearchDraft(""); setPage(1); }}>Clear</button></form></Card>
+    {list.isLoading ? <LoadingState label="Loading profiles" /> : list.error ? <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} /> : list.data?.items.length === 0 ? <EmptyState title="No profiles found" description="Try another search or add a person or organization." /> : <Card title="People and organizations"><div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Profile ID", "Name", "Type", "Association", "Incidents", "First observed", "Last observed"].map((h) => <th key={h} className="px-3 py-3">{h}</th>)}</tr></thead><tbody>{list.data?.items.map((row) => <tr key={row.id} className="border-t border-line"><td className="px-3 py-3"><Link className="font-medium text-ink-strong" to={`/entities/${row.id}`}>{row.entity_ref}</Link></td><td className="px-3 py-3">{row.full_name ?? (sensitive ? "Not recorded" : "Restricted")}{row.alias && <div className="text-xs text-ink-muted">Alias: {row.alias}</div>}</td><td className="px-3 py-3">{row.entity_type}</td><td className="px-3 py-3">{row.association_status}</td><td className="px-3 py-3">{row.incident_count}</td><td className="px-3 py-3">{row.first_observed_date ?? "—"}</td><td className="px-3 py-3">{row.last_observed_date ?? "—"}</td></tr>)}</tbody></table></div>{list.data && <Pagination page={page} pageSize={PAGE_SIZE} total={list.data.total} onChange={setPage} />}</Card>}
   </div>;
 }

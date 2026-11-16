@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { ErrorState, inputClass, LoadingState, PageHeader, StatusBadge } from "../components/ui";
+import { buttonPrimary, buttonSecondary, ErrorState, inputClass, LoadingState, PageHeader, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { incidentApi, moneyText, type IncidentDetail } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
@@ -43,6 +43,11 @@ export default function IncidentDetails() {
   const [nextStatus, setNextStatus] = useState("");
   const [statusReason, setStatusReason] = useState("");
   const [confirmationReason, setConfirmationReason] = useState("");
+  const [entitySearchValue, setEntitySearchValue] = useState("");
+  const [entitySource, setEntitySource] = useState("");
+  const [entityEvidence, setEntityEvidence] = useState("");
+  const [indicatorType, setIndicatorType] = useState("Bank Account");
+  const [indicatorValue, setIndicatorValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const incident = query.data;
 
@@ -87,6 +92,33 @@ export default function IncidentDetails() {
       is_confirmed_fraud: !incident?.is_confirmed_fraud, reason: confirmationReason,
     }),
     onSuccess: () => { setConfirmationReason(""); setError(null); invalidate(); },
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const entityLookup = useMutation({
+    mutationFn: async () => (await api.post<{ items: { id: string; entity_ref: string; entity_type: string; full_name: string | null; association_status: string }[] }>(
+      "/entities/search", { value: entitySearchValue.trim() }, { params: { page: 1, page_size: 10 } },
+    )).data,
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const linkEntity = useMutation({
+    mutationFn: async (entityId: string) => api.post(`/entities/${entityId}/incidents/${incidentId}`, {
+      role: "Associated with incident", source: entitySource.trim(), evidence_reference: entityEvidence.trim() || null,
+    }),
+    onSuccess: () => { setError(null); invalidate(); entityLookup.mutate(); },
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const indicatorLookup = useMutation({
+    mutationFn: async () => (await api.post<{
+      found: boolean; indicator_type: string; value: string | null; incident_count: number; incident_refs: string[];
+      first_observed_date: string | null; last_observed_date: string | null;
+    }>("/indicators/search", { indicator_type: indicatorType, value: indicatorValue.trim() })).data,
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const linkIndicator = useMutation({
+    mutationFn: async () => api.post("/indicators", {
+      indicator_type: indicatorType, value: indicatorValue.trim(), incident_ids: [incidentId],
+    }),
+    onSuccess: () => { setError(null); invalidate(); indicatorLookup.mutate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
 
@@ -168,6 +200,75 @@ export default function IncidentDetails() {
           </dl>
         )}
       </section>
+
+      {fullView && can("entity.view") && <section className="mt-5 rounded-lg border border-line bg-white">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="text-sm font-semibold text-ink-strong">Associated people and organizations</h2>
+          <p className="mt-1 text-xs text-ink-muted">Linked profiles can appear in more than one incident. A reported association is not a finding of wrongdoing.</p>
+        </div>
+        {incident.associated_entities.length ? <ul className="divide-y divide-line px-5">{incident.associated_entities.map((entity) => <li key={entity.entity_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+          <Link className="font-medium text-ink-strong hover:underline" to={`/entities/${entity.entity_id}`}>{entity.entity_ref}</Link>
+          <span className="text-sm text-ink-muted">{entity.entity_type} · {entity.association_status}</span>
+        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No profiles are linked to this incident.</p>}
+        {can("entity.edit") && <div className="border-t border-line p-5">
+          <h3 className="text-sm font-semibold text-ink-strong">Find and link an existing profile</h3>
+          <p className="mt-1 text-xs text-ink-muted">Search by an exact identifier, telephone, email, or account reference.</p>
+          <form onSubmit={(event) => { event.preventDefault(); entityLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <input required aria-label="Entity identifier search" className={inputClass} value={entitySearchValue} onChange={(event) => setEntitySearchValue(event.target.value)} placeholder="Identifier or contact reference" />
+            <input required aria-label="Association source" className={inputClass} value={entitySource} onChange={(event) => setEntitySource(event.target.value)} placeholder="Source for this association" />
+            <button className={buttonSecondary} disabled={entityLookup.isPending}>{entityLookup.isPending ? "Searching" : "Find profiles"}</button>
+          </form>
+          <label className="mt-2 block text-sm">Evidence reference (optional)<input className={`${inputClass} mt-1`} value={entityEvidence} onChange={(event) => setEntityEvidence(event.target.value)} /></label>
+          {entityLookup.data && <ul className="mt-3 divide-y divide-line rounded-md border border-line">{entityLookup.data.items.length ? entityLookup.data.items.map((entity) => {
+            const alreadyLinked = incident.associated_entities.some((item) => item.entity_id === entity.id);
+            return <li key={entity.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+              <span>{entity.entity_ref}{entity.full_name ? ` · ${entity.full_name}` : ""} · {entity.entity_type}</span>
+              {alreadyLinked ? <span className="text-ink-muted">Already linked</span> : <button type="button" className={buttonSecondary} disabled={linkEntity.isPending || !entitySource.trim()} onClick={() => linkEntity.mutate(entity.id)}>Link to incident</button>}
+            </li>;
+          }) : <li className="px-3 py-2 text-sm text-ink-muted">No matching profile found. You can add one from the People & Organizations registry.</li>}</ul>}
+          {can("entity.create") && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/entities?incidentId=${incidentId}`}>Add person or organization</Link>}
+        </div>}
+      </section>}
+
+      {fullView && can("indicator.search") && <section className="mt-5 rounded-lg border border-line bg-white">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="text-sm font-semibold text-ink-strong">Associated identifiers and indicators</h2>
+          <p className="mt-1 text-xs text-ink-muted">Reusable account, contact, device, and transaction references. These are historical links, not fraud findings.</p>
+        </div>
+        {incident.associated_indicators.length ? <ul className="divide-y divide-line px-5">{incident.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+          <span className="font-medium">{indicator.indicator_type}</span><span className="text-ink-muted">{indicator.value}</span>
+        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No indicators are linked to this incident.</p>}
+        {can("indicator.create") && <div className="border-t border-line p-5">
+          <h3 className="text-sm font-semibold text-ink-strong">Find or add an indicator</h3>
+          <form onSubmit={(event) => { event.preventDefault(); indicatorLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[220px_1fr_auto]">
+            <select aria-label="Indicator type" className={inputClass} value={indicatorType} onChange={(event) => { setIndicatorType(event.target.value); indicatorLookup.reset(); }}>
+              {["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"].map((type) => <option key={type}>{type}</option>)}
+            </select>
+            <input required aria-label="Indicator value" className={inputClass} value={indicatorValue} onChange={(event) => { setIndicatorValue(event.target.value); indicatorLookup.reset(); }} placeholder="Enter the value to check" />
+            <button className={buttonSecondary} disabled={indicatorLookup.isPending}>{indicatorLookup.isPending ? "Searching" : "Search history"}</button>
+          </form>
+          {indicatorLookup.data && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3 text-sm">
+            {indicatorLookup.data.found ? <>
+              <p><span className="font-medium">Existing value found.</span> {indicatorLookup.data.incident_count} incident(s) are associated with it.</p>
+              <p className="mt-1 text-xs text-ink-muted">{indicatorLookup.data.value ?? "Value restricted"} · First seen {indicatorLookup.data.first_observed_date ?? "not recorded"} · Last seen {indicatorLookup.data.last_observed_date ?? "not recorded"}</p>
+              {indicatorLookup.data.incident_refs.includes(incident.incident_ref)
+                ? <p className="mt-2 text-xs font-medium text-success">Already associated with this incident.</p>
+                : <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Linking" : "Link existing value to incident"}</button>}
+              {indicatorLookup.data.incident_refs.length > 0 && <p className="mt-2 text-xs text-ink-muted">Related incidents: {indicatorLookup.data.incident_refs.join(", ")}</p>}
+            </> : <>
+              <p>No matching value was found.</p>
+              <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Adding" : "Add value and link to incident"}</button>
+            </>}
+          </div>}
+        </div>}
+      </section>}
+
+      {fullView && (can("entity.view") || can("indicator.search")) && <section className="mt-5 rounded-lg border border-line bg-white">
+        <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Related historical incidents</h2>
+        {incident.related_historical_incidents.length ? <ul className="divide-y divide-line px-5">{incident.related_historical_incidents.map((related) => <li key={related.incident_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+          <Link className="font-medium text-ink-strong hover:underline" to={`/incidents/${related.incident_id}`}>{related.incident_ref}</Link><span className="text-ink-muted">{related.relationship}</span>
+        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No related incidents were found through linked profiles or indicators.</p>}
+      </section>}
 
       {canReview && (
         <section className="mt-5 grid gap-4 lg:grid-cols-2">

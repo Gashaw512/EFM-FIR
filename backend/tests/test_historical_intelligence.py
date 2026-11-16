@@ -71,6 +71,92 @@ def test_entity_duplicate_identifier_is_rejected(client, actors):
     second = client.post("/api/entities", headers=actors["headers"]["officer"], json=body)
     assert second.status_code == 409
 
+    same_name_different_identifier = client.post("/api/entities", headers=actors["headers"]["officer"], json={
+        "entity_type": "Individual", "full_name": "UAT Synthetic Person 102", "email": "different102@uat.invalid",
+    })
+    assert same_name_different_identifier.status_code == 201, same_name_different_identifier.text
+    name_matches = client.post("/api/entities/search", headers=actors["headers"]["officer"], json={
+        "value": "UAT Synthetic Person 102",
+    })
+    assert name_matches.status_code == 200 and len(name_matches.json()["items"]) == 2
+
+
+def test_entity_can_be_reused_across_incidents_and_linking_is_authorized(client, actors, db):
+    officer = actors["users"]["officer"]
+    first = add_incident(db, officer, ref="EFM-ENT-LINK-301", when=date(2026, 6, 1),
+                         fraud_type="Social Engineering Fraud", status="Submitted")
+    second = add_incident(db, officer, ref="EFM-ENT-LINK-302", when=date(2026, 7, 1),
+                          fraud_type="Card Linkage Change", status="Submitted")
+    created = client.post("/api/entities", headers=actors["headers"]["officer"], json={
+        "entity_type": "Individual", "full_name": "Synthetic Reusable Entity 301",
+        "identification_reference": "SYN-UAT-ID-301", "incident_id": str(first.id),
+        "source": "Synthetic incident record",
+    })
+    assert created.status_code == 201, created.text
+    entity_id = created.json()["id"]
+    entity_ref = created.json()["entity_ref"]
+
+    linked = client.post(f"/api/entities/{entity_id}/incidents/{second.id}",
+                         headers=actors["headers"]["officer"], json={"source": "Synthetic incident record"})
+    assert linked.status_code == 201, linked.text
+    assert {row["incident_ref"] for row in linked.json()["associations"]} == {first.incident_ref, second.incident_ref}
+    assert client.get(f"/api/incidents/{second.id}", headers=actors["headers"]["officer"]).json()["associated_entities"][0]["entity_ref"] == entity_ref
+    assert client.post(f"/api/entities/{entity_id}/incidents/{second.id}",
+                       headers=actors["headers"]["officer"], json={"source": "Duplicate link"}).status_code == 409
+    assert client.post(f"/api/entities/{entity_id}/incidents/{first.id}",
+                       headers=actors["headers"]["manager"], json={"source": "Unauthorized link"}).status_code == 403
+
+
+def test_indicator_reuse_normalization_relationships_and_detail_masking(client, actors, db):
+    officer = actors["users"]["officer"]
+    first = add_incident(db, officer, ref="EFM-IND-LINK-301", when=date(2026, 8, 1),
+                         fraud_type="Social Engineering Fraud", status="Submitted")
+    second = add_incident(db, officer, ref="EFM-IND-LINK-302", when=date(2026, 9, 1),
+                          fraud_type="Card Linkage Change", status="Submitted")
+    first_link = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Beneficiary Account", "value": "SYN UAT ACCOUNT 301", "incident_ids": [str(first.id)],
+    })
+    assert first_link.status_code == 201, first_link.text
+    second_link = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Beneficiary Account", "value": "synuataccount301", "incident_ids": [str(second.id)],
+    })
+    assert second_link.status_code == 201, second_link.text
+    assert db.query(HistoricalIndicator).count() == 1
+
+    detail_officer = client.get(f"/api/incidents/{first.id}", headers=actors["headers"]["officer"])
+    assert detail_officer.status_code == 200
+    assert detail_officer.json()["associated_indicators"][0]["value"] == "[restricted]"
+    assert detail_officer.json()["related_historical_incidents"][0]["incident_ref"] == second.incident_ref
+    detail_supervisor = client.get(f"/api/incidents/{first.id}", headers=actors["headers"]["supervisor"])
+    assert detail_supervisor.json()["associated_indicators"][0]["value"] == "SYN UAT ACCOUNT 301"
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "INCIDENT_INDICATORS_VIEWED")) is not None
+    assert client.post("/api/indicators", headers=actors["headers"]["manager"], json={
+        "indicator_type": "Beneficiary Account", "value": "NEW-SYNTHETIC-INDICATOR", "incident_ids": [str(first.id)],
+    }).status_code == 403
+
+    # A like value with a different indicator type remains a distinct historical record.
+    separate_type = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Bank Account", "value": "SYN UAT ACCOUNT 301", "incident_ids": [str(first.id)],
+    })
+    assert separate_type.status_code == 201
+    assert db.query(HistoricalIndicator).count() == 2
+
+
+def test_incident_relationships_are_optional_and_admin_oversight_is_redacted(client, actors, db):
+    officer = actors["users"]["officer"]
+    incident = add_incident(db, officer, ref="EFM-REL-LINK-301", when=date(2026, 10, 1),
+                             fraud_type="Social Engineering Fraud", status="Submitted")
+    officer_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["officer"])
+    assert officer_detail.status_code == 200
+    assert officer_detail.json()["associated_entities"] == []
+    assert officer_detail.json()["associated_indicators"] == []
+    assert officer_detail.json()["related_historical_incidents"] == []
+    admin_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["admin"])
+    assert admin_detail.status_code == 200
+    assert admin_detail.json()["associated_entities"] == []
+    assert admin_detail.json()["associated_indicators"] == []
+    assert admin_detail.json()["related_historical_incidents"] == []
+
 
 def test_victim_encryption_duplicate_search_and_incident_finances(client, actors, db):
     officer = actors["users"]["officer"]

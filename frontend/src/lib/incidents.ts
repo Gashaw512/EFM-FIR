@@ -32,6 +32,26 @@ export interface StatusHistoryItem {
   reason: string | null;
 }
 
+export interface IncidentEntityAssociation {
+  entity_id: string;
+  entity_ref: string;
+  entity_type: string;
+  association_status: string;
+}
+
+export interface IncidentIndicatorAssociation {
+  indicator_id: string;
+  indicator_type: string;
+  value: string;
+  role: string | null;
+}
+
+export interface RelatedHistoricalIncident {
+  incident_id: string;
+  incident_ref: string;
+  relationship: string;
+}
+
 export interface IncidentDetail extends IncidentListItem {
   view_scope: "full" | "oversight";
   historical_excel_registrar: string | null;
@@ -51,6 +71,9 @@ export interface IncidentDetail extends IncidentListItem {
   created_at: string;
   updated_at: string;
   status_history: StatusHistoryItem[];
+  associated_entities: IncidentEntityAssociation[];
+  associated_indicators: IncidentIndicatorAssociation[];
+  related_historical_incidents: RelatedHistoricalIncident[];
 }
 
 export interface IncidentPage {

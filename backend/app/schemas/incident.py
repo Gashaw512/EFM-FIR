@@ -103,6 +103,26 @@ class StatusHistoryItem(BaseModel):
     reason: str | None
 
 
+class IncidentEntityAssociation(BaseModel):
+    entity_id: uuid.UUID
+    entity_ref: str
+    entity_type: str
+    association_status: str
+
+
+class IncidentIndicatorAssociation(BaseModel):
+    indicator_id: uuid.UUID
+    indicator_type: str
+    value: str
+    role: str | None
+
+
+class RelatedHistoricalIncident(BaseModel):
+    incident_id: uuid.UUID
+    incident_ref: str
+    relationship: str
+
+
 class IncidentDetail(IncidentListItem):
     view_scope: Literal["full", "oversight"]
     historical_excel_registrar: str | None = None
@@ -122,6 +142,9 @@ class IncidentDetail(IncidentListItem):
     created_at: datetime
     updated_at: datetime
     status_history: list[StatusHistoryItem]
+    associated_entities: list[IncidentEntityAssociation] = Field(default_factory=list)
+    associated_indicators: list[IncidentIndicatorAssociation] = Field(default_factory=list)
+    related_historical_incidents: list[RelatedHistoricalIncident] = Field(default_factory=list)
 
 
 class IncidentPage(BaseModel):
