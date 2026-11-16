@@ -30,7 +30,7 @@ export default function ReferenceData() {
   const saveChannels = () => submit(() => api.put("/reference/channels", { values: (channelsText ?? channels.data?.join("\n") ?? "").split("\n") }), ["ref-channels"]).then(() => setChannelsText(null));
 
   return <div>
-    <PageHeader title="Reference Data" description="Manage approved values used by incident registration. Changes are recorded in the audit trail." />
+    <PageHeader title="Reference Data" description="Manage approved values used in incident records." />
     {error && <div className="mb-4"><ErrorState message={error} /></div>}
     <div className="grid gap-4 xl:grid-cols-2">
       <Card title="Fraud categories and types">
@@ -39,7 +39,7 @@ export default function ReferenceData() {
         {categories.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No categories are configured.</p>}
       </Card>
       <Card title="Detection channels">
-        <p className="mb-2 text-sm text-ink-muted">Enter one approved channel per line. Previously recorded channel values remain visible.</p>
+        <p className="mb-2 text-sm text-ink-muted">Enter one approved channel per line. Existing incident channels remain available.</p>
         <textarea aria-label="Approved detection channels" className={inputClass} rows={7} value={channelsText ?? channels.data?.join("\n") ?? ""} onChange={(e) => setChannelsText(e.target.value)} />
         <button type="button" className={`${buttonPrimary} mt-3`} disabled={busy} onClick={() => void saveChannels()}>Save channels</button>
       </Card>
@@ -49,7 +49,7 @@ export default function ReferenceData() {
         {branches.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No branch values are configured.</p>}
       </Card>
       <Card title="Fixed workflow values">
-        <p className="text-sm text-ink-muted">Severity is validated by the backend as Low, Medium, High or Critical. Incident statuses are fixed to the approved lifecycle transition rules so administrator edits cannot create invalid workflows.</p>
+        <p className="text-sm text-ink-muted">Severity options are Low, Medium, High, and Critical. Incident statuses follow the approved workflow.</p>
       </Card>
     </div>
   </div>;

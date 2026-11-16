@@ -103,20 +103,20 @@ export default function IncidentRegistry() {
     <div>
       <PageHeader
         title="Incident Registry"
-        description="Search and review manually registered fraud incidents. Financial values remain grouped by their recorded currency."
+        description="Search and review registered incidents."
         actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
       />
 
       {can("incident.create") && <details className="mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel records</summary>
         <div className="space-y-4 border-t border-line p-4">
-          <p className="max-w-4xl text-sm text-ink-muted">Import previously registered incidents from an XLSX workbook or UTF-8 CSV. The source Incident IDs are preserved. The signed-in user is recorded as the importer; the spreadsheet's original registrar is retained separately. All rows must pass preview validation before anything is saved.</p>
+          <p className="max-w-4xl text-sm text-ink-muted">Upload earlier incidents from Excel or CSV. Original Incident IDs and registrar names are retained, and your account is recorded as the importer. Review the results before importing.</p>
           <div className="grid gap-3 md:grid-cols-[minmax(16rem,2fr)_minmax(12rem,1fr)_auto] md:items-end">
             <label className="text-sm font-medium text-ink">Excel or CSV file<input type="file" accept=".xlsx,.csv" className={`${inputClass} mt-1`} onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setImportPreview(null); setImportResult(null); setImportError(""); setConfirmImport(false); setAcceptIgnoredColumns(false); }} /></label>
-            <label className="text-sm font-medium text-ink">Currency override<input value={currencyOverride} onChange={(event) => setCurrencyOverride(event.target.value.toUpperCase())} maxLength={3} pattern="[A-Za-z]{3}" placeholder="Only if all rows share one currency" className={`${inputClass} mt-1`} /></label>
+            <label className="text-sm font-medium text-ink">Default currency for blank rows<input value={currencyOverride} onChange={(event) => setCurrencyOverride(event.target.value.toUpperCase())} maxLength={3} pattern="[A-Za-z]{3}" placeholder="Three-letter currency code" className={`${inputClass} mt-1`} /></label>
             <button type="button" onClick={() => void previewImport()} disabled={!importFile || importBusy} className="inline-flex items-center justify-center gap-2 rounded-md border border-line px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"><Search size={16} aria-hidden />{importBusy ? "Checking file" : "Preview import"}</button>
           </div>
-          <p className="text-xs text-ink-muted">Use a Currency column for mixed-currency workbooks. An override applies to every row missing currency; do not use it for mixed currencies. Dates, reference values, and net-loss calculations are validated. Existing IDs are rejected as duplicates.</p>
+          <p className="text-xs text-ink-muted">Include a currency for each row when the file contains multiple currencies. Dates, reference values, and financial calculations are checked; duplicate Incident IDs are not imported.</p>
           {importError && <ErrorState message={importError} />}
           {importResult !== null && <div role="status" className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success"><CheckCircle2 size={17} aria-hidden />Imported {importResult} historical incident{importResult === 1 ? "" : "s"}. <button type="button" className="ml-auto underline" onClick={() => { setSearch(""); setPage(1); }}>View registry</button></div>}
           {importPreview && <div className="space-y-3" aria-live="polite">

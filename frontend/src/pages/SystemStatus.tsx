@@ -23,11 +23,11 @@ export default function SystemStatus() {
     <div className="max-w-xl">
       <h1 className="text-xl font-semibold text-ink-strong">System Status</h1>
       <p className="mb-4 mt-1 text-sm text-ink-muted">
-        Current connectivity checks for the EFM-FIR API and configured PostgreSQL service.
+        Service availability and database connection.
       </p>
       <div className="rounded-lg border border-line bg-white px-5">
-        <StatusRow label="FastAPI backend" loading={api_.isLoading} ok={api_.isSuccess} detail={api_.isSuccess ? "Reachable" : "Unreachable"} />
-        <StatusRow label="PostgreSQL database" loading={db.isLoading} ok={db.isSuccess} detail={db.isSuccess ? "Connected" : "Not connected"} />
+        <StatusRow label="Application service" loading={api_.isLoading} ok={api_.isSuccess} detail={api_.isSuccess ? "Available" : "Unavailable"} />
+        <StatusRow label="Database" loading={db.isLoading} ok={db.isSuccess} detail={db.isSuccess ? "Connected" : "Not connected"} />
       </div>
     </div>
   );

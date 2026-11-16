@@ -18,7 +18,7 @@ export default function AuditTrail() {
     placeholderData: (previous) => previous,
   });
   return <div>
-    <PageHeader title="Audit Trail" description="Read-only history of application actions. Sensitive before and after values are not included in this view." />
+    <PageHeader title="Audit Trail" description="History of user and system actions. Sensitive field values are not shown." />
     <form onSubmit={(e) => { e.preventDefault(); setSearch(draft.trim()); setPage(1); }} className="mb-4 flex max-w-xl gap-2">
       <input className={inputClass} aria-label="Search audit history" maxLength={100} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Search action, record type or reference" />
       <button type="submit" className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong">Search</button>

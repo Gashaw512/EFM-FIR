@@ -145,7 +145,7 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" description="Summary of registered fraud incidents, calculated from the registry database." />
+      <PageHeader title="Dashboard" description="Overview of incident volumes, review status, and financial outcomes." />
 
       <details className="group mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-strong">
@@ -225,7 +225,7 @@ export default function Dashboard() {
             <Kpi label="Open incidents" value={s.open_incidents.toLocaleString()} />
             <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
           </div>
-          <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are records marked confirmed by an authorized reviewer. Reported incidents remain unconfirmed until that review action is recorded.</p>
+          <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are those marked confirmed by an incident reviewer.</p>
 
           <details className="mt-3 rounded-lg border border-line bg-white">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Status and follow-up counts</summary>
@@ -255,7 +255,7 @@ export default function Dashboard() {
                 </tr>)}</tbody>
               </table></div>
             )}
-            <p className="border-t border-line px-4 py-2 text-xs text-ink-muted">Outstanding loss is financial loss less recovered amount. Currencies are not converted or combined.</p>
+            <p className="border-t border-line px-4 py-2 text-xs text-ink-muted">Outstanding loss is loss less recovery. Amounts remain separate by currency.</p>
           </section>
 
           <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="mt-5 grid gap-4 lg:grid-cols-2">
@@ -293,7 +293,7 @@ export default function Dashboard() {
               {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
             </Card>)}
           </section>
-          <p className="px-4 pb-4 text-xs text-ink-muted">Follow-up queue uses investigation notes with a follow-up date on or before today. The current note model does not track completion, so completed follow-ups may still appear.</p>
+          <p className="px-4 pb-4 text-xs text-ink-muted">This list is based on follow-up dates due today or earlier. It does not distinguish completed follow-ups.</p>
           </details>
 
           <section className="mt-6 rounded-lg border border-line bg-white">

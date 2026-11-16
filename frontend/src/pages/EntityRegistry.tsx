@@ -92,7 +92,7 @@ export default function EntityRegistry() {
       <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to entities</Link>} />
       {error && <ErrorState message={error} />}
       <Card title="Entity profile">
-        {!sensitive && <p className="mb-3 text-sm text-ink-muted">Personal identifiers are restricted for your role.</p>}
+        {!sensitive && <p className="mb-3 text-sm text-ink-muted">Some personal details are hidden based on your access.</p>}
         {editing ? <form onSubmit={(e) => { e.preventDefault(); update.mutate(); }} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
           {(["full_name", "alias", "identification_reference", "telephone_number", "email", "address", "country_region"] as const).map((k) => <label key={k} className="text-sm capitalize">{k.replace(/_/g, " ")}<input className={inputClass} {...bind(k)} /></label>)}
@@ -100,7 +100,7 @@ export default function EntityRegistry() {
           <label className="text-sm sm:col-span-2">Notes<textarea rows={3} className={inputClass} {...bind("notes")} /></label>
           <label className="text-sm sm:col-span-2">Reason for change<input className={inputClass} required minLength={5} {...bind("reason")} /></label>
           <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={update.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setEditing(false)}>Cancel</button></div>
-        </form> : <div className="grid gap-3 sm:grid-cols-2"><div><div className="text-xs text-ink-muted">Full name</div><div>{entity.full_name ?? "Not recorded or restricted"}</div></div><div><div className="text-xs text-ink-muted">Alias</div><div>{entity.alias ?? "Not recorded or restricted"}</div></div><div><div className="text-xs text-ink-muted">Observed period</div><div>{entity.first_observed_date ?? "—"} to {entity.last_observed_date ?? "—"}</div></div>{Object.entries(entity.identifiers).filter(([k]) => !["Full Name", "Alias"].includes(k)).map(([kind, values]) => <div key={kind}><div className="text-xs text-ink-muted">{kind}</div><div className="break-all">{values.join(", ")}</div></div>)}{entity.notes && <div className="sm:col-span-2"><div className="text-xs text-ink-muted">Notes</div><div>{entity.notes}</div></div>}{can("entity.edit") && sensitive && <button className="mt-2 w-fit rounded border px-3 py-2 text-sm" onClick={beginEdit}>Edit profile</button>}</div>}
+        </form> : <div className="grid gap-3 sm:grid-cols-2"><div><div className="text-xs text-ink-muted">Full name</div><div>{entity.full_name ?? (sensitive ? "Not recorded" : "Restricted")}</div></div><div><div className="text-xs text-ink-muted">Alias</div><div>{entity.alias ?? (sensitive ? "Not recorded" : "Restricted")}</div></div><div><div className="text-xs text-ink-muted">Observed period</div><div>{entity.first_observed_date ?? "—"} to {entity.last_observed_date ?? "—"}</div></div>{Object.entries(entity.identifiers).filter(([k]) => !["Full Name", "Alias"].includes(k)).map(([kind, values]) => <div key={kind}><div className="text-xs text-ink-muted">{kind}</div><div className="break-all">{values.join(", ")}</div></div>)}{entity.notes && <div className="sm:col-span-2"><div className="text-xs text-ink-muted">Notes</div><div>{entity.notes}</div></div>}{can("entity.edit") && sensitive && <button className="mt-2 w-fit rounded border px-3 py-2 text-sm" onClick={beginEdit}>Edit profile</button>}</div>}
       </Card>
       <Card title="Related incidents">
         {can("entity.edit") && <form onSubmit={(e) => { e.preventDefault(); associate.mutate(); }} className="mb-4 grid gap-2 sm:grid-cols-4">
@@ -118,7 +118,7 @@ export default function EntityRegistry() {
   }
 
   return <div className="space-y-5">
-    <PageHeader title="Entity Registry" description="Historical profiles of individuals and organizations associated with reported incidents. Association does not establish guilt." actions={can("entity.create") ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Register entity</button> : undefined} />
+    <PageHeader title="Entity Registry" description="People and organizations linked to reported incidents. A link is not a finding of wrongdoing." actions={can("entity.create") ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Register entity</button> : undefined} />
     {error && <ErrorState message={error} />}
     {createOpen && <Card title="Register entity profile"><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>

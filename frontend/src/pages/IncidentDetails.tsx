@@ -105,7 +105,7 @@ export default function IncidentDetails() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Read-only oversight summary" : "Incident record and review history"}
+      <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history"}
         actions={<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link>} />
       {error && <div className="mb-4"><ErrorState message={error} /></div>}
       <section className="rounded-lg border border-line bg-white">
@@ -173,7 +173,7 @@ export default function IncidentDetails() {
         <section className="mt-5 grid gap-4 lg:grid-cols-2">
           <div className="rounded-lg border border-line bg-white p-5">
             <h2 className="text-sm font-semibold text-ink-strong">Change status</h2>
-            <p className="mt-1 text-xs text-ink-muted">Status changes are recorded with the reviewer and reason.</p>
+            <p className="mt-1 text-xs text-ink-muted">Enter a reason for the status change.</p>
             <div className="mt-3 space-y-3">
               <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => ALLOWED_NEXT_STATUS[incident.status]?.includes(item.name)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
               <textarea aria-label="Status change reason" value={statusReason} onChange={(event) => setStatusReason(event.target.value)} maxLength={1000} placeholder="Reason" className={inputClass} />
@@ -182,7 +182,7 @@ export default function IncidentDetails() {
           </div>
           <div className="rounded-lg border border-line bg-white p-5">
             <h2 className="text-sm font-semibold text-ink-strong">Fraud confirmation</h2>
-            <p className="mt-1 text-xs text-ink-muted">Only authorized review actions can confirm or reverse this finding. A reason is required and audited.</p>
+            <p className="mt-1 text-xs text-ink-muted">Provide a reason before confirming or reversing this decision.</p>
             <div className="mt-3 space-y-3">
               <textarea aria-label="Confirmation reason" value={confirmationReason} onChange={(event) => setConfirmationReason(event.target.value)} maxLength={1000} placeholder="Evidence-based review reason" className={inputClass} />
               <button type="button" disabled={!confirmationReason.trim() || confirm.isPending} onClick={() => confirm.mutate()} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink disabled:opacity-50">{incident.is_confirmed_fraud ? "Reverse confirmation" : "Confirm fraud"}</button>

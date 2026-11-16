@@ -30,11 +30,11 @@ export default function Reports() {
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
   return <div>
-    <PageHeader title="Reports & Analytics" description="Export the authorized incident register using the selected detection date range." />
+    <PageHeader title="Reports & Analytics" description="View and export incident reports." />
     {error && <div className="mb-4"><ErrorState message={error} onRetry={() => setError("")} /></div>}
     <section className="max-w-3xl rounded-lg border border-line bg-white p-5">
       <h2 className="text-base font-semibold text-ink-strong">Incident register export</h2>
-      <p className="mt-1 text-sm text-ink-muted">Excel-compatible CSV. Restricted customer and evidence fields are excluded. Export activity is audited.</p>
+      <p className="mt-1 text-sm text-ink-muted">Exports use CSV format and exclude restricted customer and evidence details. Each export is recorded.</p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <label className="text-sm font-medium text-ink-muted">Detection date from<input type="date" className={`${inputClass} mt-1`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="text-sm font-medium text-ink-muted">Detection date to<input type="date" className={`${inputClass} mt-1`} value={to} onChange={(e) => setTo(e.target.value)} /></label>

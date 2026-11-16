@@ -67,7 +67,7 @@ export default function RegisterIncident() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="Register incident" description="Enter the manually reported incident details. The Incident ID and registered user are assigned by the system." />
+      <PageHeader title="Register incident" description="Enter the incident details. The Incident ID and registered user are assigned automatically." />
       {serverError && <div role="alert" className="mb-4"><ErrorState message={serverError} /></div>}
       <form
         className="space-y-6 rounded-lg border border-line bg-white p-5"
@@ -78,7 +78,7 @@ export default function RegisterIncident() {
         }}
       >
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {field("Incident ID", "incident-id", <div id="incident-id" className={`${inputClass} bg-surface-alt text-ink-muted`} aria-live="polite">Assigned automatically when saved</div>)}
+          {field("Incident ID", "incident-id", <div id="incident-id" className={`${inputClass} bg-surface-alt text-ink-muted`} aria-live="polite">Assigned when saved</div>)}
           {field("Detection date", "detected", <input id="detected" name="date_detected" type="date" required defaultValue={todayLocal()} className={inputClass} />, true)}
           {field("Channel", "channel", <>
             <input id="channel" name="channel" list="incident-channel-options" maxLength={100} className={inputClass} />
@@ -107,7 +107,7 @@ export default function RegisterIncident() {
           {field("Amount recovered", "recovered", <input id="recovered" name="amount_recovered" type="number" min="0" step="0.01" required value={recovered} onChange={(event) => setRecovered(event.target.value)} className={inputClass} />)}
           {field("Net loss", "net-loss", <output id="net-loss" className={`${inputClass} block bg-surface-alt`} aria-live="polite">{netLossText(loss || "0", recovered || "0")}</output>)}
         </section>
-        <p id="currency-help" className="-mt-3 text-xs text-ink-muted">Financial values are stored and reported only with this currency.</p>
+        <p id="currency-help" className="-mt-3 text-xs text-ink-muted">Amounts are recorded and reported in the selected currency.</p>
 
         {field("Control gap identified (optional)", "control-gap", <textarea id="control-gap" name="control_gap_identified" maxLength={10000} rows={3} className={inputClass} />)}
 
