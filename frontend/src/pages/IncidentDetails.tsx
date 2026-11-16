@@ -149,6 +149,7 @@ export default function IncidentDetails() {
             <Detail label="Incident date" value={incident.incident_date} />
             <Detail label="Incident status" value={incident.status} />
             <Detail label="Registered by" value={incident.registered_by} />
+            {fullView && incident.historical_excel_registrar && <Detail label="Original Excel registered by" value={incident.historical_excel_registrar} />}
             <Detail label="Assigned officer" value={incident.assigned_officer} />
             <Detail label="Financial loss" value={`${incident.currency} ${moneyText(incident.financial_loss)}`} />
             <Detail label="Amount recovered" value={`${incident.currency} ${moneyText(incident.amount_recovered)}`} />

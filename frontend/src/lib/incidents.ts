@@ -34,6 +34,7 @@ export interface StatusHistoryItem {
 
 export interface IncidentDetail extends IncidentListItem {
   view_scope: "full" | "oversight";
+  historical_excel_registrar: string | null;
   fraud_category_id: string;
   fraud_type_id: string | null;
   incident_date: string;

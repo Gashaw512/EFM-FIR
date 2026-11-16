@@ -97,6 +97,7 @@ def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> 
         return IncidentDetail(
             **item.model_dump(),
             view_scope="oversight",
+            historical_excel_registrar=None,
             fraud_category_id=incident.fraud_type_id,
             fraud_type_id=incident.fraud_subtype_id,
             incident_date=incident.incident_date,
@@ -135,6 +136,7 @@ def _detail(db: Session, incident_id: uuid.UUID, *, oversight: bool = False) -> 
     return IncidentDetail(
         **item.model_dump(),
         view_scope="full",
+        historical_excel_registrar=incident.reporting_officer,
         fraud_category_id=incident.fraud_type_id,
         fraud_type_id=incident.fraud_subtype_id,
         incident_date=incident.incident_date,

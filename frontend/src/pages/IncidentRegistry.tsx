@@ -1,18 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
-import { Plus, Search } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, FileUp, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge } from "../components/ui";
-import { errorMessage } from "../lib/api";
+import { api, errorMessage } from "../lib/api";
 import { incidentApi, moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const PAGE_SIZE = 20;
 const SEVERITIES = ["Low", "Medium", "High", "Critical"];
 
+interface ImportPreview {
+  total_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  currency_override: string | null;
+  ignored_columns: string[];
+  rows: { row: number; incident_id: string | null; detection_date: string | null; fraud_category: string | null; fraud_type: string | null; severity: string | null; financial_loss: string | null; amount_recovered: string | null; net_loss: string | null; currency: string | null; status: string | null }[];
+  issues: { row: number; incident_id: string | null; message: string }[];
+}
+
 export default function IncidentRegistry() {
   const { can } = useAuth();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -23,6 +34,14 @@ export default function IncidentRegistry() {
   const [sortBy, setSortBy] = useState("date_detected");
   const [sortOrder, setSortOrder] = useState("desc");
   const [page, setPage] = useState(1);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [currencyOverride, setCurrencyOverride] = useState("");
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importError, setImportError] = useState("");
+  const [importResult, setImportResult] = useState<number | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [acceptIgnoredColumns, setAcceptIgnoredColumns] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
 
   const categories = useQuery({ queryKey: ["incident-categories"], queryFn: incidentApi.categories });
   const statuses = useQuery({ queryKey: ["incident-statuses"], queryFn: incidentApi.statuses });
@@ -47,6 +66,39 @@ export default function IncidentRegistry() {
   };
   const loadError = incidents.error ?? categories.error ?? statuses.error;
 
+  const importForm = () => {
+    const data = new FormData();
+    if (importFile) data.append("file", importFile);
+    if (currencyOverride.trim()) data.append("currency_override", currencyOverride.trim());
+    return data;
+  };
+  const previewImport = async () => {
+    if (!importFile) return;
+    setImportBusy(true); setImportError(""); setImportResult(null); setImportPreview(null);
+    try {
+      const response = await api.post<ImportPreview>("/incidents/import/preview", importForm());
+      setImportPreview(response.data);
+    } catch (error) { setImportError(errorMessage(error)); }
+    finally { setImportBusy(false); }
+  };
+  const commitImport = async () => {
+    if (!importFile || !importPreview || importPreview.invalid_rows || !confirmImport) return;
+    setImportBusy(true); setImportError("");
+    const data = importForm();
+    data.append("accept_ignored_columns", String(acceptIgnoredColumns));
+    try {
+      const response = await api.post<{ imported_count: number }>("/incidents/import", data);
+      setImportResult(response.data.imported_count);
+      setImportFile(null); setImportPreview(null); setConfirmImport(false); setAcceptIgnoredColumns(false);
+      void queryClient.invalidateQueries({ queryKey: ["incidents"] });
+      void queryClient.invalidateQueries({ queryKey: ["dash-summary"] });
+      void queryClient.invalidateQueries({ queryKey: ["dash-charts"] });
+      void queryClient.invalidateQueries({ queryKey: ["dash-recent"] });
+      void queryClient.invalidateQueries({ queryKey: ["dash-work-queues"] });
+    } catch (error) { setImportError(errorMessage(error)); }
+    finally { setImportBusy(false); }
+  };
+
   return (
     <div>
       <PageHeader
@@ -54,6 +106,29 @@ export default function IncidentRegistry() {
         description="Search and review manually registered fraud incidents. Financial values remain grouped by their recorded currency."
         actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
       />
+
+      {can("incident.create") && <details className="mb-5 rounded-lg border border-line bg-white">
+        <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel records</summary>
+        <div className="space-y-4 border-t border-line p-4">
+          <p className="max-w-4xl text-sm text-ink-muted">Import previously registered incidents from an XLSX workbook or UTF-8 CSV. The source Incident IDs are preserved. The signed-in user is recorded as the importer; the spreadsheet's original registrar is retained separately. All rows must pass preview validation before anything is saved.</p>
+          <div className="grid gap-3 md:grid-cols-[minmax(16rem,2fr)_minmax(12rem,1fr)_auto] md:items-end">
+            <label className="text-sm font-medium text-ink">Excel or CSV file<input type="file" accept=".xlsx,.csv" className={`${inputClass} mt-1`} onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setImportPreview(null); setImportResult(null); setImportError(""); setConfirmImport(false); setAcceptIgnoredColumns(false); }} /></label>
+            <label className="text-sm font-medium text-ink">Currency override<input value={currencyOverride} onChange={(event) => setCurrencyOverride(event.target.value.toUpperCase())} maxLength={3} pattern="[A-Za-z]{3}" placeholder="Only if all rows share one currency" className={`${inputClass} mt-1`} /></label>
+            <button type="button" onClick={() => void previewImport()} disabled={!importFile || importBusy} className="inline-flex items-center justify-center gap-2 rounded-md border border-line px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"><Search size={16} aria-hidden />{importBusy ? "Checking file" : "Preview import"}</button>
+          </div>
+          <p className="text-xs text-ink-muted">Use a Currency column for mixed-currency workbooks. An override applies to every row missing currency; do not use it for mixed currencies. Dates, reference values, and net-loss calculations are validated. Existing IDs are rejected as duplicates.</p>
+          {importError && <ErrorState message={importError} />}
+          {importResult !== null && <div role="status" className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success"><CheckCircle2 size={17} aria-hidden />Imported {importResult} historical incident{importResult === 1 ? "" : "s"}. <button type="button" className="ml-auto underline" onClick={() => { setSearch(""); setPage(1); }}>View registry</button></div>}
+          {importPreview && <div className="space-y-3" aria-live="polite">
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm"><span><strong>{importPreview.valid_rows}</strong> valid</span><span><strong className={importPreview.invalid_rows ? "text-danger" : ""}>{importPreview.invalid_rows}</strong> invalid</span><span>{importPreview.total_rows} rows scanned</span></div>
+            {importPreview.ignored_columns.length > 0 && <label className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/5 p-3 text-sm"><input type="checkbox" checked={acceptIgnoredColumns} onChange={(event) => setAcceptIgnoredColumns(event.target.checked)} className="mt-0.5 accent-brand" /><span>These columns are not part of the incident registry and will be ignored: <strong>{importPreview.ignored_columns.join(", ")}</strong>. I have reviewed and approve ignoring them.</span></label>}
+            <div className="overflow-x-auto rounded-md border border-line"><table className="w-full min-w-[850px] text-left text-xs"><thead className="bg-surface-alt uppercase text-ink-muted"><tr>{["Source row", "Incident ID", "Detection date", "Category / type", "Severity", "Loss", "Recovered", "Net loss", "Currency", "Status"].map((title) => <th key={title} className="px-3 py-2 font-medium">{title}</th>)}</tr></thead><tbody>{importPreview.rows.map((row) => <tr key={row.row} className="border-t border-line"><td className="px-3 py-2">{row.row}</td><td className="whitespace-nowrap px-3 py-2 font-medium">{row.incident_id ?? "—"}</td><td className="px-3 py-2">{row.detection_date ?? "—"}</td><td className="px-3 py-2">{row.fraud_category ?? "—"}{row.fraud_type ? ` / ${row.fraud_type}` : ""}</td><td className="px-3 py-2">{row.severity ?? "Not specified"}</td><td className="px-3 py-2 text-right">{row.financial_loss ?? "—"}</td><td className="px-3 py-2 text-right">{row.amount_recovered ?? "—"}</td><td className="px-3 py-2 text-right">{row.net_loss ?? "—"}</td><td className="px-3 py-2">{row.currency ?? "—"}</td><td className="px-3 py-2">{row.status ?? "—"}</td></tr>)}</tbody></table></div>
+            {importPreview.total_rows > importPreview.rows.length && <p className="text-xs text-ink-muted">Showing the first {importPreview.rows.length} rows only. All {importPreview.total_rows} rows are validated.</p>}
+            {importPreview.issues.length > 0 && <div className="max-h-48 overflow-y-auto rounded-md border border-danger/30 p-3"><h3 className="text-sm font-semibold text-danger">Resolve row issues and preview again</h3><ul className="mt-2 space-y-1 text-xs text-ink">{importPreview.issues.map((issue, index) => <li key={`${issue.row}-${index}`}>Row {issue.row}{issue.incident_id ? ` (${issue.incident_id})` : ""}: {issue.message}</li>)}</ul>{importPreview.invalid_rows > importPreview.issues.length && <p className="mt-2 text-xs text-ink-muted">Additional issues not shown.</p>}</div>}
+            {importPreview.valid_rows > 0 && importPreview.invalid_rows === 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={confirmImport} onChange={(event) => setConfirmImport(event.target.checked)} className="accent-brand" />I confirm these {importPreview.valid_rows} historical records should be added.</label><button type="button" onClick={() => void commitImport()} disabled={!confirmImport || importBusy || (importPreview.ignored_columns.length > 0 && !acceptIgnoredColumns)} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{importBusy ? "Importing records" : `Import ${importPreview.valid_rows} incidents`}</button></div>}
+          </div>}
+        </div>
+      </details>}
 
       <form onSubmit={(event) => { event.preventDefault(); setPage(1); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">

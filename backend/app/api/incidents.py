@@ -2,7 +2,8 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_auth_context, require_any_permission, require_permission
@@ -14,6 +15,8 @@ from app.core.permissions import (
     INCIDENT_VIEW,
 )
 from app.db.session import get_db
+from app.models import FinancialImpact, Incident, IncidentStatusHistory
+from app.schemas.incident_import import IncidentImportPreview, IncidentImportResult
 from app.schemas.incident import (
     IncidentConfirmationChange,
     IncidentCreate,
@@ -23,6 +26,8 @@ from app.schemas.incident import (
     IncidentUpdate,
 )
 from app.services import incidents as svc
+from app.services.audit import record_audit
+from app.services.incident_import import ImportFileError, MAX_FILE_BYTES, analyze_import
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 _READ = require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW)
@@ -69,6 +74,101 @@ def list_incidents(
         sort_by=sort_by,
         sort_order=sort_order,
     )
+
+
+async def _analyze_upload(db: Session, file: UploadFile, currency_override: str | None):
+    content = await file.read(MAX_FILE_BYTES + 1)
+    try:
+        return analyze_import(db, file.filename or "", content, currency_override)
+    except ImportFileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/import/preview", response_model=IncidentImportPreview)
+async def preview_import(
+    file: UploadFile = File(...),
+    currency_override: str | None = Form(default=None, max_length=3),
+    ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
+    db: Session = Depends(get_db),
+) -> IncidentImportPreview:
+    _ = ctx  # Permission check is required even though preview does not create records.
+    analysis = await _analyze_upload(db, file, currency_override)
+    return analysis.preview
+
+
+@router.post("/import", response_model=IncidentImportResult, status_code=status.HTTP_201_CREATED)
+async def import_historical_incidents(
+    file: UploadFile = File(...),
+    currency_override: str | None = Form(default=None, max_length=3),
+    accept_ignored_columns: bool = Form(default=False),
+    ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
+    db: Session = Depends(get_db),
+) -> IncidentImportResult:
+    analysis = await _analyze_upload(db, file, currency_override)
+    preview = analysis.preview
+    if preview.invalid_rows:
+        first_issue = preview.issues[0].message if preview.issues else "Correct the workbook rows and preview it again."
+        raise HTTPException(422, f"Import blocked: {preview.invalid_rows} invalid row(s). First issue: {first_issue}")
+    if preview.ignored_columns and not accept_ignored_columns:
+        raise HTTPException(422, "The workbook contains extra columns. Confirm in the preview that they may be ignored.")
+
+    import_id = uuid.uuid4()
+    imported_ids: list[str] = []
+    try:
+        for row in analysis.valid_rows:
+            incident = Incident(
+                incident_ref=row["incident_ref"],
+                incident_date=row["date_detected"],
+                date_detected=row["date_detected"],
+                fraud_type_id=row["category"].id,
+                fraud_subtype_id=row["subtype"].id if row["subtype"] else None,
+                status_id=row["status"].id,
+                reporting_officer=row["historical_registrar"],
+                brief_description=row["brief_description"],
+                severity=row["severity"],
+                control_gap_identified=row["control_gap"],
+                fraud_channel=row["channel"],
+                registered_by_id=ctx.user.id,
+                last_updated_by_id=ctx.user.id,
+                is_confirmed_fraud=False,
+            )
+            db.add(incident)
+            db.flush()
+            db.add(FinancialImpact(
+                incident_id=incident.id,
+                currency=row["currency"],
+                actual_loss=row["financial_loss"],
+                recovered_amount=row["amount_recovered"],
+            ))
+            db.add(IncidentStatusHistory(
+                incident_id=incident.id,
+                from_status_id=None,
+                to_status_id=row["status"].id,
+                changed_by_id=ctx.user.id,
+                reason="Historical status imported from Excel; source incident ID preserved",
+            ))
+            record_audit(
+                db, user_id=ctx.user.id, action="INCIDENT_IMPORTED",
+                record_type="incident", record_ref=incident.incident_ref,
+                new_value={"source": "historical_excel_import", "batch_id": str(import_id),
+                           "status": row["status"].name, "currency": row["currency"]},
+            )
+            imported_ids.append(incident.incident_ref)
+
+        record_audit(
+            db, user_id=ctx.user.id, action="INCIDENT_IMPORT_COMPLETED",
+            record_type="incident_import", record_ref=str(import_id),
+            new_value={"imported_count": len(imported_ids), "source": "historical_excel_import"},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "An incident ID was registered by another request. Preview the workbook again.") from exc
+    except Exception:
+        db.rollback()
+        raise
+
+    return IncidentImportResult(imported_count=len(imported_ids), incident_ids=imported_ids)
 
 
 @router.get("/{incident_id}", response_model=IncidentDetail)

@@ -85,6 +85,7 @@ class StatusHistoryItem(BaseModel):
 
 class IncidentDetail(IncidentListItem):
     view_scope: Literal["full", "oversight"]
+    historical_excel_registrar: str | None = None
     fraud_category_id: uuid.UUID
     fraud_type_id: uuid.UUID | None
     incident_date: date
