@@ -49,6 +49,7 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert client.get("/api/reference/channels", headers=headers).json() == []
     assert client.post("/api/incidents", json={**_payload(category, subtype), "severity": None}, headers=headers).status_code == 422
     assert client.post("/api/incidents", json=_payload(category, subtype, severity="Urgent"), headers=headers).status_code == 422
+    assert client.post("/api/incidents", json=_payload(category, subtype, brief_description="   "), headers=headers).status_code == 422
     assert client.post("/api/incidents", json=_payload(category, subtype, amount_recovered="1000.51"), headers=headers).status_code == 422
 
     other_category = db.scalar(select(FraudType).where(FraudType.name == "Card Linkage Change"))
@@ -165,11 +166,21 @@ def test_incident_updates_status_confirmation_and_audit_permissions(client, acto
         headers=actors["headers"]["manager"],
     )
     assert invalid_jump.status_code == 422
-    submitted_result = client.post(
+    reviewer_submit_bypass = client.post(
         f"/api/incidents/{incident_id}/status", json={"status_id": str(submitted.id), "reason": "Submitted for review"},
         headers=actors["headers"]["manager"],
     )
-    assert submitted_result.status_code == 200
+    assert reviewer_submit_bypass.status_code == 422
+    assert client.post(f"/api/incidents/{incident_id}/submit", headers=actors["headers"]["manager"]).status_code == 403
+    submitted_result = client.post(f"/api/incidents/{incident_id}/submit", headers=actors["headers"]["officer"])
+    assert submitted_result.status_code == 200, submitted_result.text
+    assert submitted_result.json()["status"] == "Submitted"
+    blank_reason = client.post(
+        f"/api/incidents/{incident_id}/status",
+        json={"status_id": str(review_status.id), "reason": "   "},
+        headers=actors["headers"]["manager"],
+    )
+    assert blank_reason.status_code == 422
     status_change = client.post(
         f"/api/incidents/{incident_id}/status", json={"status_id": str(review_status.id), "reason": "Review started"},
         headers=actors["headers"]["manager"],

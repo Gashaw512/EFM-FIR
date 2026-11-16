@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Severity = Literal["Low", "Medium", "High", "Critical"]
 CreateAction = Literal["save", "submit"]
@@ -21,6 +21,11 @@ class IncidentCreate(BaseModel):
     amount_recovered: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     action: CreateAction = "save"
+
+    @field_validator("brief_description", mode="before")
+    @classmethod
+    def _trim_brief_description(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _recovery_cannot_exceed_loss(self):
@@ -41,6 +46,11 @@ class IncidentUpdate(BaseModel):
     amount_recovered: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
 
+    @field_validator("brief_description", mode="before")
+    @classmethod
+    def _trim_brief_description(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def _not_empty(self):
         if not self.model_fields_set:
@@ -52,10 +62,20 @@ class IncidentStatusChange(BaseModel):
     status_id: uuid.UUID
     reason: str = Field(min_length=1, max_length=1000)
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class IncidentConfirmationChange(BaseModel):
     is_confirmed_fraud: bool
     reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class IncidentListItem(BaseModel):

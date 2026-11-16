@@ -421,7 +421,6 @@ def change_status(
     if current.id == target.id:
         raise HTTPException(422, "Incident already has this status")
     transitions = {
-        "Draft": {"Submitted"},
         "Submitted": {"Under Review", "Rejected"},
         "Under Review": {"Under Investigation", "Pending Approval", "Rejected"},
         "Under Investigation": {"Pending Approval", "Closed", "Rejected"},

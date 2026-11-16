@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 EntityType = Literal["Individual", "Organization", "Unknown"]
 AssociationStatus = Literal["Suspected", "Confirmed", "Reported", "Unknown", "Cleared"]
@@ -53,6 +53,11 @@ class EntityUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=10000)
     reason: str = Field(min_length=5, max_length=1000)
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def not_empty(self):
         if self.model_fields_set <= {"reason"}:
@@ -73,6 +78,11 @@ class EntityAssociationReview(BaseModel):
     source: str | None = Field(default=None, max_length=255)
     evidence_reference: str | None = Field(default=None, max_length=255)
     confidence: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+
+    @field_validator("reason", "source", "evidence_reference", mode="before")
+    @classmethod
+    def trim_review_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def confirmed_requires_support(self):
@@ -165,6 +175,11 @@ class VictimUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=10000)
     reason: str = Field(min_length=5, max_length=1000)
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def not_empty(self):
         if self.model_fields_set <= {"reason"}:
@@ -176,6 +191,11 @@ class VictimReview(BaseModel):
     claim_status: str | None = Field(default=None, max_length=50)
     notification_status: str | None = Field(default=None, max_length=50)
     reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def status_required(self):

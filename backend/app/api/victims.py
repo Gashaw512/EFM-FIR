@@ -12,7 +12,8 @@ from app.schemas.intelligence import VictimCreate, VictimListItem, VictimPage, V
 from app.services import victims as svc
 
 router = APIRouter(prefix="/victims", tags=["victims"])
-_READ = require_any_permission(VICTIM_VIEW, VICTIM_SEARCH)
+_READ = require_permission(VICTIM_VIEW)
+_PROFILE_READ = require_any_permission(VICTIM_VIEW, VICTIM_SEARCH)
 
 
 @router.get("", response_model=VictimPage)
@@ -37,7 +38,7 @@ def create_victim(body: VictimCreate, ctx: AuthContext = Depends(require_permiss
 
 
 @router.get("/{victim_id}", response_model=VictimListItem)
-def victim_detail(victim_id: uuid.UUID, ctx: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
+def victim_detail(victim_id: uuid.UUID, ctx: AuthContext = Depends(_PROFILE_READ), db: Session = Depends(get_db)):
     return svc.get_victim(db, victim_id, sensitive=VICTIM_SENSITIVE_VIEW in ctx.permissions, actor_id=ctx.user.id)
 
 

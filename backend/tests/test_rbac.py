@@ -15,7 +15,7 @@ ENDPOINTS = [
     ("GET", "/api/reference/fraud-types", OVERSIGHT_VIEWERS),
     ("GET", "/api/reference/statuses", OVERSIGHT_VIEWERS),
     ("GET", "/api/entities", {"manager", "supervisor", "officer", "readonly"}),
-    ("GET", "/api/victims", {"manager", "supervisor", "officer"}),
+    ("GET", "/api/victims", {"manager", "supervisor"}),
     ("POST", "/api/entities/search", {"supervisor", "officer"}),
     ("POST", "/api/victims/search", {"supervisor", "officer"}),
     ("POST", "/api/indicators/search", {"manager", "supervisor", "officer"}),
