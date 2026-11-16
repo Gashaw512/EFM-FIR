@@ -10,8 +10,8 @@ Use one internal Linux application host (or approved equivalent) with:
 
 - PostgreSQL on an approved database host or local protected service.
 - FastAPI managed by `systemd`, listening only on `127.0.0.1:8000`.
-- Nginx or the bank's approved reverse proxy serving the built React files and forwarding `/api/` to FastAPI.
-- HTTPS from the user's browser to the approved reverse proxy. Keep the API and database off public interfaces.
+- Caddy serving the built React files and forwarding `/api/` to FastAPI. This avoids a separate Nginx configuration and uses one simple web service.
+- HTTPS from the user's browser to Caddy for production. Keep the API and database off user-facing interfaces.
 - A bank-approved secrets service for database credentials, JWT signing, field encryption and HMAC lookup keys.
 
 For a more resilient installation, use separate application and PostgreSQL hosts, internal load balancing, monitored backups and a tested recovery environment. Do not add containers or orchestration solely for this deployment if the bank does not already operate them.
@@ -63,7 +63,7 @@ Do not include `.env` files, `.env.uat`, real banking records, developer databas
 
 ### If the build environment is also offline
 
-Use the bank's internal Python/npm/OS package mirrors or an approved offline transfer process. Stage packages for the same Linux distribution, CPU architecture, Python version and Node version used by the build host. For frontend builds, populate the npm cache or internal registry before disconnecting, then test with `npm ci --offline`; a prebuilt, verified `frontend/dist` remains the simpler production-server option. For Linux packages such as Nginx, Python and PostgreSQL client tools, use the bank's offline OS repository or a signed package bundle with all dependencies. Do not use random USB media or manually download packages from unapproved sources.
+Use the bank's internal Python/npm/OS package mirrors or an approved offline transfer process. Stage packages for the same Linux distribution, CPU architecture, Python version and Node version used by the build host. For frontend builds, populate the npm cache or internal registry before disconnecting, then test with `npm ci --offline`; a prebuilt, verified `frontend/dist` remains the simpler production-server option. For Linux packages such as Caddy, Python and PostgreSQL client tools, use the bank's offline OS repository or a signed package bundle with all dependencies. Do not use random USB media or manually download packages from unapproved sources.
 
 ## 3. Confirm the target before changing it
 
@@ -79,16 +79,16 @@ Use a bank-supported, patched Linux distribution and approved OS packages. Examp
 
 ```bash
 sudo apt update
-sudo apt install nginx python3 python3-venv python3-pip postgresql-client
+sudo apt install caddy python3 python3-venv python3-pip postgresql-client
 sudo adduser --system --group --home /var/lib/efm-fir efmfir
-sudo install -d -o root -g efmfir -m 0750 /opt/efm-fir/releases
+sudo install -d -o root -g root -m 0755 /opt/efm-fir/releases
 sudo install -d -o root -g efmfir -m 0750 /etc/efm-fir
 sudo install -d -o efmfir -g efmfir -m 0750 /var/lib/efm-fir
 ```
 
 PostgreSQL server installation and patching should normally be owned by the bank DBA team. Do not expose its port beyond approved application hosts. Configure time synchronization, disk encryption, firewall rules, endpoint protection and monitoring using bank standards.
 
-Copy each verified bundle into a new immutable release directory, for example `/opt/efm-fir/releases/2026-11-16.1`. Keep the previous release. Make application files root-owned and readable by `efmfir`; grant the service account write access only to directories it genuinely needs. The current app is not configured to store uploaded files locally.
+Copy each verified bundle into a new immutable release directory, for example `/opt/efm-fir/releases/2026-11-16.1`. Keep the previous release. Make release code and frontend assets root-owned and read-only to the service accounts; parent directories and static files must be readable/traversable by Caddy. Do not place secrets in release directories. Keep secrets under `/etc/efm-fir` with restrictive permissions. Grant `efmfir` write access only to directories it genuinely needs. The current app is not configured to store uploaded files locally.
 
 ## 5. Configure PostgreSQL roles and database access
 
@@ -226,41 +226,79 @@ sudo journalctl -u efm-fir-api -n 100 --no-pager
 
 Review logs for accidental sensitive values before forwarding them. Never add request-body logging or log tokens, passwords, full account numbers, customer identifiers, encryption keys or database URLs.
 
-## 10. Configure the internal reverse proxy
+## 10. Configure access by private IP now, domain later if desired
 
-Point the bank DNS name to the approved internal web tier. Terminate TLS using the bank's certificate and TLS policy. An Nginx server block should serve the `frontend/dist` directory, forward API requests to loopback, and provide React Router fallback. Illustrative locations:
+The app already uses the relative API address `/api`, so users can access the frontend and API through one IP/port without changing frontend code or adding a domain. Caddy serves the production React build and forwards API paths to the local FastAPI service.
 
-```nginx
-root /opt/efm-fir/current/frontend/dist;
-index index.html;
+### Option A: private-IP access for a restricted UAT VLAN
 
-location /api/ {
-    proxy_pass http://127.0.0.1:8000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 60s;
-}
+Ask the network team to reserve a private IP for the server and allow inbound TCP `8080` only from the approved UAT VLAN. Use plain HTTP only when the bank security team explicitly accepts it for a restricted, synthetic-data UAT; do not use this option for live banking information.
 
-location / {
-    try_files $uri $uri/ /index.html;
+Create `/etc/caddy/Caddyfile`, replacing the example address and paths:
+
+```caddyfile
+http://10.20.30.15:8080 {
+    encode zstd gzip
+
+    handle /api /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    handle {
+        root * /opt/efm-fir/current/frontend/dist
+        try_files {path} /index.html
+        file_server
+    }
 }
 ```
 
-Use approved TLS configuration and security headers; test Content Security Policy in report-only mode before enforcing it. Limit health endpoints and administrative access to approved internal networks/monitoring. Apply upload-size limits appropriate to the approved historical import template. Do not expose ports `5173` (Vite), `8000` (FastAPI), or `5432` (PostgreSQL) to user networks.
+Set `CORS_ORIGINS=http://10.20.30.15:8080` in the backend runtime configuration. If the server's IP or port changes, update this exact origin and restart the API service. Give users this address: `http://10.20.30.15:8080`.
 
-Validate the proxy configuration before reload:
+For production or any live/confidential data, use HTTPS even on the internal VLAN. The bank PKI team can issue a certificate with the server's private IP in its Subject Alternative Name; configure Caddy with that certificate and key:
+
+```caddyfile
+https://10.20.30.15 {
+    tls /etc/caddy/certs/efm-fir-ip.crt /etc/caddy/certs/efm-fir-ip.key
+    encode zstd gzip
+
+    handle /api /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    handle {
+        root * /opt/efm-fir/current/frontend/dist
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+
+Allow inbound TCP `443` only from approved user VLANs. Set `CORS_ORIGINS=https://10.20.30.15`; distribute/trust the issuing bank CA on authorized workstations. Do not ask users to bypass certificate warnings or trust an unapproved self-signed certificate.
+
+### Option B: add an internal domain later
+
+1. Ask the bank DNS team to create an internal DNS `A` record, for example `efm-fir.internal.bank`, pointing to the same reserved private IP.
+2. Ask the bank PKI team for a TLS certificate for that exact hostname.
+3. Change the Caddy site address to `efm-fir.internal.bank`, configure the bank-issued certificate, and keep the same `handle` blocks above.
+4. Change `CORS_ORIGINS` to `https://efm-fir.internal.bank`, restart the API and reload Caddy.
+5. Permit TCP `443` only from authorized VLANs and give users `https://efm-fir.internal.bank`.
+
+Use a bank-issued certificate rather than relying on public certificate automation; internal-only hostnames and offline servers are not necessarily reachable by public certificate authorities. Keep certificate keys root-owned and readable only by the Caddy service as required by the bank PKI procedure.
+
+Validate and reload Caddy:
 
 ```bash
-sudo nginx -t
-sudo systemctl reload nginx
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo systemctl status caddy --no-pager
+sudo journalctl -u caddy -n 100 --no-pager
 ```
+
+The Caddy package must come from the bank's approved repository or signed offline package bundle. Do not expose ports `5173` (Vite), `8000` (FastAPI), or `5432` (PostgreSQL) to user networks. Restrict health endpoints and administrative access to approved internal networks/monitoring. Apply upload-size limits appropriate to the approved historical import template. Use bank-approved security headers and test Content Security Policy in report-only mode before enforcing it.
 
 ## 11. Start the release and verify it
 
-Use an immutable release directory. After configuration and migration approval, point `/opt/efm-fir/current` at the approved release using the bank's release procedure, then restart the API and reload Nginx. Keep the prior release available until acceptance is complete.
+Use an immutable release directory. After configuration and migration approval, point `/opt/efm-fir/current` at the approved release using the bank's release procedure, then restart the API and reload Caddy. Keep the prior release available until acceptance is complete.
 
 Verify from an approved internal client:
 
@@ -269,7 +307,7 @@ Verify from an approved internal client:
 3. Login/logout, permission-denied behavior, and role-specific incident visibility.
 4. Dashboard uses existing authorized records; financial amounts remain grouped by currency.
 5. Synthetic incident creation, search, detail, associations, export permissions and audit events in a non-production UAT environment before any live use.
-6. Nginx, systemd, database, backup and security monitoring alerts operate as expected.
+6. Caddy, systemd, database, backup and security monitoring alerts operate as expected.
 
 Do not create sample incidents or alter existing records to make a production dashboard look populated. Use the isolated UAT environment for demonstrations.
 
@@ -290,7 +328,7 @@ Do not create sample incidents or alter existing records to make a production da
 - [ ] No `.env`, local database, UAT keys, real customer data, `.git`, or `node_modules` is in the release.
 - [ ] Runtime and migration DB roles are separate; secrets were injected from the approved store.
 - [ ] Target DB identity/revision and verified backup were recorded before migration.
-- [ ] TLS, firewall, reverse proxy, monitoring, audit review, access recertification, backup and recovery were accepted by their owners.
+- [ ] TLS, firewall, Caddy, monitoring, audit review, access recertification, backup and recovery were accepted by their owners.
 - [ ] UAT and production security approval are complete; unresolved blockers below are explicitly accepted or fixed.
 
 ## 14. Known production blockers to resolve
