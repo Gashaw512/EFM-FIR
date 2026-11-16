@@ -2,10 +2,10 @@
 
 ## Test environment and evidence
 
-- Backend automated suite: **62 passed** on a dedicated local PostgreSQL database created only for testing; pytest rebuilt only that database's `public` schema.
+- Latest backend automated suite: **67 passed** on a newly created isolated PostgreSQL test database; pytest rebuilt only that test database's `public` schema.
 - Migration test: **pass** from revision 0004 to 0005 on a separate isolated local database. It preserved a synthetic incident and existing tables and verified new tables, foreign keys, indexes, and the 0005 revision.
 - Synthetic demonstration seed: **pass**, 8 incidents, 3 entities, 3 victims, and 3 indicators loaded into an isolated database with `UAT` names; a second run made no changes, and encrypted entity/victim/indicator values decrypted with the local UAT keys.
-- Frontend production build: **pass** (see final report). Browser-driven tests are not configured; visual interaction scenarios remain for UAT.
+- Latest TypeScript check: **pass**. Latest production build: **not verified**; Vite could not start its esbuild subprocess (`spawn EPERM`), and permission to retry outside the sandbox was declined. Browser-driven tests are not configured; interactive scenarios remain for UAT.
 - Configured database: read-only `alembic current` returned `0005 (head)`. No upgrade, reset, drop, truncate, or seed was run against it. This differs from the earlier reported revision 0004 and must be reconciled before any deployment action.
 
 The UAT seed uses exact fraud type labels requested for demonstration, approved existing source/status rows, and explicitly synthetic `UAT` branch/profile values. It must only target a local database with `uat` or `test` in the database name. Local-only UAT encryption/HMAC keys are stored in ignored `backend/.env.uat`; never reuse these keys in a bank environment.
@@ -27,10 +27,10 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | DASH-01 | Dashboard filters and financial aggregation | Database-backed counts respond to filters; currencies remain separate | Existing dashboard/filter/multi-currency tests passed | PASS (automated) |
 | RPT-01 | CSV report export | Permission-checked, filtered, injection-safe output and export audit | Existing CSV export tests passed | PASS (automated) |
 | RPT-02 | Report on historical entity/indicator associations | Authorized association/history summary can be filtered and exported | Current reports cover incident registers and grouped incident summaries; entity/indicator reports are not implemented | NOT IMPLEMENTED |
-| REF-01 | Manage approved channels and statuses | Authorized administrator can maintain existing approved source/status rows | Current reference UI/API manages fraud types/subtypes and branches; channel/status administration is not implemented | NOT IMPLEMENTED |
+| REF-01 | Maintain approved reference values | Authorized administrator can maintain approved categories, types, channels, and branches; workflow statuses remain controlled | Category/type/branch creation and channel configuration are available; status/severity values are fixed; correction/deactivation workflows are incomplete | PARTIAL |
 | AUD-01 | Review protected-data access and actions in audit trail | Sensitive searches/views and changes have actor/action/reference audit events | Existing audit assertions plus entity/indicator audit assertions passed | PASS (automated) |
 | RBAC-01 | Exercise role endpoint matrix, including Administrator | Backend denies disallowed reads/changes; administrator has only oversight scope | Expanded endpoint matrix and role-catalog tests passed | PASS (automated) |
-| UI-01 | Click through all navigation pages and actions | No broken route, dead action, or misleading success state | Route map inspected; build passes; no browser automation/manual walkthrough run | NOT RUN — perform with UAT users |
+| UI-01 | Click through all navigation pages and actions | No broken route, dead action, or misleading success state | Route map inspected; latest production build is unverified; no browser automation/manual walkthrough run | NOT RUN — perform with UAT users |
 | UI-02 | Login/logout and responsive behavior in supported browsers | Pages render, forms and navigation work at supported screen sizes | No browser automation is configured | NOT RUN — perform with UAT users |
 | UAT-01 | Review synthetic dataset through the application | Eight requested fraud examples, multiple currencies/branches/parties, and repeated indicators are discoverable | Seed completed on isolated UAT DB (8 incidents, 3 entities, 3 victims, 3 indicators); interactive review remains | PARTIAL |
 

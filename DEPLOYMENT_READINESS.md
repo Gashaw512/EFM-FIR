@@ -82,10 +82,24 @@ Do not put production keys in source control, build artifacts, command history, 
 3. Encryption/HMAC implementation has no key version/rotation workflow. Legacy plaintext columns/data are not migrated or scrubbed, so do not assume all historical data is encrypted.
 4. Audit data has no database-enforced append-only control or tamper-evident chain.
 5. No production reverse-proxy, CSP, deployment manifests, centralized logging, monitoring, backup/restore automation, or disaster-recovery runbook is configured here.
-6. Backend full suite passes on isolated PostgreSQL, and frontend production build passes, but there is no browser automation. Complete the interactive scenarios in `UAT_TEST_PLAN.md`.
-7. Reference administration does not yet manage approved channel/status values, and reports do not yet cover historical entity/indicator associations. Confirm these scope gaps with business owners before UAT sign-off.
-8. Excel import and the approved bank template mapping are not implemented; CSV exports are available for current incident/grouped reports.
-9. Complete bank security, privacy, architecture, records-retention, data residency, backup/recovery, and operational approval before handling live banking data.
+6. Latest backend verification recorded 67 passing tests on a newly created isolated PostgreSQL database. TypeScript checking passed. The latest `npm run build` attempt reached Vite but esbuild could not start (`spawn EPERM`); permission to retry outside the sandbox was declined. A production build is therefore not currently verified.
+7. No automated browser walkthrough is configured. Complete and record the scenarios in `UAT_TEST_PLAN.md` using approved, non-production accounts and data.
+8. Reference administration supports fraud categories/types, detection channels, and branch creation. Statuses and severity are fixed by application rules; category/type/branch maintenance is create-only, with no edit/deactivate workflow. Confirm the operational data-maintenance process before go-live.
+9. Historical XLSX/CSV import is implemented with preview, validation, duplicate-ID checks, and authenticated importer attribution. Validate it against the bank-approved workbook and legacy-data rules before production. CSV exports cover incidents and grouped incident reports; entity, victim, and indicator history reports are not implemented.
+10. Complete bank security, privacy, architecture, records-retention, data residency, backup/recovery, and operational approval before handling live banking data.
+
+## Functional and role-flow gaps
+
+These are business-control decisions and implementation gaps that should be resolved before production:
+
+1. **Incident assignment is incomplete.** The incident table has an `assigned_officer_id`, and details can display an assignee, but there is no assignment API or user interface. Review queues are not scoped to assigned officers, and there is no workload ownership workflow.
+2. **Reviewer scope is broad.** EFM Manager and EFM Supervisor share `incident.review`. Both can move incidents through review transitions, close them, reject them, and confirm or reverse incident fraud classification. There is no separate approval permission or manager-only final approval gate.
+3. **Incident edit boundaries are broad.** EFM Officer and EFM Supervisor have `incident.edit`; the update service currently has no owner/assignment check and no status restriction. A permitted editor can update another user's incident, including one already closed or rejected.
+4. **Reference data lifecycle is partial.** Approved values can be added, but existing category/type/branch entries cannot be corrected or deactivated through the UI. Statuses are fixed; channels are maintained as a configured list. Confirm reference-data ownership and correction controls.
+5. **Historical intelligence reporting is incomplete.** Incident and grouped incident CSV reports are implemented. Entity/indicator association history and victim-history reports are not included.
+6. **Historical import needs business acceptance.** The importer preserves source Incident IDs and original registrar text, while recording the authenticated importing user separately. Confirm duplicate, missing-field, status-mapping, and old-currency rules with the records owner before a live import.
+
+The latest role-flow fix prevents reviewers from submitting another user's draft. Submission is restricted to the registering user. It did not add assignment or approval permissions.
 
 ## Controlled local UAT commands (PowerShell)
 
