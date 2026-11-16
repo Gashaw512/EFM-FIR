@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.models import AppUser, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, InvestigationNote
+from app.models import AppUser, Branch, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, InvestigationNote
 from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, RecentIncident, RecentIncidentPage
 
 
@@ -126,6 +126,12 @@ def charts(db: Session, **filters) -> DashboardCharts:
         .group_by(source_label).order_by(func.count(Incident.id).desc(), source_label), conds)).all()
     channel_label = func.coalesce(Incident.fraud_channel, "Not specified")
     by_channel = db.execute(_apply(select(channel_label, func.count(Incident.id)).group_by(channel_label).order_by(func.count(Incident.id).desc(), channel_label), conds)).all()
+    branch_label = func.coalesce(Branch.name, "Not specified")
+    by_branch = db.execute(_apply(
+        select(branch_label, func.count(Incident.id)).select_from(Incident)
+        .outerjoin(Branch, Branch.id == Incident.branch_id)
+        .group_by(branch_label).order_by(func.count(Incident.id).desc(), branch_label), conds
+    )).all()
     month_fin = db.execute(_apply(
         select(month, FinancialImpact.currency, func.sum(FinancialImpact.actual_loss))
         .select_from(Incident).join(FinancialImpact, FinancialImpact.incident_id == Incident.id)
@@ -141,6 +147,7 @@ def charts(db: Session, **filters) -> DashboardCharts:
         by_status=pts(by_status),
         by_source=pts(by_source),
         by_channel=pts(by_channel),
+        by_branch=pts(by_branch),
         monthly_financial_loss_by_currency=[MonthlyFinancialPoint(month=m, currency=c, financial_loss=format(v or 0, ".2f")) for m, c, v in month_fin],
     )
 

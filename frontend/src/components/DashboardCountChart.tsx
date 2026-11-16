@@ -10,9 +10,9 @@ export default function DashboardCountChart({ title, data, vertical = false }: {
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} layout={vertical ? "vertical" : "horizontal"} margin={{ left: vertical ? 8 : 0, right: 8 }}>
           <CartesianGrid stroke="var(--efm-border)" strokeDasharray="3 3" horizontal={!vertical} vertical={vertical} />
-          {vertical ? <><XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--efm-slate))" }} /><YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 11, fill: "rgb(var(--efm-slate))" }} /></> : <><XAxis dataKey="label" tick={{ fontSize: 11, fill: "rgb(var(--efm-slate))" }} /><YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--efm-slate))" }} /></>}
+          {vertical ? <><XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--wegagen-slate))" }} /><YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 11, fill: "rgb(var(--wegagen-slate))" }} /></> : <><XAxis dataKey="label" tick={{ fontSize: 11, fill: "rgb(var(--wegagen-slate))" }} /><YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--wegagen-slate))" }} /></>}
           <Tooltip cursor={{ fill: "var(--efm-chart-hover)" }} />
-          <Bar dataKey="count" name="Incidents" fill="rgb(var(--efm-orange))" radius={[2, 2, 0, 0]} />
+          <Bar dataKey="count" name="Incidents" fill="rgb(var(--wegagen-orange))" radius={[2, 2, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>}

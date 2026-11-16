@@ -43,7 +43,7 @@ export default function Layout() {
       <WegagenLogo className={compact ? "h-10 w-12" : "h-12 w-24"} />
       <div className={compact ? "text-center" : "min-w-0"}>
         <div className={`font-semibold tracking-wide ${compact ? "text-[9px]" : "text-lg"}`}>EFM-FIR</div>
-        {!compact && <div className="text-xs text-white/70">Enterprise Fraud Incident Registry</div>}
+        {!compact && <div className="text-xs text-white/70">Enterprise Fraud Management Division</div>}
       </div>
     </div>
   );

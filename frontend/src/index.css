@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --efm-orange: 255 102 0; /* #FF6600 */
-  --efm-navy: 15 23 42; /* #0F172A */
-  --efm-slate: 51 65 85; /* #334155 */
-  --efm-white: 255 255 255; /* #FFFFFF */
-  --efm-border: rgb(var(--efm-slate) / 0.2);
-  --efm-chart-hover: rgb(var(--efm-slate) / 0.05);
+  --wegagen-orange: 255 102 0; /* #FF6600 */
+  --wegagen-deep-blue: 0 51 78; /* #00334E */
+  --wegagen-slate: 100 116 139; /* #64748B */
+  --wegagen-white: 255 255 255; /* #FFFFFF */
+  --efm-border: rgb(var(--wegagen-slate) / 0.2);
+  --efm-chart-hover: rgb(var(--wegagen-slate) / 0.05);
 }
 
 body {

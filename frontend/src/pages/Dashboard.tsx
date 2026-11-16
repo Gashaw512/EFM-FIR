@@ -43,6 +43,7 @@ interface Charts {
   by_status: Point[];
   by_source: Point[];
   by_channel: Point[];
+  by_branch: Point[];
   monthly_financial_loss_by_currency: { month: string; currency: string; financial_loss: string }[];
 }
 interface Recent {
@@ -247,6 +248,7 @@ export default function Dashboard() {
             <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} />
             <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
             <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical />
+            <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical />
           </div></Suspense>
           <section className="mt-6 rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly financial loss by currency</h2>

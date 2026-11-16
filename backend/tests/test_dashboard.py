@@ -25,7 +25,7 @@ def test_empty_database_returns_zeros_and_empty_lists(client, actors):
     assert s["total_incidents"] == 0 and s["financial_totals_by_currency"] == []
     c = client.get("/api/dashboard/charts", headers=h).json()
     assert c == {"monthly": [], "by_fraud_type": [], "by_severity": [], "by_status": [], "by_source": [],
-                 "by_fraud_subtype": [], "by_channel": [], "monthly_financial_loss_by_currency": []}
+                 "by_fraud_subtype": [], "by_channel": [], "by_branch": [], "monthly_financial_loss_by_currency": []}
     r = client.get("/api/dashboard/recent-incidents", headers=h).json()
     assert r["items"] == [] and r["total"] == 0
 
@@ -95,6 +95,7 @@ def test_chart_data(client, actors, db):
         "Critical": 1, "High": 2, "Low": 1, "Medium": 1}
     assert {p["label"]: p["count"] for p in c["by_source"]} == {
         "Customer Reported": 2, "Branch Reported": 1, "Internal Audit": 1, "Not specified": 1}
+    assert c["by_branch"] == [{"label": "Not specified", "count": 5}]
     assert c["monthly_financial_loss_by_currency"][0] == {"month": "2026-01", "currency": "ETB", "financial_loss": "1300.25"}
 
 

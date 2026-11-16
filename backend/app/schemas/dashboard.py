@@ -43,6 +43,7 @@ class DashboardCharts(BaseModel):
     by_status: list[CountPoint]
     by_source: list[CountPoint]
     by_channel: list[CountPoint]
+    by_branch: list[CountPoint]
     monthly_financial_loss_by_currency: list["MonthlyFinancialPoint"]
 
 

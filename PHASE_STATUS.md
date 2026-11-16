@@ -31,6 +31,16 @@ Snapshot after incident registry, reporting, reference administration, and initi
 - Review legacy plaintext fields, encryption key rotation, audit integrity, rate limiting, session storage, and deployment controls with bank security/governance.
 - Complete bank approval for operations, monitoring, backups, disaster recovery, and secret/key management.
 
+## Independent verification snapshot (2026-11-07)
+
+- Read-only `alembic heads` and `alembic current` both reported `0005 (head)` for the configured database; no upgrade or data mutation was run against it.
+- Full backend suite rerun against a newly created, loopback-only isolated PostgreSQL database: **62 passed** (one Starlette/httpx deprecation warning).
+- Frontend `npm run build`: **passed** after rerunning outside the sandbox because the sandbox denied esbuild child process creation (`spawn EPERM`). Route inventory was inspected; no browser automation is configured, so interactive browser walkthrough remains unverified.
+- The owner-supplied logo file is absent from `frontend/public/assets/branding/`; the application shows the neutral placeholder. No logo artwork was invented or downloaded.
+- Frontend brand tokens now use orange `#FF6600`, deep blue `#00334E`, slate `#64748B`, and white `#FFFFFF`; semantic status colors remain available for meaning and validation.
+- Dashboard branch distribution was added using the existing `branches` table and filter conditions. This is a query/API/UI addition only; no migration was created.
+- A successful production build and backend suite do not establish production readiness; security, governance and deployment approvals listed above remain outstanding.
+
 ## Known issues and decisions pending
 1. Alembic head and the configured database both report 0005. The configured database was inspected read-only; no migration or test data was written to it.
 2. Migration 0004 -> 0005 passed on an isolated local PostgreSQL database, preserving a synthetic preexisting incident and existing tables.
