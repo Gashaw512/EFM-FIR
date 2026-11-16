@@ -2,10 +2,10 @@
 
 ## Test environment and evidence
 
-- Latest backend automated suite: **67 passed** on a newly created isolated PostgreSQL test database; pytest rebuilt only that test database's `public` schema.
+- Latest completed backend automated suite: **70 passed** on a newly created isolated PostgreSQL test database; pytest rebuilt only that test database's `public` schema. A rerun after the latest UI-only change stalled before test output and was interrupted, so it is not counted as a pass.
 - Migration test: **pass** from revision 0004 to 0005 on a separate isolated local database. It preserved a synthetic incident and existing tables and verified new tables, foreign keys, indexes, and the 0005 revision.
 - Synthetic demonstration seed: **pass**, 8 incidents, 3 entities, 3 victims, and 3 indicators loaded into an isolated database with `UAT` names; a second run made no changes, and encrypted entity/victim/indicator values decrypted with the local UAT keys.
-- Latest TypeScript check: **pass**. Latest production build: **not verified**; Vite could not start its esbuild subprocess (`spawn EPERM`), and permission to retry outside the sandbox was declined. Browser-driven tests are not configured; interactive scenarios remain for UAT.
+- Latest TypeScript check: **pass**. Latest production build attempt: **not verified**; Vite could not start its esbuild subprocess (`spawn EPERM`). Browser-driven tests are not configured; interactive scenarios remain for UAT.
 - Configured database: read-only `alembic current` returned `0005 (head)`. No upgrade, reset, drop, truncate, or seed was run against it. This differs from the earlier reported revision 0004 and must be reconciled before any deployment action.
 
 The UAT seed uses exact fraud type labels requested for demonstration, approved existing source/status rows, and explicitly synthetic `UAT` branch/profile values. It must only target a local database with `uat` or `test` in the database name. Local-only UAT encryption/HMAC keys are stored in ignored `backend/.env.uat`; never reuse these keys in a bank environment.
@@ -20,6 +20,8 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | AUTH-01 | Login, logout, invalid/expired/revoked tokens | Secure login works; revoked/invalid sessions are denied | Existing authentication integration tests passed | PASS (automated) |
 | INC-01 | Register and update incident | Required validation, generated reference, authenticated registrar, financial consistency, audit history | Existing incident lifecycle tests passed | PASS (automated) |
 | INC-02 | Search, filter, sort, paginate incident register | Results and totals reflect query parameters | Existing incident registry tests passed | PASS (automated) |
+| INC-03 | Filter incidents by channel and branch; enter a reversed date range | Results match selected references; reversed dates show validation and are not queried | Synthetic channel/branch and date-range API tests passed | PASS (automated) |
+| INC-REL-01 | From incident details, search an existing profile or indicator, link it only after user action, or skip | Existing records are reusable; association language remains neutral; identifier matches remain type-specific and masked per permission | Existing backend relationship, duplicate, optional-link and masking tests passed in the latest completed suite; latest UI adjustment passed TypeScript check; browser walkthrough not run | PARTIAL (browser UAT pending) |
 | ENTITY-01 | Create, edit, and duplicate-check an entity | Protected identifiers stored encrypted; duplicate identifier rejected | Entity API tests passed; synthetic ciphertext/HMAC assertions passed | PASS (automated) |
 | ENTITY-02 | Review association as supervisor; try as officer | Authorized confirmation requires evidence, reason and confidence; history/audit written; officer is denied review | Entity review and denial tests passed | PASS (automated) |
 | VICTIM-01 | Create, search, edit, and associate victim | PII is masked by role and encrypted at rest; duplicate identifier rejected | Victim API tests passed; update, search, and two-currency links verified | PASS (automated) |

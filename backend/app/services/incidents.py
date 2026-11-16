@@ -396,6 +396,8 @@ def list_incidents(
     type_id: uuid.UUID | None,
     severity: str | None,
     status_id: uuid.UUID | None,
+    channel: str | None = None,
+    branch_id: uuid.UUID | None = None,
     page: int,
     page_size: int,
     sort_by: str,
@@ -418,6 +420,10 @@ def list_incidents(
         conds.append(Incident.severity == severity)
     if status_id:
         conds.append(Incident.status_id == status_id)
+    if channel:
+        conds.append(Incident.fraud_channel == channel)
+    if branch_id:
+        conds.append(Incident.branch_id == branch_id)
 
     count_stmt = select(func.count(Incident.id))
     for condition in conds:

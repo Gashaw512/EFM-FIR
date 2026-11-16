@@ -34,6 +34,8 @@ def incident_register_csv(
     type_id: uuid.UUID | None = None,
     severity: Literal["Low", "Medium", "High", "Critical"] | None = None,
     status_id: uuid.UUID | None = None,
+    channel: str | None = Query(default=None, max_length=100),
+    branch_id: uuid.UUID | None = None,
     ctx: AuthContext = Depends(require_permission(EXPORT_RECORDS)),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -44,7 +46,8 @@ def incident_register_csv(
     while True:
         result = list_incidents(db, search=search, date_from=date_from, date_to=date_to,
                                 category_id=category_id, type_id=type_id, severity=severity,
-                                status_id=status_id, page=page, page_size=100,
+                                status_id=status_id, channel=channel, branch_id=branch_id,
+                                page=page, page_size=100,
                                 sort_by="date_detected", sort_order="desc")
         rows.extend(result.items)
         if len(rows) >= result.total:
@@ -59,7 +62,7 @@ def incident_register_csv(
             "incident_ref", "date_detected", "channel", "fraud_category", "fraud_type", "severity",
             "brief_description", "financial_loss", "amount_recovered", "net_loss", "currency", "status", "registered_by")])
     record_audit(db, user_id=ctx.user.id, action="INCIDENT_REGISTER_EXPORTED", record_type="incident_report",
-                 details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id))}")
+                 details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id,channel,branch_id))}")
     db.commit()
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=efm-incident-register.csv", "Cache-Control": "no-store"})

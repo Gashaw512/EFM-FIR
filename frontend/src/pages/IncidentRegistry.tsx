@@ -24,6 +24,7 @@ interface ImportPreview {
 export default function IncidentRegistry() {
   const { can } = useAuth();
   const queryClient = useQueryClient();
+  const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -31,6 +32,8 @@ export default function IncidentRegistry() {
   const [typeId, setTypeId] = useState("");
   const [severity, setSeverity] = useState("");
   const [statusId, setStatusId] = useState("");
+  const [channel, setChannel] = useState("");
+  const [branchId, setBranchId] = useState("");
   const [sortBy, setSortBy] = useState("date_detected");
   const [sortOrder, setSortOrder] = useState("desc");
   const [page, setPage] = useState(1);
@@ -45,7 +48,10 @@ export default function IncidentRegistry() {
 
   const categories = useQuery({ queryKey: ["incident-categories"], queryFn: incidentApi.categories });
   const statuses = useQuery({ queryKey: ["incident-statuses"], queryFn: incidentApi.statuses });
+  const channels = useQuery({ queryKey: ["incident-channels"], queryFn: incidentApi.channels });
+  const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<{ id: string; name: string }[]>("/reference/branches")).data });
   const types = useQuery({ queryKey: ["incident-types", categoryId], queryFn: () => incidentApi.types(categoryId), enabled: !!categoryId });
+  const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const params: Record<string, string | number> = { page, page_size: PAGE_SIZE, sort_by: sortBy, sort_order: sortOrder };
   if (search.trim()) params.search = search.trim();
   if (dateFrom) params.date_from = dateFrom;
@@ -54,17 +60,20 @@ export default function IncidentRegistry() {
   if (typeId) params.type_id = typeId;
   if (severity) params.severity = severity;
   if (statusId) params.status_id = statusId;
+  if (channel) params.channel = channel;
+  if (branchId) params.branch_id = branchId;
   const incidents = useQuery({
     queryKey: ["incidents", params],
     queryFn: () => incidentApi.list(params),
+    enabled: !invalidDateRange,
     placeholderData: (previous) => previous,
   });
 
   const reset = () => {
-    setSearch(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId("");
-    setSeverity(""); setStatusId(""); setPage(1);
+    setSearch(""); setSearchDraft(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId("");
+    setSeverity(""); setStatusId(""); setChannel(""); setBranchId(""); setPage(1);
   };
-  const loadError = incidents.error ?? categories.error ?? statuses.error;
+  const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error;
 
   const importForm = () => {
     const data = new FormData();
@@ -130,11 +139,11 @@ export default function IncidentRegistry() {
         </div>
       </details>}
 
-      <form onSubmit={(event) => { event.preventDefault(); setPage(1); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form onSubmit={(event) => { event.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">
           <label htmlFor="search" className="mb-1 block text-xs font-medium text-ink-muted">Search</label>
           <Search size={16} aria-hidden className="absolute left-3 top-9 text-ink-muted" />
-          <input id="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Incident ID or brief description" className={`${inputClass} pl-9`} />
+          <input id="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Incident ID or brief description" className={`${inputClass} pl-9`} />
         </div>
         <div><label htmlFor="from" className="mb-1 block text-xs font-medium text-ink-muted">Detection date from</label><input id="from" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} className={inputClass} /></div>
         <div><label htmlFor="to" className="mb-1 block text-xs font-medium text-ink-muted">Detection date to</label><input id="to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} className={inputClass} /></div>
@@ -142,11 +151,15 @@ export default function IncidentRegistry() {
         <div><label htmlFor="type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud type</label><select id="type" value={typeId} disabled={!categoryId} onChange={(event) => { setTypeId(event.target.value); setPage(1); }} className={inputClass}><option value="">All types</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label htmlFor="severity" className="mb-1 block text-xs font-medium text-ink-muted">Severity</label><select id="severity" value={severity} onChange={(event) => { setSeverity(event.target.value); setPage(1); }} className={inputClass}><option value="">All severities</option>{SEVERITIES.map((item) => <option key={item}>{item}</option>)}</select></div>
         <div><label htmlFor="status" className="mb-1 block text-xs font-medium text-ink-muted">Status</label><select id="status" value={statusId} onChange={(event) => { setStatusId(event.target.value); setPage(1); }} className={inputClass}><option value="">All statuses</option>{statuses.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+        <div><label htmlFor="channel" className="mb-1 block text-xs font-medium text-ink-muted">Channel</label><select id="channel" value={channel} onChange={(event) => { setChannel(event.target.value); setPage(1); }} className={inputClass}><option value="">All channels</option>{channels.data?.map((item) => <option key={item}>{item}</option>)}</select></div>
+        <div><label htmlFor="branch" className="mb-1 block text-xs font-medium text-ink-muted">Branch</label><select id="branch" value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className={inputClass}><option value="">All branches</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label htmlFor="sort" className="mb-1 block text-xs font-medium text-ink-muted">Sort by</label><select id="sort" value={sortBy} onChange={(event) => { setSortBy(event.target.value); setPage(1); }} className={inputClass}><option value="date_detected">Detection date</option><option value="incident_ref">Incident ID</option><option value="severity">Severity</option><option value="financial_loss">Financial loss</option><option value="status">Status</option><option value="created_at">Registration time</option></select></div>
         <div className="flex items-end gap-2"><label htmlFor="sort-order" className="sr-only">Sort order</label><select id="sort-order" value={sortOrder} onChange={(event) => { setSortOrder(event.target.value); setPage(1); }} className={inputClass}><option value="desc">Descending</option><option value="asc">Ascending</option></select><button type="button" onClick={reset} className="shrink-0 rounded-md border border-line px-3 py-2 text-sm text-ink hover:bg-surface-alt">Reset</button></div>
       </form>
 
-      {loadError ? <ErrorState message={errorMessage(loadError)} onRetry={() => void incidents.refetch()} /> : incidents.isLoading || !incidents.data ? <LoadingState label="Loading incidents" /> : incidents.data.items.length === 0 ? <div className="rounded-lg border border-line bg-white"><EmptyState title="No incidents found" description="Try changing your filters or register an incident." /></div> : (
+      {invalidDateRange && <p role="alert" className="-mt-3 mb-4 text-sm text-danger">The start date must be on or before the end date.</p>}
+
+      {invalidDateRange ? <div className="rounded-lg border border-line bg-white"><EmptyState title="Update the date range" description="Choose a start date on or before the end date to view results." /></div> : loadError ? <ErrorState message={errorMessage(loadError)} onRetry={() => void incidents.refetch()} /> : incidents.isLoading || !incidents.data ? <LoadingState label="Loading incidents" /> : incidents.data.items.length === 0 ? <div className="rounded-lg border border-line bg-white"><EmptyState title="No incidents found" description="Try changing your filters or register an incident." /></div> : (
         <section className="overflow-hidden rounded-lg border border-line bg-white">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1180px] text-left text-sm">

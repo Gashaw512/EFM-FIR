@@ -1,7 +1,8 @@
 from datetime import date
+from uuid import UUID
 from sqlalchemy import select
 
-from app.models import AuditLog, FraudSubtype, FraudType, Incident, IncidentStatus
+from app.models import AuditLog, Branch, FraudSubtype, FraudType, Incident, IncidentStatus
 
 
 def _reference_pair(db, category_name="Social Engineering Fraud", type_name="Phishing"):
@@ -106,7 +107,7 @@ def test_incident_registry_filters_pagination_sorting_and_details(client, actors
     first = _create(client, headers, category, subtype, date_detected="2026-10-10", severity="Low", financial_loss="300",
                     brief_description="Synthetic first incident")
     second = _create(client, headers, category, subtype, date_detected="2026-10-11", severity="Critical", financial_loss="900",
-                     brief_description="Synthetic second incident")
+                     brief_description="Synthetic second incident", channel="Branch Visit")
     _create(client, headers, other_category, other_subtype, date_detected="2026-10-12", severity="Medium", financial_loss="500",
             brief_description="Synthetic third incident")
 
@@ -121,6 +122,17 @@ def test_incident_registry_filters_pagination_sorting_and_details(client, actors
         headers=headers,
     ).json()
     assert filtered["total"] == 1 and filtered["items"][0]["incident_ref"] == second["incident_ref"]
+
+    branch = Branch(name="Synthetic Filter Branch", code="SYN-FILTER-01")
+    db.add(branch)
+    db.flush()
+    db.get(Incident, UUID(second["id"])).branch_id = branch.id
+    db.commit()
+    by_channel = client.get("/api/incidents", params={"channel": "Branch Visit"}, headers=headers).json()
+    assert by_channel["total"] == 1 and by_channel["items"][0]["incident_ref"] == second["incident_ref"]
+    by_branch = client.get("/api/incidents", params={"branch_id": str(branch.id)}, headers=headers).json()
+    assert by_branch["total"] == 1 and by_branch["items"][0]["incident_ref"] == second["incident_ref"]
+    assert client.get("/api/incidents", params={"date_from": "2026-10-12", "date_to": "2026-10-11"}, headers=headers).status_code == 422
 
     status_id = db.scalar(select(IncidentStatus.id).where(IncidentStatus.name == "Submitted"))
     by_status = client.get("/api/incidents", params={"status_id": str(status_id)}, headers=headers).json()

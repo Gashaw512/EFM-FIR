@@ -8,12 +8,12 @@ Implemented modules include authentication and user administration, incident reg
 
 ## Latest verification
 
-Recorded during the latest role-flow review:
+Recorded during the latest registry usability review:
 
 - Backend Python compilation: passed.
-- Backend automated suite: **70 passed** against a newly created isolated PostgreSQL test database.
+- Backend automated suite: latest completed run **70 passed** against an isolated PostgreSQL test database, including channel/branch filters and invalid date range coverage. The rerun for this UI-only refinement stalled before producing test output and was interrupted; it is not a passing run.
 - Frontend TypeScript check: passed.
-- Frontend production build: **not verified**. `npm run build` reached Vite but esbuild failed to start with `spawn EPERM`; the request to retry outside the sandbox was declined.
+- Frontend production build: **not verified**. The latest `npm run build` reached Vite but esbuild failed to start with `spawn EPERM`.
 - Browser walkthrough: not run; browser automation is not configured.
 - Configured application database: not queried during this review. Its last recorded read-only revision was `0005 (head)`; confirm the intended production database and revision through the release procedure before migration work.
 - No migrations or configured application records were changed during this review.
@@ -40,5 +40,7 @@ Earlier isolated verification exercised migration 0004 to 0005 and recorded pres
 - Identifier values in incident details remain masked unless the user has the indicator reveal permission. Revealed values generate an audit event.
 - Entity names and aliases can identify possible matches but do not alone block a profile; duplicate protected identifiers still block duplicate entity creation. Indicators retain type-specific normalized matching.
 - Navigation now labels the modules “People & Organizations” and “Identifiers & Indicators.”
+- Incident Registry search now runs when submitted instead of on each keystroke; channel and branch filters use existing reference data, and reversed date ranges are explained before results are requested.
+- Incident detail linking now lets users search for an existing entity before entering the association source, labels its current association status, and confirms indicator linking without implying a finding. This frontend-only refinement passed the TypeScript check; browser behavior remains unverified.
 
 No permission grants were expanded and no schema changes were made.
