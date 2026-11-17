@@ -33,11 +33,15 @@ def create_indicator(db: Session, data: IndicatorCreate, actor_id: uuid.UUID) ->
         db.flush()
 
     incident_ids = set(data.incident_ids)
+    linked_entity_refs: list[str] = []
     if data.entity_ids:
-        for entity_id in data.entity_ids:
-            if db.get(Entity, entity_id) is None:
+        for entity_id in set(data.entity_ids):
+            entity = db.get(Entity, entity_id)
+            if entity is None:
                 raise HTTPException(404, "Entity not found")
-            db.merge(EntityIndicator(entity_id=entity_id, indicator_id=indicator.id))
+            if db.get(EntityIndicator, (entity_id, indicator.id)) is None:
+                db.add(EntityIndicator(entity_id=entity_id, indicator_id=indicator.id))
+                linked_entity_refs.append(entity.entity_ref)
             incident_ids.update(db.scalars(select(IncidentEntity.incident_id).where(IncidentEntity.entity_id == entity_id)))
     if data.victim_ids:
         for victim_id in data.victim_ids:
@@ -62,13 +66,34 @@ def create_indicator(db: Session, data: IndicatorCreate, actor_id: uuid.UUID) ->
     record_audit(db, user_id=actor_id, action="INDICATOR_CREATED" if created else "INDICATOR_ASSOCIATED",
         record_type="historical_indicator", record_ref=str(indicator.id),
         new_value={"indicator_type": data.indicator_type, "incident_count": len(incident_ids),
-                   "entity_count": len(data.entity_ids), "victim_count": len(data.victim_ids)})
+                   "entity_count": len(linked_entity_refs), "entity_refs": sorted(linked_entity_refs),
+                   "victim_count": len(data.victim_ids)})
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Indicator or association already exists; retry the request") from exc
     return indicator
+
+
+def link_entity_indicator(db: Session, indicator_id: uuid.UUID, entity_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+    indicator = db.get(HistoricalIndicator, indicator_id)
+    entity = db.get(Entity, entity_id)
+    if indicator is None or entity is None:
+        raise HTTPException(404, "Indicator or entity profile not found")
+    if db.get(EntityIndicator, (entity_id, indicator_id)) is not None:
+        raise HTTPException(409, "This indicator is already associated with the profile")
+    db.add(EntityIndicator(entity_id=entity_id, indicator_id=indicator_id))
+    record_audit(db, user_id=actor_id, action="ENTITY_INDICATOR_ASSOCIATED", record_type="entity_indicator",
+        record_ref=f"{entity.entity_ref}:{indicator.id}",
+        new_value={"entity_ref": entity.entity_ref, "indicator_id": str(indicator.id),
+                   "indicator_type": indicator.indicator_type},
+        details="Explicit association of a reusable historical indicator with a person or organization profile")
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The indicator is already associated with this profile") from exc
 
 
 def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, include_entities: bool,

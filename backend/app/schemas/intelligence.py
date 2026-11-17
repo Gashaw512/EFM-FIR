@@ -124,8 +124,15 @@ class EntityListItem(BaseModel):
     incident_count: int
 
 
+class EntityIndicatorAssociation(BaseModel):
+    indicator_id: uuid.UUID
+    indicator_type: str
+    value: str
+
+
 class EntityDetail(EntityListItem):
     identifiers: dict[str, list[str]]
+    associated_indicators: list[EntityIndicatorAssociation] = Field(default_factory=list)
     associations: list[EntityAssociationItem]
     notes: str | None
 

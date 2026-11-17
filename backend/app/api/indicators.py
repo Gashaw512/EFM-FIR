@@ -27,6 +27,17 @@ def create_indicator(body: IndicatorCreate, ctx: AuthContext = Depends(require_p
             "linked": True}
 
 
+@router.post("/{indicator_id}/entities/{entity_id}", status_code=201)
+def associate_indicator_with_entity(indicator_id: uuid.UUID, entity_id: uuid.UUID,
+                                    ctx: AuthContext = Depends(require_permission(INDICATOR_CREATE)),
+                                    db: Session = Depends(get_db)):
+    if ENTITY_EDIT not in ctx.permissions:
+        from fastapi import HTTPException
+        raise HTTPException(403, "You may not associate indicators with entity profiles")
+    svc.link_entity_indicator(db, indicator_id, entity_id, ctx.user.id)
+    return {"linked": True}
+
+
 @router.post("/search", response_model=IndicatorSearchResult)
 def search_indicator(body: IndicatorSearch,
                      ctx: AuthContext = Depends(require_permission(INDICATOR_SEARCH)),

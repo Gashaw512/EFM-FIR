@@ -142,6 +142,62 @@ def test_indicator_reuse_normalization_relationships_and_detail_masking(client, 
     assert db.query(HistoricalIndicator).count() == 2
 
 
+def test_entity_indicator_direct_link_is_reusable_audited_and_permission_checked(client, actors, db):
+    officer = actors["users"]["officer"]
+    first = add_incident(db, officer, ref="EFM-DIR-LINK-401", when=date(2026, 10, 2),
+                         fraud_type="Social Engineering Fraud", status="Submitted")
+    second = add_incident(db, officer, ref="EFM-DIR-LINK-402", when=date(2026, 10, 3),
+                          fraud_type="Card Linkage Change", status="Submitted")
+    entity = client.post("/api/entities", headers=actors["headers"]["officer"], json={
+        "entity_type": "Organization", "full_name": "Synthetic Reusable Organization 401",
+        "identification_reference": "SYN-UAT-ORG-401", "incident_id": str(second.id),
+        "source": "Synthetic historical record",
+    })
+    assert entity.status_code == 201, entity.text
+    indicator = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Beneficiary Account", "value": "SYN-UAT-REUSABLE-401", "incident_ids": [str(first.id)],
+    })
+    assert indicator.status_code == 201, indicator.text
+
+    created_with_profile = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Telephone Number", "value": "+999000000401", "entity_ids": [entity.json()["id"]],
+    })
+    assert created_with_profile.status_code == 201, created_with_profile.text
+    created_audit = db.scalar(select(AuditLog).where(AuditLog.action == "INDICATOR_CREATED",
+        AuditLog.record_ref == created_with_profile.json()["id"]))
+    assert created_audit is not None and entity.json()["entity_ref"] in created_audit.new_value["entity_refs"]
+    assert "+999000000401" not in str(created_audit.new_value)
+
+    linked = client.post(f"/api/indicators/{indicator.json()['id']}/entities/{entity.json()['id']}",
+                         headers=actors["headers"]["officer"])
+    assert linked.status_code == 201, linked.text
+    duplicate = client.post(f"/api/indicators/{indicator.json()['id']}/entities/{entity.json()['id']}",
+                            headers=actors["headers"]["officer"])
+    assert duplicate.status_code == 409
+
+    entity_detail = client.get(f"/api/entities/{entity.json()['id']}", headers=actors["headers"]["officer"])
+    assert entity_detail.status_code == 200
+    assert entity_detail.json()["associated_indicators"] == [{
+        "indicator_id": indicator.json()["id"], "indicator_type": "Beneficiary Account", "value": "[restricted]",
+    }]
+    indicator_detail = client.get(f"/api/indicators/{indicator.json()['id']}", headers=actors["headers"]["officer"])
+    assert indicator_detail.status_code == 200
+    assert indicator_detail.json()["entities"][0]["id"] == entity.json()["id"]
+    assert {row["incident_ref"] for row in indicator_detail.json()["incident_links"]} == {
+        first.incident_ref, second.incident_ref,
+    }
+    assert "Through linked person or organization" in next(
+        row["relationship_sources"] for row in indicator_detail.json()["incident_links"]
+        if row["incident_ref"] == second.incident_ref
+    )
+
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "ENTITY_INDICATOR_ASSOCIATED"))
+    assert audit is not None and audit.user_id == officer.id
+    assert "SYN-UAT-REUSABLE-401" not in str(audit.new_value)
+    assert client.post(f"/api/indicators/{indicator.json()['id']}/entities/{entity.json()['id']}",
+                       headers=actors["headers"]["manager"]).status_code == 403
+
+
 def test_incident_relationships_are_optional_and_admin_oversight_is_redacted(client, actors, db):
     officer = actors["users"]["officer"]
     incident = add_incident(db, officer, ref="EFM-REL-LINK-301", when=date(2026, 10, 1),

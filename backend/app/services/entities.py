@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import AppUser, Entity, EntityAssociationHistory, EntityIdentifier, EntityIndicator, FraudSubtype, FraudType, HistoricalIndicator, Incident, IncidentEntity
-from app.schemas.intelligence import EntityAssociationHistoryItem, EntityAssociationItem, EntityCreate, EntityDetail, EntityListItem, EntityPage, EntityUpdate
+from app.schemas.intelligence import EntityAssociationHistoryItem, EntityAssociationItem, EntityCreate, EntityDetail, EntityIndicatorAssociation, EntityListItem, EntityPage, EntityUpdate
 from app.services.audit import record_audit
 from app.services.field_crypto import decrypt_field, encrypt_field, lookup_hmac
 
@@ -50,7 +50,7 @@ def _save_identifiers(db: Session, entity_id: uuid.UUID, values: dict[str, list[
                     EntityIdentifier.entity_id != entity_id,
                 ).limit(1))
                 if duplicate:
-                    raise HTTPException(409, "An entity with the same protected identifier already exists")
+                    raise HTTPException(409, "A profile with this protected identifier already exists. Search People & Organizations and link the existing profile instead of creating a duplicate.")
             exists = db.scalar(select(EntityIdentifier).where(EntityIdentifier.entity_id == entity_id,
                 EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest))
             if exists:
@@ -68,14 +68,6 @@ def _read_identifiers(db: Session, entity_id: uuid.UUID, sensitive: bool) -> dic
         value = decrypt_field(row.value_encrypted) if sensitive else None
         if value is not None:
             values[row.identifier_type].append(value)
-    if sensitive:
-        rows = db.execute(select(HistoricalIndicator.indicator_type, HistoricalIndicator.value_encrypted)
-            .join(EntityIndicator, EntityIndicator.indicator_id == HistoricalIndicator.id)
-            .where(EntityIndicator.entity_id == entity_id))
-        for kind, encrypted in rows:
-            value = decrypt_field(encrypted)
-            if value is not None and value not in values[kind]:
-                values[kind].append(value)
     return dict(values)
 
 
@@ -153,22 +145,35 @@ def search_entities(db: Session, value: str, *, sensitive: bool, actor_id: uuid.
     return result
 
 
-def get_entity(db: Session, entity_id: uuid.UUID, *, sensitive: bool) -> EntityDetail:
+def get_entity(db: Session, entity_id: uuid.UUID, *, sensitive: bool, include_indicators: bool = False,
+               reveal_indicators: bool = False) -> EntityDetail:
     entity = db.get(Entity, entity_id)
     if entity is None:
         raise HTTPException(404, "Entity not found")
     associations = _associations(db, entity_id)
     identifiers = _read_identifiers(db, entity_id, sensitive)
+    associated_indicators = []
+    if include_indicators:
+        rows = db.execute(select(HistoricalIndicator.id, HistoricalIndicator.indicator_type, HistoricalIndicator.value_encrypted)
+            .join(EntityIndicator, EntityIndicator.indicator_id == HistoricalIndicator.id)
+            .where(EntityIndicator.entity_id == entity_id)
+            .order_by(HistoricalIndicator.indicator_type, HistoricalIndicator.id))
+        associated_indicators = [EntityIndicatorAssociation(
+            indicator_id=indicator_id, indicator_type=kind,
+            value=decrypt_field(encrypted) if reveal_indicators else "[restricted]")
+            for indicator_id, kind, encrypted in rows]
     statuses = {item.association_status for item in associations}
     status = (next(iter(statuses)) if len(statuses) == 1 else "Multiple") if statuses else "Unknown"
     return EntityDetail(id=entity.id, entity_ref=entity.entity_ref, entity_type=entity.entity_type,
         full_name=(identifiers.get("Full Name") or [None])[0], alias=(identifiers.get("Alias") or [None])[0],
         association_status=status, first_observed_date=entity.first_observed_date, last_observed_date=entity.last_observed_date,
-        incident_count=len(associations), identifiers=identifiers, associations=associations,
+        incident_count=len(associations), identifiers=identifiers, associated_indicators=associated_indicators,
+        associations=associations,
         notes=(identifiers.get("Notes") or [None])[0])
 
 
-def create_entity(db: Session, data: EntityCreate, actor_id: uuid.UUID, *, sensitive: bool) -> EntityDetail:
+def create_entity(db: Session, data: EntityCreate, actor_id: uuid.UUID, *, sensitive: bool,
+                  include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
     entity = Entity(entity_ref=f"EFM-ENT-{uuid.uuid4().hex[:12].upper()}", entity_type=data.entity_type,
                     association_status="Reported", created_by_id=actor_id)
     db.add(entity)
@@ -179,10 +184,12 @@ def create_entity(db: Session, data: EntityCreate, actor_id: uuid.UUID, *, sensi
     record_audit(db, user_id=actor_id, action="ENTITY_CREATED", record_type="entity", record_ref=entity.entity_ref,
                  new_value={"entity_type": entity.entity_type, "identified_fields": sorted(_identifier_values(data.model_dump(exclude_unset=True)))})
     db.commit()
-    return get_entity(db, entity.id, sensitive=sensitive)
+    return get_entity(db, entity.id, sensitive=sensitive, include_indicators=include_indicators,
+                      reveal_indicators=reveal_indicators)
 
 
-def update_entity(db: Session, entity_id: uuid.UUID, data: EntityUpdate, actor_id: uuid.UUID, *, sensitive: bool) -> EntityDetail:
+def update_entity(db: Session, entity_id: uuid.UUID, data: EntityUpdate, actor_id: uuid.UUID, *, sensitive: bool,
+                  include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
     entity = db.get(Entity, entity_id)
     if entity is None:
         raise HTTPException(404, "Entity not found")
@@ -216,7 +223,8 @@ def update_entity(db: Session, entity_id: uuid.UUID, data: EntityUpdate, actor_i
     record_audit(db, user_id=actor_id, action="ENTITY_UPDATED", record_type="entity", record_ref=entity.entity_ref,
         previous_value={"changed_fields": changed_kinds}, new_value={"changed_fields": changed_kinds}, details=reason)
     db.commit()
-    return get_entity(db, entity.id, sensitive=sensitive)
+    return get_entity(db, entity.id, sensitive=sensitive, include_indicators=include_indicators,
+                      reveal_indicators=reveal_indicators)
 
 
 def link_entity(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data: dict, actor_id: uuid.UUID) -> None:
@@ -244,13 +252,16 @@ def link_entity(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data:
         record_ref=entity.entity_ref, new_value={"incident_ref": incident.incident_ref, "association_status": "Reported"})
 
 
-def add_incident_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool) -> EntityDetail:
+def add_incident_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool,
+                              include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
     link_entity(db, entity_id, incident_id, data.model_dump(), actor_id)
     db.commit()
-    return get_entity(db, entity_id, sensitive=sensitive)
+    return get_entity(db, entity_id, sensitive=sensitive, include_indicators=include_indicators,
+                      reveal_indicators=reveal_indicators)
 
 
-def review_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool) -> EntityDetail:
+def review_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool,
+                       include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
     link = db.get(IncidentEntity, (incident_id, entity_id))
     if link is None:
         raise HTTPException(404, "Entity association not found")
@@ -275,4 +286,5 @@ def review_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID
         record_ref=entity.entity_ref, previous_value={"association_status": previous},
         new_value={"association_status": data.association_status, "incident_ref": incident.incident_ref}, details=data.reason.strip())
     db.commit()
-    return get_entity(db, entity_id, sensitive=sensitive)
+    return get_entity(db, entity_id, sensitive=sensitive, include_indicators=include_indicators,
+                      reveal_indicators=reveal_indicators)

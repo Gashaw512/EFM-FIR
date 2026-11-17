@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -17,11 +17,12 @@ interface Result {
   related_indicators: { id: string; indicator_type: string; value: string }[];
   financial_exposure_by_currency: { currency: string; total_exposure: string }[];
 }
-interface Ref { id: string; incident_ref?: string; entity_ref?: string; victim_ref?: string }
+interface Ref { id: string; incident_ref?: string; entity_ref?: string; entity_type?: string; victim_ref?: string }
 
 export default function IndicatorSearch() {
   const { can } = useAuth();
   const { indicatorId } = useParams();
+  const queryClient = useQueryClient();
   const [type, setType] = useState<(typeof TYPES)[number]>("Bank Account");
   const [value, setValue] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -34,12 +35,16 @@ export default function IndicatorSearch() {
   const [role, setRole] = useState("");
   const [error, setError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
+  const [linkEntityId, setLinkEntityId] = useState("");
+  const [linkNotice, setLinkNotice] = useState("");
   const incidents = useQuery({ queryKey: ["incident-options"], enabled: createOpen,
     queryFn: async () => (await api.get<{ items: Ref[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
   const entities = useQuery({ queryKey: ["entity-options"], enabled: createOpen,
     queryFn: async () => (await api.get<{ items: Ref[] }>("/entities", { params: { page: 1, page_size: 100 } })).data.items });
   const victims = useQuery({ queryKey: ["victim-options"], enabled: createOpen && can("victim.search"),
     queryFn: async () => (await api.get<{ items: Ref[] }>("/victims", { params: { page: 1, page_size: 100 } })).data.items });
+  const profileEntities = useQuery({ queryKey: ["entity-options", "associate"], enabled: !!indicatorId && can("entity.view") && can("entity.edit") && can("indicator.create"),
+    queryFn: async () => (await api.get<{ items: Ref[] }>("/entities", { params: { page: 1, page_size: 100 } })).data.items });
   const search = useMutation({ mutationFn: async () => (await api.post<Result>("/indicators/search", { indicator_type: type, value })).data,
     onSuccess: (data) => { setError(""); setResult(data); }, onError: (e) => setError(errorMessage(e)) });
   useEffect(() => {
@@ -56,6 +61,22 @@ export default function IndicatorSearch() {
       entity_ids: entityId ? [entityId] : [], victim_ids: victimId ? [victimId] : [], role: role || null,
     }), onSuccess: () => { setError(""); setCreateOpen(false); setCreateValue(""); setIncidentId(""); setEntityId(""); setVictimId(""); },
     onError: (e) => setError(errorMessage(e)) });
+  const associateEntity = useMutation({
+    mutationFn: async () => {
+      if (!indicatorId || !linkEntityId) throw new Error("Select a person or organization profile.");
+      return api.post(`/indicators/${indicatorId}/entities/${linkEntityId}`);
+    },
+    onSuccess: async () => {
+      setError(""); setLinkNotice("The profile is now associated with this historical indicator."); setLinkEntityId("");
+      const response = await api.get<Result>(`/indicators/${indicatorId}`);
+      setResult(response.data);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["entity"] }),
+        queryClient.invalidateQueries({ queryKey: ["entities"] }),
+      ]);
+    },
+    onError: (e) => setError(errorMessage(e)),
+  });
   const submitSearch = (e: FormEvent) => { e.preventDefault(); if (!value.trim()) return; search.mutate(); };
 
   return <div className="space-y-5">
@@ -75,6 +96,11 @@ export default function IndicatorSearch() {
       {result.incident_links.length ? <ul className="mt-2 space-y-2 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><p className="text-xs text-ink-muted">{item.relationship_sources.join("; ") || "Recorded historical link"}</p></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated people and organizations</h3>
       {result.entities.length ? <ul className="mt-2 space-y-1 text-sm">{result.entities.map((entity) => <li key={entity.id}><Link className="text-brand underline" to={`/entities/${entity.id}`}>{entity.entity_ref}</Link><span className="ml-2 text-ink-muted">{entity.entity_type}</span></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No entity profiles are linked.</p>}
+      {indicatorId && can("indicator.create") && can("entity.edit") && <form onSubmit={(event) => { event.preventDefault(); associateEntity.mutate(); }} className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
+        <label className="min-w-56 flex-1 text-sm">Associate an existing profile<select className={inputClass} value={linkEntityId} onChange={(event) => setLinkEntityId(event.target.value)}><option value="">Select a person or organization</option>{profileEntities.data?.filter((entity) => !result.entities.some((linked) => linked.id === entity.id)).map((entity) => <option key={entity.id} value={entity.id}>{entity.entity_ref} · {entity.entity_type}</option>)}</select></label>
+        <button className={buttonPrimary} disabled={!linkEntityId || associateEntity.isPending || profileEntities.isLoading}>{associateEntity.isPending ? "Associating…" : "Associate profile"}</button>
+      </form>}
+      {linkNotice && <p role="status" className="mt-2 text-sm text-success">{linkNotice}</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated victims</h3>
       {result.victim_profiles.length ? <ul className="mt-2 space-y-1 text-sm">{result.victim_profiles.map((victim) => <li key={victim.id}><Link className="text-brand underline" to={`/victims/${victim.id}`}>{victim.victim_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No victim profiles are linked or visible to you.</p>}</Card>
       <div className="space-y-4">

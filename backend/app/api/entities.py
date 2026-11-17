@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_any_permission, require_permission
-from app.core.permissions import ENTITY_CREATE, ENTITY_EDIT, ENTITY_REVIEW, ENTITY_SENSITIVE_VIEW, ENTITY_VIEW
+from app.core.permissions import ENTITY_CREATE, ENTITY_EDIT, ENTITY_REVIEW, ENTITY_SENSITIVE_VIEW, ENTITY_VIEW, INDICATOR_REVEAL, INDICATOR_SEARCH
 from app.db.session import get_db
 from app.schemas.intelligence import EntityAssociationReview, EntityCreate, EntityDetail, EntityLinkCreate, EntityPage, EntitySearch, EntityUpdate
 from app.services import entities as svc
@@ -37,34 +37,44 @@ def search_sensitive_entities(
 
 @router.post("", response_model=EntityDetail, status_code=201)
 def create_entity(body: EntityCreate, ctx: AuthContext = Depends(require_permission(ENTITY_CREATE)), db: Session = Depends(get_db)):
-    return svc.create_entity(db, body, ctx.user.id, sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions)
+    return svc.create_entity(db, body, ctx.user.id, sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions,
+        include_indicators=INDICATOR_SEARCH in ctx.permissions, reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
 
 
 @router.get("/{entity_id}", response_model=EntityDetail)
 def entity_detail(entity_id: uuid.UUID, ctx: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
     sensitive = ENTITY_SENSITIVE_VIEW in ctx.permissions
-    result = svc.get_entity(db, entity_id, sensitive=sensitive)
+    result = svc.get_entity(db, entity_id, sensitive=sensitive, include_indicators=INDICATOR_SEARCH in ctx.permissions,
+                            reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
     if sensitive:
         from app.services.audit import record_audit
         record_audit(db, user_id=ctx.user.id, action="ENTITY_SENSITIVE_VIEWED", record_type="entity", record_ref=result.entity_ref)
+    if INDICATOR_REVEAL in ctx.permissions and result.associated_indicators:
+        from app.services.audit import record_audit
+        record_audit(db, user_id=ctx.user.id, action="ENTITY_INDICATORS_VIEWED", record_type="entity", record_ref=result.entity_ref,
+            details="Viewed associated historical indicator values")
+    if sensitive or (INDICATOR_REVEAL in ctx.permissions and result.associated_indicators):
         db.commit()
     return result
 
 
 @router.patch("/{entity_id}", response_model=EntityDetail)
 def update_entity(entity_id: uuid.UUID, body: EntityUpdate, ctx: AuthContext = Depends(require_permission(ENTITY_EDIT)), db: Session = Depends(get_db)):
-    return svc.update_entity(db, entity_id, body, ctx.user.id, sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions)
+    return svc.update_entity(db, entity_id, body, ctx.user.id, sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions,
+        include_indicators=INDICATOR_SEARCH in ctx.permissions, reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
 
 
 @router.post("/{entity_id}/incidents/{incident_id}", response_model=EntityDetail, status_code=201)
 def associate_incident(entity_id: uuid.UUID, incident_id: uuid.UUID, body: EntityLinkCreate,
                        ctx: AuthContext = Depends(require_permission(ENTITY_EDIT)), db: Session = Depends(get_db)):
     return svc.add_incident_association(db, entity_id, incident_id, body, ctx.user.id,
-                                        sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions)
+        sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions, include_indicators=INDICATOR_SEARCH in ctx.permissions,
+        reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
 
 
 @router.patch("/{entity_id}/incidents/{incident_id}/review", response_model=EntityDetail)
 def review_association(entity_id: uuid.UUID, incident_id: uuid.UUID, body: EntityAssociationReview,
                        ctx: AuthContext = Depends(require_permission(ENTITY_REVIEW)), db: Session = Depends(get_db)):
     return svc.review_association(db, entity_id, incident_id, body, ctx.user.id,
-                                  sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions)
+        sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions, include_indicators=INDICATOR_SEARCH in ctx.permissions,
+        reveal_indicators=INDICATOR_REVEAL in ctx.permissions)

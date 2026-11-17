@@ -160,3 +160,12 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Preserve menu destinations, visibility rules, collapsed behavior, and accessibility labels/tooltips.
 - [x] Run TypeScript, production build, and diff checks.
 - [ ] Verify long pages and no overlap in desktop/mobile expanded/collapsed UAT.
+
+## Reusable entity and indicator relationships
+
+- [x] Reuse the existing many-to-many association between people/organizations and historical indicators; do not add tables or permissions.
+- [x] Show permission-filtered indicators in entity profiles and allow authorized users to link existing entities from indicator profiles.
+- [x] Exact-check indicator values before explicit creation/linking; show matching records and prevent duplicate associations.
+- [x] Audit association changes without recording raw indicator values; preserve masked responses.
+- [x] Add API regression coverage for cross-incident reuse, duplicate links, access control, audit, and masking.
+- [ ] Run API regression tests against a verified isolated PostgreSQL database and complete browser walkthrough.

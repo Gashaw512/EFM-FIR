@@ -10,7 +10,10 @@ import { useAuth } from "../lib/auth";
 interface EntityRow { id: string; entity_ref: string; entity_type: string; full_name: string | null; alias: string | null; association_status: string; first_observed_date: string | null; last_observed_date: string | null; incident_count: number }
 interface EntityPageData { items: EntityRow[]; total: number; page: number; page_size: number }
 interface Association { incident_id: string; incident_ref: string; detection_date: string; role: string | null; association_status: string; source: string | null; evidence_reference: string | null; confidence: string | null; history: { previous_status: string | null; new_status: string; reason: string; evidence_reference: string | null; changed_by: string; changed_at: string }[] }
-interface EntityDetail extends EntityRow { identifiers: Record<string, string[]>; associations: Association[]; notes: string | null }
+interface EntityIndicatorItem { indicator_id: string; indicator_type: string; value: string }
+interface EntityDetail extends EntityRow { identifiers: Record<string, string[]>; associated_indicators: EntityIndicatorItem[]; associations: Association[]; notes: string | null }
+interface IndicatorMatch { found: boolean; indicator_id: string | null; indicator_type: string; entities: { id: string; entity_ref: string; entity_type: string }[] }
+const INDICATOR_TYPES = ["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"];
 interface IncidentRef { id: string; incident_ref: string }
 interface ProfileForm { entity_type: string; full_name: string; alias: string; identification_reference: string; telephone_number: string; email: string; bank_account_references: string; address: string; country_region: string; notes: string; reason: string }
 const EMPTY: ProfileForm = { entity_type: "Individual", full_name: "", alias: "", identification_reference: "", telephone_number: "", email: "", bank_account_references: "", address: "", country_region: "", notes: "", reason: "" };
@@ -52,6 +55,10 @@ export default function EntityRegistry() {
   const [reviewEvidence, setReviewEvidence] = useState("");
   const [confidence, setConfidence] = useState("");
   const [error, setError] = useState("");
+  const [linkIndicatorType, setLinkIndicatorType] = useState(INDICATOR_TYPES[0]);
+  const [linkIndicatorValue, setLinkIndicatorValue] = useState("");
+  const [checkedIndicatorKey, setCheckedIndicatorKey] = useState("");
+  const [indicatorNotice, setIndicatorNotice] = useState("");
 
   useEffect(() => {
     if (incidentFromQuery && canCreateEntity) {
@@ -87,6 +94,26 @@ export default function EntityRegistry() {
       evidence_reference: reviewEvidence || null, confidence: confidence || null }),
     onSuccess: () => { setError(""); setReviewReason(""); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
     onError: (e) => setError(errorMessage(e)) });
+  const indicatorCheck = useMutation({
+    mutationFn: async () => (await api.post<IndicatorMatch>("/indicators/search", { indicator_type: linkIndicatorType, value: linkIndicatorValue.trim() })).data,
+    onSuccess: () => { setError(""); setCheckedIndicatorKey(`${linkIndicatorType}:${linkIndicatorValue.trim()}`); setIndicatorNotice(""); },
+    onError: (e) => setError(errorMessage(e)),
+  });
+  const linkIndicator = useMutation({
+    mutationFn: async () => {
+      const checked = indicatorCheck.data;
+      if (!entityId || !checked || checkedIndicatorKey !== `${linkIndicatorType}:${linkIndicatorValue.trim()}`) throw new Error("Check this identifier before linking it.");
+      if (checked.indicator_id) return api.post(`/indicators/${checked.indicator_id}/entities/${entityId}`);
+      const matchingEntities = checked.entities.map((match) => match.id);
+      return api.post("/indicators", { indicator_type: linkIndicatorType, value: linkIndicatorValue.trim(),
+        entity_ids: Array.from(new Set([entityId, ...matchingEntities])) });
+    },
+    onSuccess: () => {
+      setError(""); setIndicatorNotice("The identifier is now linked to this profile."); setLinkIndicatorValue(""); setCheckedIndicatorKey(""); indicatorCheck.reset();
+      void qc.invalidateQueries({ queryKey: ["entity", entityId] });
+    },
+    onError: (e) => setError(errorMessage(e)),
+  });
 
   const onCreate = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const data = new FormData(e.currentTarget);
     create.mutate(profileBody(form, true, createIncidentId || undefined,
@@ -116,6 +143,17 @@ export default function EntityRegistry() {
           <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={update.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setEditing(false)}>Cancel</button></div>
         </form> : <div className="grid gap-3 sm:grid-cols-2"><div><div className="text-xs text-ink-muted">Full name</div><div>{entity.full_name ?? (sensitive ? "Not recorded" : "Restricted")}</div></div><div><div className="text-xs text-ink-muted">Alias</div><div>{entity.alias ?? (sensitive ? "Not recorded" : "Restricted")}</div></div><div><div className="text-xs text-ink-muted">Observed period</div><div>{entity.first_observed_date || entity.last_observed_date ? `${dateText(entity.first_observed_date)} to ${dateText(entity.last_observed_date)}` : "Not recorded"}</div></div>{Object.entries(entity.identifiers).filter(([k]) => !["Full Name", "Alias"].includes(k)).map(([kind, values]) => <div key={kind}><div className="text-xs text-ink-muted">{kind}</div><div className="break-all">{values.join(", ")}</div></div>)}{entity.notes && <div className="sm:col-span-2"><div className="text-xs text-ink-muted">Notes</div><div>{entity.notes}</div></div>}{can("entity.edit") && sensitive && <button className="mt-2 w-fit rounded border px-3 py-2 text-sm" onClick={beginEdit}>Edit profile</button>}</div>}
       </Card>
+      {can("indicator.search") && <Card title="Linked identifiers and indicators">
+        <p className="mb-3 text-sm text-ink-muted">These reusable values are associated with this profile and may also appear in other incident records. An association is historical information, not a finding of wrongdoing.</p>
+        {entity.associated_indicators.length === 0 ? <EmptyState title="No reusable indicators linked" description="Identifiers entered in profile details remain there unless an authorized user links a reusable indicator." /> : <ul className="mb-4 divide-y divide-line">{entity.associated_indicators.map((item) => <li key={item.indicator_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span>{item.indicator_type}<span className="ml-2 text-ink-muted">{item.value}</span></span><Link className="text-brand underline" to={`/indicators/${item.indicator_id}`}>View history</Link></li>)}</ul>}
+        {can("entity.edit") && can("indicator.create") && <form onSubmit={(event) => { event.preventDefault(); if (checkedIndicatorKey !== `${linkIndicatorType}:${linkIndicatorValue.trim()}`) indicatorCheck.mutate(); else linkIndicator.mutate(); }} className="grid gap-3 border-t border-line pt-4 sm:grid-cols-[minmax(150px,0.7fr)_minmax(200px,1fr)_auto]">
+          <label className="text-sm">Identifier type<select className={inputClass} value={linkIndicatorType} onChange={(event) => { setLinkIndicatorType(event.target.value); setCheckedIndicatorKey(""); indicatorCheck.reset(); }}>{INDICATOR_TYPES.map((kind) => <option key={kind}>{kind}</option>)}</select></label>
+          <label className="text-sm">Exact identifier value<input className={inputClass} autoComplete="off" required value={linkIndicatorValue} onChange={(event) => { setLinkIndicatorValue(event.target.value); setCheckedIndicatorKey(""); indicatorCheck.reset(); }} /></label>
+          <button className={`${buttonPrimary} self-end`} disabled={indicatorCheck.isPending || linkIndicator.isPending}>{checkedIndicatorKey === `${linkIndicatorType}:${linkIndicatorValue.trim()}` ? (indicatorCheck.data?.indicator_id ? "Link existing indicator" : "Add and link indicator") : "Check for match"}</button>
+          {checkedIndicatorKey === `${linkIndicatorType}:${linkIndicatorValue.trim()}` && <div className="text-xs text-ink-muted sm:col-span-3">{indicatorCheck.data?.found ? <><p>{indicatorCheck.data.indicator_id ? "An exact reusable indicator exists. Linking it will reuse that record." : "This exact value is already present on one or more profiles but has no reusable indicator record. Continuing will create one and associate it with the profiles listed below."}</p>{indicatorCheck.data.entities.length > 0 && <ul className="mt-1 list-inside list-disc">{indicatorCheck.data.entities.map((match) => <li key={match.id}>{match.entity_ref} · {match.entity_type}</li>)}</ul>}</> : <p>No exact match was found. Continuing will create a reusable indicator record and link it here.</p>}</div>}
+          {indicatorNotice && <p role="status" className="text-sm text-success sm:col-span-3">{indicatorNotice}</p>}
+        </form>}
+      </Card>}
       <Card title="Related incidents">
         {can("entity.edit") && <form onSubmit={(e) => { e.preventDefault(); associate.mutate(); }} className="mb-4 grid gap-2 sm:grid-cols-4">
           <select className={inputClass} required value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">Select incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select>
