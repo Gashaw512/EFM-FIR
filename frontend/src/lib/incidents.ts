@@ -127,6 +127,13 @@ export function dateText(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
 }
 
+export function monthText(value: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" })
+    .format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1)));
+}
+
 export function netLossText(loss: string, recovered: string): string {
   try {
     const cents = (text: string) => {

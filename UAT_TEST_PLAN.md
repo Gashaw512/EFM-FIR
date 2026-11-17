@@ -131,6 +131,7 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | LINK-POLICY-01 | Remove and later review an incorrect entity or indicator association | Only approved roles may remove; profile remains; removal reason, actor, time, and inactive association remain auditable | Recommendation documented; implementation deferred pending EFM management approval | PENDING BUSINESS DECISION |
 
 | DASH-CHART-01 | Request dashboard charts with multiple months and currencies, then filter all dashboard sections and drill down from chart points | Monthly loss and recovery match source records per month/currency; dashboard sections share filters; selected chart dimension opens matching Incident Registry filters; unassigned branch remains represented | Regression cases added. Not executed: no verified isolated `TEST_DATABASE_URL`; browser walkthrough not run. | NOT RUN |
+| DASH-UX-01 | Review dashboard headline measures, change filters, open a chart result, and open a recent incident | Headline status counts are not repeated; filters apply consistently; chart drill-down and incident links open matching records; loading/empty/error states are accurate; currencies remain separate | Source updated and production build passed. No browser/API walkthrough performed in this increment. | NOT RUN |
 
 ## UAT execution sign-off
 

@@ -138,5 +138,12 @@ No permission grants were expanded and no schema changes were made.
 - Fixed the `/api/dashboard/charts` monthly financial-loss mapping. Its shared SQL projection returns four values (month, currency, loss, recovery); both financial response lists now explicitly map the four-column projection and remain currency-separated.
 - Added regression tests for multi-month/multi-currency financial charts and cross-endpoint filter consistency. No schema, migration, permission, or application data changes. Database-backed tests, direct API requests, and browser walkthrough remain pending because no isolated test database is configured in this environment.
 - Verification for this increment: Python compilation passed; TypeScript check passed; production build passed (2,310 modules); `git diff --check` passed. Backend pytest and direct HTTP 200 verification were not run because `TEST_DATABASE_URL` is unset and the test fixture recreates its target schema. Browser walkthrough was not run; the frontend has no browser test runner configured.
+
+## Dashboard business usability refinement (2026-11-17)
+
+- Reordered the headline measures around registered, submitted, under-review, and reviewer-confirmed incidents. Removed repeated submitted/awaiting-review measures from the secondary figures; retained branch, victim, severity, terminal/open status, and follow-up totals below.
+- Clarified filter labels, formatted monthly chart/table labels as month and year, and made chart empty states reflect the active filters. Reference-data request failures now reach the dashboard error state and retry action.
+- Recent incident IDs now open details. Existing supported chart drill-downs remain filter-aware. Work queues use clearer EFM-FIR wording and state that due-date entries do not indicate completed follow-up.
+- Verification: Python compilation, TypeScript check, production build (2,310 modules), and `git diff --check` passed. Backend pytest, live API/dashboard reconciliation, and browser UAT remain unverified because `TEST_DATABASE_URL` is unset and no browser runner is configured. No database or permission changes were made.
 - No new endpoint, permission, schema, migration, or data change was introduced. Browser and database reconciliation remain pending.
 - Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with line-ending notices. Backend tests and browser UAT were not run. `TEST_DATABASE_URL` is unset, and no database was accessed.

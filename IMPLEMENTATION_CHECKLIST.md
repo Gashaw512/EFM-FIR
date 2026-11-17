@@ -128,3 +128,11 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Add supported chart drill-downs and prevent stale recent-incident rows during filter refresh.
 - [ ] Run backend tests and API requests against the isolated `TEST_DATABASE_URL`; it is not configured in this environment.
 - [ ] Complete browser walkthrough of chart drill-down filter initialization.
+
+## Dashboard business usability (2026-11-17)
+
+- [x] Simplify headline KPIs and remove repeated submitted/awaiting-review figures from the secondary summary.
+- [x] Clarify date/category/type/channel/branch filters and improve month labels, filter-aware empty states, and reference-load retry handling.
+- [x] Link recent incident references to details and clarify existing queue semantics without adding workflow states.
+- [x] Re-run Python compilation, TypeScript check, production build, and diff check.
+- [ ] Run dashboard API aggregation/filter tests and browser walkthrough with a verified isolated test database and synthetic records.
