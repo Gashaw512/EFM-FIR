@@ -15,7 +15,7 @@ interface Result {
   entities: { id: string; entity_ref: string; entity_type: string }[]; victims: string[];
   victim_profiles: { id: string; victim_ref: string }[];
   related_indicators: { id: string; indicator_type: string; value: string }[];
-  financial_exposure_by_currency: { currency: string; total_exposure: string }[];
+  financial_exposure_by_currency: { currency: string | null; total_exposure: string | null }[];
 }
 interface Ref { id: string; incident_ref?: string; entity_ref?: string; entity_type?: string; victim_ref?: string }
 
@@ -113,7 +113,7 @@ export default function IndicatorSearch() {
       <h3 className="mt-4 text-sm font-semibold">Associated victims</h3>
       {result.victim_profiles.length ? <ul className="mt-2 space-y-1 text-sm">{result.victim_profiles.map((victim) => <li key={victim.id}><Link className="text-brand underline" to={`/victims/${victim.id}`}>{victim.victim_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">{can("victim.view") || can("victim.search") ? "No victim profiles are linked." : "Victim associations are not available for your role."}</p>}</Card>
       <div className="space-y-4">
-        <Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency} className="flex justify-between py-2"><span>{x.currency}</span><span className="text-right tabular-nums">{moneyText(x.total_exposure)}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card>
+        <Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency ?? "currency-not-recorded"} className="flex justify-between py-2"><span>{x.currency ?? "Currency not recorded"}</span><span className="text-right tabular-nums">{x.total_exposure === null ? "Not recorded" : moneyText(x.total_exposure)}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card>
         <Card title="Related indicators">{result.related_indicators.length ? <ul className="divide-y divide-line">{result.related_indicators.map((x) => <li key={x.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/indicators/${x.id}`}>{x.indicator_type}</Link><span className="ml-2 text-ink-muted">{x.value}</span></li>)}</ul> : <EmptyState title="No related indicators" description="Related values appear when they are linked to these records." />}</Card>
       </div>
     </div> : <EmptyState title="No historical match" description="No indicator has been recorded with this value." />)}

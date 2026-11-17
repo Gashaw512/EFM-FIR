@@ -122,23 +122,29 @@ async def import_historical_incidents(
 ) -> IncidentImportResult:
     analysis = await _analyze_upload(db, file, currency_override)
     preview = analysis.preview
-    if preview.invalid_rows:
-        first_issue = preview.issues[0].message if preview.issues else "Correct the workbook rows and preview it again."
-        raise HTTPException(422, f"Import blocked: {preview.invalid_rows} invalid row(s). First issue: {first_issue}")
     if preview.ignored_columns and not accept_ignored_columns:
         raise HTTPException(422, "The workbook contains extra columns. Confirm in the preview that they may be ignored.")
 
     import_id = uuid.uuid4()
     imported_ids: list[str] = []
+    complete_count = 0
+    incomplete_count = 0
+    preview_by_row = {item.row: item for item in analysis.row_results}
     try:
-        for row in analysis.valid_rows:
+        for row in analysis.importable_rows:
+            incident_ref = row["incident_ref"] or svc._allocate_reference(db, row["category"].id)
+            workflow_status = row["status"] if row["outcome"] == "complete" else None
             incident = Incident(
-                incident_ref=row["incident_ref"],
+                incident_ref=incident_ref,
+                registration_request_id=row["row_key"],
+                registration_payload_hash=row["content_hash"],
                 incident_date=row["date_detected"],
                 date_detected=row["date_detected"],
-                fraud_type_id=row["category"].id,
+                fraud_type_id=row["category"].id if row["category"] else None,
                 fraud_subtype_id=row["subtype"].id if row["subtype"] else None,
-                status_id=row["status"].id,
+                status_id=workflow_status.id if workflow_status else None,
+                branch_id=row["branch"].id if row["branch"] else None,
+                external_reference=row["external_reference"],
                 reporting_officer=row["historical_registrar"],
                 brief_description=row["brief_description"],
                 severity=row["severity"],
@@ -150,31 +156,45 @@ async def import_historical_incidents(
             )
             db.add(incident)
             db.flush()
-            db.add(FinancialImpact(
-                incident_id=incident.id,
-                currency=row["currency"],
-                actual_loss=row["financial_loss"],
-                recovered_amount=row["amount_recovered"],
-            ))
-            db.add(IncidentStatusHistory(
-                incident_id=incident.id,
-                from_status_id=None,
-                to_status_id=row["status"].id,
-                changed_by_id=ctx.user.id,
-                reason="Historical status imported from Excel; source incident ID preserved",
-            ))
+            if any(row[key] is not None for key in ("currency", "financial_loss", "amount_recovered")):
+                db.add(FinancialImpact(
+                    incident_id=incident.id, currency=row["currency"],
+                    actual_loss=row["financial_loss"], recovered_amount=row["amount_recovered"],
+                ))
+            if workflow_status:
+                db.add(IncidentStatusHistory(
+                    incident_id=incident.id, from_status_id=None, to_status_id=workflow_status.id,
+                    changed_by_id=ctx.user.id,
+                    reason="Historical status imported from Excel; source incident ID preserved",
+                ))
             record_audit(
                 db, user_id=ctx.user.id, action="INCIDENT_IMPORTED",
                 record_type="incident", record_ref=incident.incident_ref,
-                new_value={"source": "historical_excel_import", "batch_id": str(import_id),
-                           "status": row["status"].name, "currency": row["currency"]},
+                new_value={
+                    "source": "historical_excel_import", "batch_id": str(import_id),
+                    "source_row": row["source_row"], "source_file_sha256": row["content_hash"],
+                    "source_fields": row["source_fields"],
+                    "missing_fields": row["missing_fields"],
+                    "source_status": row["status"].name if row["status"] else None,
+                    "outcome": row["outcome"],
+                },
             )
             imported_ids.append(incident.incident_ref)
+            result_row = preview_by_row[row["source_row"]]
+            result_row.incident_id = incident.incident_ref
+            if result_row.outcome == "incomplete":
+                incomplete_count += 1
+            else:
+                complete_count += 1
 
         record_audit(
             db, user_id=ctx.user.id, action="INCIDENT_IMPORT_COMPLETED",
             record_type="incident_import", record_ref=str(import_id),
-            new_value={"imported_count": len(imported_ids), "source": "historical_excel_import"},
+            new_value={
+                "imported_count": len(imported_ids), "complete_count": complete_count,
+                "incomplete_count": incomplete_count, "rejected_count": preview.rejected_rows,
+                "source": "historical_excel_import", "source_file_sha256": analysis.content_hash,
+            },
         )
         db.commit()
     except IntegrityError as exc:
@@ -184,7 +204,11 @@ async def import_historical_incidents(
         db.rollback()
         raise
 
-    return IncidentImportResult(imported_count=len(imported_ids), incident_ids=imported_ids)
+    return IncidentImportResult(
+        imported_count=len(imported_ids), complete_count=complete_count,
+        incomplete_count=incomplete_count, rejected_count=preview.rejected_rows,
+        incident_ids=imported_ids, rows=analysis.row_results,
+    )
 
 
 @router.get("/{incident_id}", response_model=IncidentDetail)

@@ -91,19 +91,25 @@ class IncidentListItem(BaseModel):
     id: uuid.UUID
     incident_ref: str
     registered_by_user_id: uuid.UUID
-    date_detected: date
+    date_detected: date | None
     channel: str | None
-    fraud_category: str
+    fraud_category: str | None
     fraud_type: str | None
     severity: str | None
-    brief_description: str
-    financial_loss: str
-    amount_recovered: str
-    net_loss: str
-    currency: str
-    status: str
+    brief_description: str | None
+    financial_loss: str | None
+    amount_recovered: str | None
+    net_loss: str | None
+    currency: str | None
+    status: str | None
     registered_by: str
     responsible_branch: str | None = None
+    imported_from_excel: bool = False
+    import_batch_id: str | None = None
+    import_source_row: int | None = None
+    import_missing_fields: list[str] = Field(default_factory=list)
+    import_outcome: str | None = None
+    imported_source_status: str | None = None
 
 
 class StatusHistoryItem(BaseModel):
@@ -154,14 +160,14 @@ class RelatedHistoricalIncident(BaseModel):
 class IncidentDetail(IncidentListItem):
     view_scope: Literal["full", "oversight"]
     historical_excel_registrar: str | None = None
-    fraud_category_id: uuid.UUID
+    fraud_category_id: uuid.UUID | None
     fraud_type_id: uuid.UUID | None
     branch_id: uuid.UUID | None
-    incident_date: date
+    incident_date: date | None
     date_reported: date | None
     detailed_description: str | None
     control_gap_identified: str | None
-    amount_involved: str
+    amount_involved: str | None
     detection_method: str | None
     incident_location: str | None
     external_reference: str | None

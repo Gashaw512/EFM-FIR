@@ -29,23 +29,23 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     registration_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     registration_payload_hash: Mapped[str | None] = mapped_column(String(64))
 
-    incident_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    incident_date: Mapped[date | None] = mapped_column(Date, index=True)
     date_detected: Mapped[date | None] = mapped_column(Date)
     date_reported: Mapped[date | None] = mapped_column(Date)
 
     fraud_type_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("fraud_types.id"), nullable=False, index=True
+        UUID(as_uuid=True), ForeignKey("fraud_types.id"), nullable=True, index=True
     )
     fraud_subtype_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_subtypes.id"))
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("incident_sources.id"))
     status_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("incident_statuses.id"), nullable=False, index=True
+        UUID(as_uuid=True), ForeignKey("incident_statuses.id"), nullable=True, index=True
     )
     branch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), index=True)
 
     reporting_department: Mapped[str | None] = mapped_column(String(150))
     reporting_officer: Mapped[str | None] = mapped_column(String(150))
-    brief_description: Mapped[str] = mapped_column(String(500), nullable=False)
+    brief_description: Mapped[str | None] = mapped_column(String(500))
     severity: Mapped[str | None] = mapped_column(String(20))
     control_gap_identified: Mapped[str | None] = mapped_column(Text)
     detailed_description: Mapped[str | None] = mapped_column(Text)
@@ -80,12 +80,12 @@ class FinancialImpact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     incident_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
     )
-    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="ETB")
-    attempted_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
-    successful_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
-    total_exposure: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
-    actual_loss: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
-    recovered_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    currency: Mapped[str | None] = mapped_column(String(3))
+    attempted_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    successful_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    total_exposure: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    actual_loss: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    recovered_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
     adjustment_note: Mapped[str | None] = mapped_column(Text)  # authorized correction justifying recovery > loss
 
 

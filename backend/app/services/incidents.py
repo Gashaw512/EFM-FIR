@@ -66,9 +66,9 @@ def _bundle_query():
             assigned_user.full_name,
             Branch.name,
         )
-        .join(FraudType, FraudType.id == Incident.fraud_type_id)
+        .outerjoin(FraudType, FraudType.id == Incident.fraud_type_id)
         .outerjoin(FraudSubtype, FraudSubtype.id == Incident.fraud_subtype_id)
-        .join(IncidentStatus, IncidentStatus.id == Incident.status_id)
+        .outerjoin(IncidentStatus, IncidentStatus.id == Incident.status_id)
         .join(AppUser, AppUser.id == Incident.registered_by_id)
         .outerjoin(FinancialImpact, FinancialImpact.incident_id == Incident.id)
         .outerjoin(assigned_user, assigned_user.id == Incident.assigned_officer_id)
@@ -76,19 +76,32 @@ def _bundle_query():
     )
 
 
-def _amount(value: Decimal | None) -> str:
-    return format(value or Decimal("0.00"), ".2f")
+def _amount(value: Decimal | None) -> str | None:
+    return format(value, ".2f") if value is not None else None
 
 
-def _item(row) -> IncidentListItem:
+def _import_incomplete_now(incident: Incident, financial: FinancialImpact | None) -> bool:
+    return any((
+        incident.date_detected is None,
+        incident.fraud_type_id is None,
+        incident.status_id is None,
+        incident.severity is None,
+        not incident.brief_description or not incident.brief_description.strip(),
+        financial is None or financial.currency is None,
+        financial is None or financial.actual_loss is None,
+        financial is None or financial.recovered_amount is None,
+    ))
+
+
+def _item(row, import_data: dict | None = None) -> IncidentListItem:
     incident, category, fraud_type, incident_status, registered_by, financial, _assigned, responsible_branch = row
-    loss = financial.actual_loss if financial else Decimal("0.00")
-    recovered = financial.recovered_amount if financial else Decimal("0.00")
+    loss = financial.actual_loss if financial else None
+    recovered = financial.recovered_amount if financial else None
     return IncidentListItem(
         id=incident.id,
         incident_ref=incident.incident_ref,
         registered_by_user_id=incident.registered_by_id,
-        date_detected=incident.date_detected or incident.incident_date,
+        date_detected=incident.date_detected,
         channel=incident.fraud_channel,
         fraud_category=category,
         fraud_type=fraud_type,
@@ -96,11 +109,17 @@ def _item(row) -> IncidentListItem:
         brief_description=incident.brief_description,
         financial_loss=_amount(loss),
         amount_recovered=_amount(recovered),
-        net_loss=_amount(loss - recovered),
-        currency=financial.currency if financial else "ETB",
+        net_loss=_amount(loss - recovered) if loss is not None and recovered is not None else None,
+        currency=financial.currency if financial else None,
         status=incident_status,
         registered_by=registered_by,
         responsible_branch=responsible_branch,
+        imported_from_excel=bool(import_data),
+        import_batch_id=import_data.get("batch_id") if import_data else None,
+        import_source_row=import_data.get("source_row") if import_data else None,
+        import_missing_fields=import_data.get("missing_fields", []) if import_data else [],
+        import_outcome=("incomplete" if _import_incomplete_now(incident, financial) else "complete") if import_data else None,
+        imported_source_status=import_data.get("source_status") if import_data else None,
     )
 
 
@@ -136,7 +155,7 @@ def _detail(
             date_reported=incident.date_reported,
             detailed_description=None,
             control_gap_identified=None,
-            amount_involved=_amount(financial.total_exposure if financial else Decimal("0.00")),
+            amount_involved=_amount(financial.total_exposure if financial else None),
             detection_method=None,
             incident_location=None,
             external_reference=None,
@@ -328,6 +347,13 @@ def _detail(
         for other_id, (other_ref, reasons) in sorted(related_by_id.items(), key=lambda item: item[1][0])[:100]
     ]
 
+    import_event = db.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == "INCIDENT_IMPORTED", AuditLog.record_type == "incident",
+               AuditLog.record_ref == incident.incident_ref)
+        .order_by(AuditLog.occurred_at.desc()).limit(1)
+    )
+    import_data = import_event.new_value or {} if import_event else {}
     return IncidentDetail(
         **item_fields,
         view_scope="full",
@@ -339,7 +365,7 @@ def _detail(
         date_reported=incident.date_reported,
         detailed_description=incident.detailed_description,
         control_gap_identified=incident.control_gap_identified,
-        amount_involved=_amount(financial.total_exposure if financial else Decimal("0.00")),
+        amount_involved=_amount(financial.total_exposure if financial else None),
         detection_method=incident.detection_method,
         incident_location=incident.incident_location,
         external_reference=incident.external_reference,
@@ -359,6 +385,12 @@ def _detail(
             )
             for old, new, actor, at, reason in status_history_rows
         ],
+        imported_from_excel=bool(import_event),
+        import_batch_id=import_data.get("batch_id"),
+        import_source_row=import_data.get("source_row"),
+        import_missing_fields=import_data.get("missing_fields", []),
+        import_outcome=item.import_outcome,
+        imported_source_status=import_data.get("source_status"),
         associated_victims=associated_victims,
         victim_association_history=victim_association_history,
         associated_entities=associated_entities,
@@ -555,7 +587,17 @@ def list_incidents(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return IncidentPage(items=[_item(row) for row in rows], total=total, page=page, page_size=page_size)
+    import_data_by_ref: dict[str, dict] = {}
+    refs = [row[0].incident_ref for row in rows]
+    if refs:
+        events = db.scalars(select(AuditLog).where(
+            AuditLog.action == "INCIDENT_IMPORTED", AuditLog.record_type == "incident",
+            AuditLog.record_ref.in_(refs),
+        ).order_by(AuditLog.occurred_at.desc()))
+        for event in events:
+            if event.record_ref and event.record_ref not in import_data_by_ref:
+                import_data_by_ref[event.record_ref] = event.new_value or {}
+    return IncidentPage(items=[_item(row, import_data_by_ref.get(row[0].incident_ref)) for row in rows], total=total, page=page, page_size=page_size)
 
 
 def get_incident(
@@ -585,14 +627,21 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     next_category = provided.get("fraud_category_id", incident.fraud_type_id)
     next_type = provided.get("fraud_type_id", incident.fraud_subtype_id)
     if "fraud_category_id" in provided or "fraud_type_id" in provided:
-        _validate_type_pair(db, next_category, next_type)
+        if next_category is None and next_type is not None:
+            raise HTTPException(422, "Fraud type cannot be set without a fraud category")
+        if next_category is not None:
+            _validate_type_pair(db, next_category, next_type)
 
-    financial_loss = provided.get("financial_loss", financial.actual_loss if financial else Decimal("0.00"))
-    recovered = provided.get("amount_recovered", financial.recovered_amount if financial else Decimal("0.00"))
-    if recovered > financial_loss:
+    financial_loss = provided.get("financial_loss", financial.actual_loss if financial else None)
+    recovered = provided.get("amount_recovered", financial.recovered_amount if financial else None)
+    if financial_loss is not None and recovered is not None and recovered > financial_loss:
         raise HTTPException(422, "Amount recovered cannot exceed financial loss")
     if "currency" in provided and not {"amount_involved", "financial_loss", "amount_recovered"}.issubset(provided):
         raise HTTPException(422, "Changing currency requires amount_involved, financial_loss, and amount_recovered in the new currency")
+    next_currency = provided.get("currency", financial.currency if financial else None)
+    any_amount = any(value is not None for value in (financial_loss, recovered, provided.get("amount_involved", financial.total_exposure if financial else None)))
+    if any_amount and not next_currency:
+        raise HTTPException(422, "Enter a currency before recording a financial amount")
     if provided.get("branch_id"):
         branch = db.get(Branch, provided["branch_id"])
         if branch is None or not branch.is_active:
@@ -627,7 +676,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
             setattr(incident, model_field, value)
             audit_fields.append(api_field)
 
-    if financial is None:
+    if financial is None and any(key in provided for key in ("financial_loss", "amount_involved", "amount_recovered", "currency")):
         financial = FinancialImpact(incident_id=incident.id)
         db.add(financial)
     if "financial_loss" in provided:
@@ -640,7 +689,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
         financial.recovered_amount = provided["amount_recovered"]
         audit_fields.append("amount_recovered")
     if "currency" in provided:
-        financial.currency = provided["currency"].upper()
+        financial.currency = provided["currency"].upper() if provided["currency"] else None
         audit_fields.append("currency")
 
     if not audit_fields:
@@ -668,9 +717,22 @@ def change_status(
     target = db.get(IncidentStatus, data.status_id)
     if target is None or not target.is_active:
         raise HTTPException(422, "Incident status is not available")
-    current = db.get(IncidentStatus, incident.status_id)
-    if current.id == target.id:
+    current = db.get(IncidentStatus, incident.status_id) if incident.status_id else None
+    if current and current.id == target.id:
         raise HTTPException(422, "Incident already has this status")
+    if current is None:
+        if target.name != "Draft":
+            raise HTTPException(422, "An imported incident without a recorded status must first be placed in Draft before it can be submitted or reviewed")
+        incident.status_id = target.id
+        incident.last_updated_by_id = actor_id
+        db.add(IncidentStatusHistory(incident_id=incident.id, from_status_id=None, to_status_id=target.id,
+                                     changed_by_id=actor_id, reason=data.reason.strip()))
+        record_audit(db, user_id=actor_id, action="INCIDENT_STATUS_ASSIGNED", record_type="incident",
+                     record_ref=incident.incident_ref, previous_value={"status": None},
+                     new_value={"status": target.name}, details=data.reason.strip())
+        db.commit()
+        return _detail(db, incident.id)
+
     transitions = {
         "Submitted": {"Under Review", "Rejected"},
         "Under Review": {"Under Investigation", "Pending Approval", "Rejected"},
@@ -713,12 +775,30 @@ def submit_incident(db: Session, incident_id: uuid.UUID, actor_id: uuid.UUID) ->
         raise _not_found()
     if incident.registered_by_id != actor_id:
         raise HTTPException(403, "Only the registering user may submit this draft")
-    current = db.get(IncidentStatus, incident.status_id)
+    current = db.get(IncidentStatus, incident.status_id) if incident.status_id else None
     target = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Submitted", IncidentStatus.is_active.is_(True)))
     if target is None:
         raise HTTPException(409, "Submitted status is not configured")
-    if current.name != "Draft":
+    if current is None or current.name != "Draft":
         raise HTTPException(422, "Only a draft incident can be submitted")
+    missing = []
+    if not incident.date_detected:
+        missing.append("Detection date")
+    if not incident.fraud_type_id:
+        missing.append("Fraud category")
+    if not incident.brief_description or not incident.brief_description.strip():
+        missing.append("Incident brief description")
+    if not incident.severity:
+        missing.append("Severity")
+    financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id))
+    if not financial or financial.currency is None:
+        missing.append("Currency")
+    if not financial or financial.actual_loss is None:
+        missing.append("Financial loss")
+    if not financial or financial.recovered_amount is None:
+        missing.append("Amount recovered")
+    if missing:
+        raise HTTPException(422, "Complete the required information before submission: " + ", ".join(missing))
     incident.status_id = target.id
     incident.last_updated_by_id = actor_id
     db.add(IncidentStatusHistory(incident_id=incident.id, from_status_id=current.id, to_status_id=target.id,

@@ -309,4 +309,4 @@ class IndicatorSearchResult(BaseModel):
     victims: list[str]
     victim_profiles: list[dict[str, str]] = Field(default_factory=list)
     related_indicators: list[IndicatorLink]
-    financial_exposure_by_currency: list[dict[str, str]]
+    financial_exposure_by_currency: list[dict[str, str | None]]

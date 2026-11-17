@@ -5,7 +5,7 @@ from datetime import date
 from openpyxl import Workbook
 from sqlalchemy import func, select
 
-from app.models import AuditLog, Incident, IncidentStatusHistory
+from app.models import AuditLog, FinancialImpact, FraudType, Incident, IncidentStatus, IncidentStatusHistory
 
 
 HEADERS = [
@@ -20,7 +20,7 @@ def _csv_row(*, incident_id="LEGACY-2020-001", net_loss="75.00", status="Closed"
     writer = csv.writer(output)
     writer.writerow(HEADERS)
     writer.writerow([
-        incident_id, "2020-04-15", "Branch", "Card Linkage Change", "", "",
+        incident_id, "2020-04-15", "Branch", "Card Linkage Change", "", "High",
         "SYNTHETIC LEGACY RECORD", "100.00", "25.00", net_loss,
         "Legacy control gap", status, "Historical Synthetic Registrar",
     ])
@@ -41,7 +41,7 @@ def _xlsx_row(*, net_loss="75.00"):
     sheet = workbook.active
     sheet.append(HEADERS)
     sheet.append([
-        "LEGACY-XLSX-001", date(2020, 4, 15), "Branch", "Card Linkage Change", "", "",
+        "LEGACY-XLSX-001", date(2020, 4, 15), "Branch", "Card Linkage Change", "", "Medium",
         "SYNTHETIC LEGACY XLSX", 100, 25, net_loss, "", "Under Review", "Historical XLSX Registrar",
     ])
     output = io.BytesIO()
@@ -59,7 +59,11 @@ def test_historical_import_preserves_reference_and_registrar_without_confirming_
 
     response = _upload(client, "/api/incidents/import", headers, _csv_row(), extra={"currency_override": "ETB", "accept_ignored_columns": "false"})
     assert response.status_code == 201, response.text
-    assert response.json() == {"imported_count": 1, "incident_ids": ["LEGACY-2020-001"]}
+    assert response.json()["imported_count"] == 1
+    assert response.json()["complete_count"] == 1
+    assert response.json()["incomplete_count"] == 0
+    assert response.json()["rejected_count"] == 0
+    assert response.json()["incident_ids"] == ["LEGACY-2020-001"]
 
     incident = db.scalar(select(Incident).where(Incident.incident_ref == "LEGACY-2020-001"))
     assert incident is not None
@@ -84,7 +88,9 @@ def test_import_rejects_invalid_net_loss_and_existing_incident_id(client, actors
     assert invalid.json()["invalid_rows"] == 1
     assert any("Net Loss does not match" in item["message"] for item in invalid.json()["issues"])
     blocked = _upload(client, "/api/incidents/import", headers, _csv_row(net_loss="74.99"))
-    assert blocked.status_code == 422
+    assert blocked.status_code == 201
+    assert blocked.json()["rejected_count"] == 1
+    assert blocked.json()["imported_count"] == 0
     assert db.scalar(select(func.count(Incident.id))) == 0
 
     first = _upload(client, "/api/incidents/import", headers, _csv_row())
@@ -101,12 +107,12 @@ def test_import_preview_and_commit_are_backend_permission_checked(client, actors
     assert _upload(client, "/api/incidents/import", manager, _csv_row()).status_code == 403
 
 
-def test_import_requires_explicit_currency_when_source_has_no_currency_column(client, actors):
+def test_import_preserves_missing_currency_as_incomplete_without_override(client, actors):
     headers = actors["headers"]["officer"]
     response = _upload(client, "/api/incidents/import/preview", headers, _csv_row(), extra={})
     assert response.status_code == 200
-    assert response.json()["invalid_rows"] == 1
-    assert "Currency is missing" in response.json()["issues"][0]["message"]
+    assert response.json()["incomplete_rows"] == 1
+    assert response.json()["rejected_rows"] == 0
 
 
 def test_xlsx_import_accepts_excel_dates_and_validates_saved_net_loss(client, actors):
@@ -120,3 +126,105 @@ def test_xlsx_import_accepts_excel_dates_and_validates_saved_net_loss(client, ac
     assert response.status_code == 200, response.text
     assert response.json()["valid_rows"] == 1
     assert response.json()["rows"][0]["detection_date"] == "2020-04-15"
+
+
+def test_partial_import_commits_valid_rows_and_returns_row_level_rejections(client, actors, db):
+    headers = actors["headers"]["officer"]
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(HEADERS)
+    writer.writerow(["LEGACY-MIXED-001", "2020-04-15", "Branch", "Card Linkage Change", "", "High",
+                     "SYNTHETIC valid row", "100", "25", "75", "", "Closed", "Synthetic Registrar"])
+    writer.writerow(["LEGACY-MIXED-002", "not-a-date", "Branch", "Card Linkage Change", "", "High",
+                     "SYNTHETIC invalid row", "100", "25", "75", "", "Closed", "Synthetic Registrar"])
+    response = _upload(client, "/api/incidents/import", headers, output.getvalue().encode(), extra={
+        "currency_override": "ETB", "accept_ignored_columns": "false",
+    })
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert (result["imported_count"], result["complete_count"], result["incomplete_count"], result["rejected_count"]) == (1, 1, 0, 1)
+    assert result["rows"][0]["outcome"] == "complete"
+    assert result["rows"][1]["outcome"] == "rejected"
+    assert any("Detection Date" in reason for reason in result["rows"][1]["reasons"])
+    assert db.scalar(select(func.count(Incident.id))) == 1
+
+
+def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_bypass(client, actors, db):
+    headers = actors["headers"]["officer"]
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(HEADERS)
+    writer.writerow(["LEGACY-INCOMPLETE-001", "", "", "", "", "", "", "", "", "", "", "", "Synthetic Source Registrar"])
+    content = output.getvalue().encode()
+    preview = _upload(client, "/api/incidents/import/preview", headers, content, extra={})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["incomplete_rows"] == 1
+    assert preview.json()["rejected_rows"] == 0
+
+    response = _upload(client, "/api/incidents/import", headers, content, extra={
+        "currency_override": "", "accept_ignored_columns": "false",
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["incomplete_count"] == 1
+    incident = db.scalar(select(Incident).where(Incident.incident_ref == "LEGACY-INCOMPLETE-001"))
+    assert incident is not None
+    assert incident.incident_date is None and incident.date_detected is None
+    assert incident.fraud_type_id is None and incident.status_id is None
+    assert incident.brief_description is None and incident.branch_id is None and incident.external_reference is None
+    assert db.scalar(select(func.count(IncidentStatusHistory.id)).where(IncidentStatusHistory.incident_id == incident.id)) == 0
+    detail = client.get(f"/api/incidents/{incident.id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["imported_from_excel"] is True
+    assert detail.json()["import_source_row"] == 2
+    assert "financial_loss" in detail.json()["import_missing_fields"]
+    imported_event = db.scalar(select(AuditLog).where(AuditLog.action == "INCIDENT_IMPORTED"))
+    assert imported_event.user_id == actors["users"]["officer"].id
+    assert imported_event.new_value["source_row"] == 2
+    assert len(imported_event.new_value["source_file_sha256"]) == 64
+    assert imported_event.new_value["batch_id"]
+    assert imported_event.new_value["outcome"] == "incomplete"
+
+    submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
+    assert submitted.status_code == 422
+    assert "Only a draft" in submitted.json()["detail"]
+
+    category = db.scalar(select(FraudType).where(FraudType.name == "Card Linkage Change"))
+    patch = client.patch(f"/api/incidents/{incident.id}", headers=headers, json={
+        "date_detected": "2020-04-15", "fraud_category_id": str(category.id), "severity": "High",
+        "brief_description": "Completed synthetic historical incident", "amount_involved": "0.00",
+        "financial_loss": "100.00", "amount_recovered": "25.00", "currency": "ETB",
+    })
+    assert patch.status_code == 200, patch.text
+    assert patch.json()["date_detected"] == "2020-04-15"
+    assert patch.json()["financial_loss"] == "100.00"
+    assert db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id)).currency == "ETB"
+    assert db.scalar(select(func.count(AuditLog.id)).where(
+        AuditLog.action == "INCIDENT_UPDATED", AuditLog.record_ref == incident.incident_ref,
+    )) == 1
+
+    submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
+    assert submitted.status_code == 422
+    assert "Only a draft" in submitted.json()["detail"]
+
+    draft = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Draft"))
+    assigned = client.post(f"/api/incidents/{incident.id}/status", headers=actors["headers"]["manager"], json={
+        "status_id": str(draft.id), "reason": "Synthetic test: place imported record into EFM draft workflow",
+    })
+    assert assigned.status_code == 200, assigned.text
+    submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
+    assert submitted.status_code == 200, submitted.text
+
+
+def test_duplicate_source_record_is_rejected_without_overwriting_existing_record(client, actors, db):
+    headers = actors["headers"]["officer"]
+    first = _upload(client, "/api/incidents/import", headers, _csv_row(), extra={
+        "currency_override": "ETB", "accept_ignored_columns": "false",
+    })
+    assert first.status_code == 201
+    before = db.scalar(select(Incident).where(Incident.incident_ref == "LEGACY-2020-001"))
+    old_description = before.brief_description
+    duplicate = _upload(client, "/api/incidents/import", headers, _csv_row(incident_id="LEGACY-2020-001", net_loss="75.00"))
+    assert duplicate.status_code == 201
+    assert duplicate.json()["rejected_count"] == 1
+    assert db.scalar(select(func.count(Incident.id))) == 1
+    assert db.scalar(select(Incident).where(Incident.incident_ref == "LEGACY-2020-001")).brief_description == old_description

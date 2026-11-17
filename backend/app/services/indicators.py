@@ -145,7 +145,7 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
     incidents = list(db.execute(select(Incident.id, Incident.incident_ref, func.coalesce(Incident.date_detected, Incident.incident_date))
         .where(Incident.id.in_(incident_ids)).order_by(Incident.incident_ref))) if incident_ids else []
     dates = [row[2] for row in incidents]
-    financial = db.execute(select(FinancialImpact.currency, func.sum(FinancialImpact.total_exposure))
+    financial = db.execute(select(FinancialImpact.currency, func.sum(FinancialImpact.total_exposure).filter(FinancialImpact.currency.is_not(None)))
         .where(FinancialImpact.incident_id.in_(incident_ids)).group_by(FinancialImpact.currency)
         .order_by(FinancialImpact.currency)).all() if incident_ids else []
     entities = db.scalars(select(Entity).where(Entity.id.in_(entity_ids)).order_by(Entity.entity_ref)).all() if include_entities and entity_ids else []
@@ -181,7 +181,7 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
         victim_profiles=[{"id": str(victim_id), "victim_ref": ref} for victim_id, ref in victim_profiles],
         related_indicators=[{"id": x.id, "indicator_type": x.indicator_type,
              "value": decrypt_field(x.value_encrypted) if reveal else "[restricted]"} for x in related],
-        financial_exposure_by_currency=[{"currency": currency, "total_exposure": format(amount or 0, ".2f")} for currency, amount in financial])
+        financial_exposure_by_currency=[{"currency": currency, "total_exposure": format(amount, ".2f") if amount is not None else None} for currency, amount in financial])
 
 
 def get_indicator(db: Session, indicator_id: uuid.UUID, *, reveal: bool, include_entities: bool,

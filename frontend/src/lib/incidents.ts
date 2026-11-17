@@ -16,20 +16,26 @@ export interface IncidentListItem {
   id: string;
   incident_ref: string;
   registered_by_user_id: string;
-  date_detected: string;
+  date_detected: string | null;
   channel: string | null;
-  fraud_category: string;
+  fraud_category: string | null;
   fraud_type: string | null;
   severity: Severity | null;
-  brief_description: string;
-  financial_loss: string;
-  amount_recovered: string;
-  net_loss: string;
-  currency: string;
-  status: string;
+  brief_description: string | null;
+  financial_loss: string | null;
+  amount_recovered: string | null;
+  net_loss: string | null;
+  currency: string | null;
+  status: string | null;
   registered_by: string;
   responsible_branch: string | null;
   branch_id?: string | null;
+  imported_from_excel: boolean;
+  import_batch_id: string | null;
+  import_source_row: number | null;
+  import_missing_fields: string[];
+  import_outcome: string | null;
+  imported_source_status: string | null;
 }
 
 export interface StatusHistoryItem {
@@ -80,13 +86,13 @@ export interface RelatedHistoricalIncident {
 export interface IncidentDetail extends IncidentListItem {
   view_scope: "full" | "oversight";
   historical_excel_registrar: string | null;
-  fraud_category_id: string;
+  fraud_category_id: string | null;
   fraud_type_id: string | null;
-  incident_date: string;
+  incident_date: string | null;
   date_reported: string | null;
   detailed_description: string | null;
   control_gap_identified: string | null;
-  amount_involved: string;
+  amount_involved: string | null;
   detection_method: string | null;
   incident_location: string | null;
   external_reference: string | null;

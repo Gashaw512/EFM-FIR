@@ -5,12 +5,13 @@ from pydantic import BaseModel
 
 
 class CurrencyTotals(BaseModel):
-    currency: str
-    total_financial_exposure: str
-    financial_loss: str
-    amount_recovered: str
-    outstanding_loss: str
-    recovery_rate: str
+    currency: str | None
+    total_financial_exposure: str | None
+    financial_loss: str | None
+    amount_recovered: str | None
+    outstanding_loss: str | None
+    recovery_rate: str | None
+    incomplete_amount_records: int = 0
 
 
 class DashboardSummary(BaseModel):
@@ -52,25 +53,25 @@ class DashboardCharts(BaseModel):
 
 class MonthlyFinancialPoint(BaseModel):
     month: str
-    currency: str
-    financial_loss: str
+    currency: str | None
+    financial_loss: str | None
 
 
 class MonthlyRecoveryPoint(BaseModel):
     month: str
-    currency: str
-    amount_recovered: str
+    currency: str | None
+    amount_recovered: str | None
 
 
 class RecentIncident(BaseModel):
     id: uuid.UUID
     incident_ref: str
-    date_detected: date
-    fraud_type: str
-    brief_description: str
-    financial_loss: str
+    date_detected: date | None
+    fraud_type: str | None
+    brief_description: str | None
+    financial_loss: str | None
     currency: str | None
-    status: str
+    status: str | None
     registered_by: str
 
 

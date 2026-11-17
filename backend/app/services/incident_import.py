@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import re
+import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -16,7 +18,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import FraudSubtype, FraudType, Incident, IncidentStatus
+from app.models import Branch, FraudSubtype, FraudType, Incident, IncidentStatus
 from app.schemas.incident_import import ImportIssue, ImportRowPreview, IncidentImportPreview
 
 MAX_IMPORT_ROWS = 5000
@@ -24,6 +26,15 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_PREVIEW_ROWS = 25
 SEVERITIES = {"low": "Low", "medium": "Medium", "high": "High", "critical": "Critical"}
 CENT = Decimal("0.01")
+_EXCEL_FIELDS = {
+    "incident_ref", "date_detected", "channel", "category", "fraud_type", "severity",
+    "brief_description", "financial_loss", "amount_recovered", "net_loss", "control_gap",
+    "status", "historical_registrar",
+}
+_SUBMISSION_FIELDS = {
+    "date_detected", "category", "severity", "brief_description", "financial_loss",
+    "amount_recovered", "currency", "status",
+}
 
 _HEADER_NAMES = {
     "incidentid": "incident_ref",
@@ -44,11 +55,11 @@ _HEADER_NAMES = {
     "incidentregisteredby": "historical_registrar",
     "registeredby": "historical_registrar",
     "currency": "currency",
-}
-_REQUIRED_COLUMNS = {
-    "incident_ref", "date_detected", "channel", "category", "fraud_type", "severity",
-    "brief_description", "financial_loss", "amount_recovered", "net_loss", "control_gap",
-    "status", "historical_registrar",
+    "responsiblebranch": "branch",
+    "branch": "branch",
+    "efmalidclari5": "external_reference",
+    "efmalertidclari5": "external_reference",
+    "clari5alertid": "external_reference",
 }
 
 
@@ -59,7 +70,9 @@ class ImportFileError(ValueError):
 @dataclass
 class ImportAnalysis:
     preview: IncidentImportPreview
-    valid_rows: list[dict[str, Any]]
+    importable_rows: list[dict[str, Any]]
+    row_results: list[ImportRowPreview]
+    content_hash: str
 
 
 def _key(value: Any) -> str:
@@ -126,7 +139,9 @@ def _decimal(value: Any, label: str) -> Decimal:
     return amount
 
 
-def _date(value: Any) -> date:
+def _date(value: Any) -> date | None:
+    if value is None or str(value).strip() == "":
+        return None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -165,12 +180,10 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
             duplicates.append(_text(header))
         indexes[field] = index
 
-    missing = sorted(_REQUIRED_COLUMNS - set(indexes))
     if duplicates:
         raise ImportFileError("Duplicate column headings are not allowed: " + ", ".join(duplicates))
-    if missing:
-        labels = ", ".join(name.replace("_", " ").title() for name in missing)
-        raise ImportFileError("Required columns are missing: " + labels)
+    if not indexes:
+        raise ImportFileError("The workbook does not contain any recognized incident columns.")
 
     source_rows = []
     for row_number, cells in enumerate(matrix[1:], start=2):
@@ -186,17 +199,21 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
     if override and not re.fullmatch(r"[A-Z]{3}", override):
         raise ImportFileError("Currency override must be a three-letter currency code.")
 
-    categories = {item.name.casefold(): item for item in db.scalars(select(FraudType).where(FraudType.is_active.is_(True)))}
-    subtypes = list(db.scalars(select(FraudSubtype).where(FraudSubtype.is_active.is_(True))))
+    categories = {item.name.casefold(): item for item in db.scalars(select(FraudType))}
+    subtypes = list(db.scalars(select(FraudSubtype)))
     subtype_map = {(item.fraud_type_id, item.name.casefold()): item for item in subtypes}
-    statuses = {item.name.casefold(): item for item in db.scalars(select(IncidentStatus).where(IncidentStatus.is_active.is_(True)))}
+    statuses = {item.name.casefold(): item for item in db.scalars(select(IncidentStatus))}
+    branches = {item.name.casefold(): item for item in db.scalars(select(Branch))}
     references = [_text(values.get("incident_ref")) for _, values in source_rows]
+    references = [reference for reference in references if reference]
     existing = set(db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.in_(references)))) if references else set()
 
     issues: list[ImportIssue] = []
-    valid_rows: list[dict[str, Any]] = []
+    importable_rows: list[dict[str, Any]] = []
     sample_rows: list[ImportRowPreview] = []
+    row_results: list[ImportRowPreview] = []
     seen_refs: set[str] = set()
+    digest = hashlib.sha256(content).hexdigest()
 
     def issue(row_number: int, incident_ref: str, message: str) -> None:
         issues.append(ImportIssue(row=row_number, incident_id=incident_ref or None, message=message))
@@ -204,14 +221,13 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
     for row_number, values in source_rows:
         incident_ref = _text(values.get("incident_ref"))
         row_errors: list[str] = []
-        normalized: dict[str, Any] = {"incident_ref": incident_ref}
-        if not incident_ref:
-            row_errors.append("Incident ID is required")
-        elif len(incident_ref) > 60:
+        normalized: dict[str, Any] = {"incident_ref": incident_ref or None, "source_row": row_number}
+        if incident_ref and len(incident_ref) > 60:
             row_errors.append("Incident ID cannot exceed 60 characters")
-        elif incident_ref in existing or incident_ref in seen_refs:
+        elif incident_ref and (incident_ref in existing or incident_ref in seen_refs):
             row_errors.append("Incident ID already exists in the registry or this workbook")
-        seen_refs.add(incident_ref)
+        if incident_ref:
+            seen_refs.add(incident_ref)
 
         try:
             normalized["date_detected"] = _date(values.get("date_detected"))
@@ -224,14 +240,14 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
         normalized["channel"] = channel
 
         category_name = _text(values.get("category"))
-        category = categories.get(category_name.casefold())
-        if not category:
-            row_errors.append("Fraud Category must match an active reference value")
+        category = categories.get(category_name.casefold()) if category_name else None
+        if category_name and not category:
+            row_errors.append("Fraud Category must match an existing reference value")
         normalized["category"] = category
 
         type_name = _text(values.get("fraud_type"))
         subtype = subtype_map.get((category.id, type_name.casefold())) if category and type_name else None
-        if type_name and not subtype:
+        if type_name and (not category or not subtype):
             row_errors.append("Fraud Type must match an active type under the selected Fraud Category")
         normalized["subtype"] = subtype
 
@@ -242,9 +258,9 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
         normalized["severity"] = severity
 
         description = _text(values.get("brief_description"))
-        if not description or len(description) > 500:
-            row_errors.append("Incident Brief Description is required and must not exceed 500 characters")
-        normalized["brief_description"] = description
+        if len(description) > 500:
+            row_errors.append("Incident Brief Description cannot exceed 500 characters")
+        normalized["brief_description"] = description or None
 
         control_gap = _text(values.get("control_gap")) or None
         normalized["control_gap"] = control_gap
@@ -254,56 +270,105 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
             row_errors.append("Incident Registered By cannot exceed 150 characters")
         normalized["historical_registrar"] = historical_registrar
 
-        try:
-            loss = _decimal(values.get("financial_loss"), "Financial Loss")
-            recovered = _decimal(values.get("amount_recovered"), "Amount Recovered")
-            net_loss = _decimal(values.get("net_loss"), "Net Loss")
-            if recovered > loss:
-                row_errors.append("Amount Recovered cannot exceed Financial Loss")
-            calculated_net = loss - recovered
-            if net_loss != calculated_net:
+        amounts: dict[str, Decimal | None] = {}
+        for key, label in (("financial_loss", "Financial Loss"), ("amount_recovered", "Amount Recovered"), ("net_loss", "Net Loss")):
+            raw = values.get(key)
+            if raw is None or str(raw).strip() == "":
+                amounts[key] = None
+            else:
+                try:
+                    amounts[key] = _decimal(raw, label)
+                except ValueError as exc:
+                    row_errors.append(str(exc))
+        loss, recovered, source_net = amounts["financial_loss"], amounts["amount_recovered"], amounts["net_loss"]
+        calculated_net = loss - recovered if loss is not None and recovered is not None else None
+        if loss is not None and recovered is not None and recovered > loss:
+            row_errors.append("Amount Recovered cannot exceed Financial Loss")
+        if source_net is not None:
+            if calculated_net is None:
+                row_errors.append("Net Loss cannot be verified unless Financial Loss and Amount Recovered are both present")
+            elif source_net != calculated_net:
                 row_errors.append("Net Loss does not match Financial Loss minus Amount Recovered")
-            normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
-        except ValueError as exc:
-            row_errors.append(str(exc))
+        normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
 
         currency = _text(values.get("currency")).upper() or override
-        if not currency:
-            row_errors.append("Currency is missing; add a Currency column or enter a one-currency override")
-        elif not re.fullmatch(r"[A-Z]{3}", currency):
+        if currency and not re.fullmatch(r"[A-Z]{3}", currency):
             row_errors.append("Currency must be a three-letter code")
         normalized["currency"] = currency
 
+        branch_name = _text(values.get("branch"))
+        branch = branches.get(branch_name.casefold()) if branch_name else None
+        if branch_name and not branch:
+            row_errors.append("Responsible Branch must match an existing reference value")
+        normalized["branch"] = branch
+
+        external_reference = _text(values.get("external_reference")) or None
+        if external_reference and len(external_reference) > 100:
+            row_errors.append("EFM Alert ID (Clari5) cannot exceed 100 characters")
+        normalized["external_reference"] = external_reference
+
         status_name = _text(values.get("status"))
         status_row = statuses.get(status_name.casefold())
-        if not status_row:
-            row_errors.append("Incident Status must match an active reference value")
+        if status_name and not status_row:
+            row_errors.append("Incident Status must match an existing reference value")
         normalized["status"] = status_row
 
+        if not incident_ref and not (category and category.is_active and category.code):
+            row_errors.append("Incident ID is blank and no active fraud category with an approved ID code is available")
+
+        source_fields_present = set(indexes)
+        tracked_source_fields = _EXCEL_FIELDS | (source_fields_present & {"branch", "external_reference", "currency"})
+        if "currency" in source_fields_present or loss is not None or recovered is not None:
+            tracked_source_fields.add("currency")
+        missing_fields = [field for field in tracked_source_fields
+                          if values.get(field) is None or str(values.get(field)).strip() == ""]
+        unresolved_fields = [field for field in _SUBMISSION_FIELDS
+                             if (field == "currency" and not currency)
+                             or (field != "currency" and (values.get(field) is None or str(values.get(field)).strip() == ""))]
+        normalized["missing_fields"] = sorted(set(missing_fields))
+        normalized["unresolved_fields"] = sorted(unresolved_fields)
+        normalized["source_fields"] = sorted(indexes)
+        normalized["content_hash"] = digest
+        normalized["row_key"] = uuid.uuid5(uuid.NAMESPACE_URL, f"efm-fir-import:{digest}:{row_number}")
+        prior_import = db.scalar(select(Incident).where(Incident.registration_request_id == normalized["row_key"]))
+        if prior_import:
+            row_errors.append(f"This exact source row was already imported as {prior_import.incident_ref}")
+
+        outcome = "rejected" if row_errors else "incomplete" if normalized["unresolved_fields"] else "complete"
+        normalized["outcome"] = outcome
         if row_errors:
             for message in row_errors:
                 issue(row_number, incident_ref, message)
         else:
-            valid_rows.append(normalized)
+            importable_rows.append(normalized)
 
-        if len(sample_rows) < MAX_PREVIEW_ROWS:
-            sample_rows.append(ImportRowPreview(
-                row=row_number, incident_id=incident_ref or None,
+        result_row = ImportRowPreview(
+                row=row_number, incident_id=incident_ref or (prior_import.incident_ref if prior_import else None),
                 detection_date=normalized.get("date_detected"),
                 fraud_category=category_name or None, fraud_type=type_name or None,
-                severity=severity, financial_loss=str(normalized["financial_loss"]) if "financial_loss" in normalized else None,
-                amount_recovered=str(normalized["amount_recovered"]) if "amount_recovered" in normalized else None,
-                net_loss=str(normalized["net_loss"]) if "net_loss" in normalized else None,
-                currency=currency, status=status_name or None,
-            ))
+                severity=severity,
+                financial_loss=str(normalized["financial_loss"]) if normalized.get("financial_loss") is not None else None,
+                amount_recovered=str(normalized["amount_recovered"]) if normalized.get("amount_recovered") is not None else None,
+                net_loss=str(normalized["net_loss"]) if normalized.get("net_loss") is not None else None,
+                currency=currency, status=status_name or None, outcome=outcome, reasons=row_errors,
+                missing_fields=normalized["missing_fields"],
+            )
+        row_results.append(result_row)
+        if len(sample_rows) < MAX_PREVIEW_ROWS:
+            sample_rows.append(result_row)
 
     total = len(source_rows)
-    invalid = total - len(valid_rows)
+    rejected = total - len(importable_rows)
+    incomplete = sum(1 for row in importable_rows if row["unresolved_fields"])
+    complete = len(importable_rows) - incomplete
     return ImportAnalysis(
         preview=IncidentImportPreview(
-            total_rows=total, valid_rows=len(valid_rows), invalid_rows=invalid,
+            total_rows=total, complete_rows=complete, incomplete_rows=incomplete, rejected_rows=rejected,
+            valid_rows=len(importable_rows), invalid_rows=rejected,
             currency_override=override, ignored_columns=ignored_columns,
             rows=sample_rows, issues=issues[:500],
         ),
-        valid_rows=valid_rows,
+        importable_rows=importable_rows,
+        row_results=row_results,
+        content_hash=digest,
     )

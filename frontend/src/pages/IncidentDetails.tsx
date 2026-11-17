@@ -37,11 +37,11 @@ type EditValues = {
 
 function initialEdit(item: IncidentDetail): EditValues {
   return {
-    date_detected: item.date_detected, channel: item.channel ?? "", fraud_category_id: item.fraud_category_id, fraud_type_id: item.fraud_type_id ?? "",
+    date_detected: item.date_detected ?? "", channel: item.channel ?? "", fraud_category_id: item.fraud_category_id ?? "", fraud_type_id: item.fraud_type_id ?? "",
     branch_id: item.branch_id ?? "", external_reference: item.external_reference ?? "",
-    severity: item.severity ?? "", brief_description: item.brief_description, detailed_description: item.detailed_description ?? "",
-    control_gap_identified: item.control_gap_identified ?? "", financial_loss: item.financial_loss,
-    amount_involved: item.amount_involved, amount_recovered: item.amount_recovered, currency: item.currency,
+    severity: item.severity ?? "", brief_description: item.brief_description ?? "", detailed_description: item.detailed_description ?? "",
+    control_gap_identified: item.control_gap_identified ?? "", financial_loss: item.financial_loss ?? "",
+    amount_involved: item.amount_involved ?? "", amount_recovered: item.amount_recovered ?? "", currency: item.currency ?? "",
   };
 }
 
@@ -68,6 +68,8 @@ export default function IncidentDetails() {
   const [indicatorLinkMessage, setIndicatorLinkMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const incident = query.data;
+  const importedValue = (field: string, value: string | null | undefined) => value ?? (incident?.imported_from_excel && incident.import_missing_fields.includes(field) ? "Imported with no value" : "Not recorded");
+  const financialValue = (field: string, value: string | null) => value === null ? importedValue(field, value) : `${incident?.currency ?? "Currency not recorded"} ${moneyText(value)}`;
   const auditEvents = useQuery({
     queryKey: ["incident-audit", incidentId, incident?.incident_ref],
     enabled: Boolean(incident && can("audit.view")),
@@ -94,12 +96,12 @@ export default function IncidentDetails() {
   };
   const update = useMutation({
     mutationFn: async (values: EditValues) => api.patch(`/incidents/${incidentId}`, {
-      date_detected: values.date_detected, channel: values.channel, fraud_category_id: values.fraud_category_id,
-      fraud_type_id: values.fraud_type_id, severity: values.severity, brief_description: values.brief_description,
+      date_detected: values.date_detected || null, channel: values.channel || null, fraud_category_id: values.fraud_category_id || null,
+      fraud_type_id: values.fraud_type_id || null, severity: values.severity || null, brief_description: values.brief_description || null,
       branch_id: values.branch_id || null, external_reference: values.external_reference || null,
       detailed_description: values.detailed_description || null, control_gap_identified: values.control_gap_identified || null,
-      amount_involved: values.amount_involved || "0.00", financial_loss: values.financial_loss,
-      amount_recovered: values.amount_recovered, currency: values.currency,
+      amount_involved: values.amount_involved || null, financial_loss: values.financial_loss || null,
+      amount_recovered: values.amount_recovered || null, currency: values.currency || null,
     }),
     onSuccess: () => { setEditing(false); setError(null); invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
@@ -196,7 +198,7 @@ export default function IncidentDetails() {
       </nav>
       <section id="incident-information" className="scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="flex items-center gap-3"><StatusBadge status={incident.status} />
+          <div className="flex items-center gap-3"><StatusBadge status={incident.status ?? "Incomplete import"} />
             <span className={`rounded px-2 py-1 text-xs font-semibold ${incident.is_confirmed_fraud ? "bg-success/10 text-success" : "bg-surface-alt text-ink-muted"}`}>
               {incident.is_confirmed_fraud ? "Confirmed by review" : "Not confirmed"}
             </span>
@@ -206,25 +208,28 @@ export default function IncidentDetails() {
             {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
           </div>
         </div>
+        {incident.imported_from_excel && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">Imported from Excel{incident.import_source_row ? ` · source row ${incident.import_source_row}` : ""}{incident.import_batch_id ? ` · batch ${incident.import_batch_id}` : ""}. The authenticated importer is shown as Registered by; the original source registrar is separate. Missing source text is shown as “Imported with no value.”</p>}
+        {incident.imported_from_excel && incident.import_missing_fields.length > 0 && <p className="border-b border-warning/20 bg-warning/5 px-5 py-3 text-sm text-warning">Incomplete historical record. Missing source fields: {incident.import_missing_fields.map((field) => field.replace(/_/g, " ")).join(", ")}.</p>}
+        {incident.imported_from_excel && incident.import_outcome === "incomplete" && incident.imported_source_status && <p className="border-b border-line px-5 py-3 text-sm text-ink-muted">Status recorded in the source workbook: {incident.imported_source_status}. It is retained as source history and was not applied to the EFM-FIR workflow because this imported record is incomplete.</p>}
         {incident.status === "Draft" && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">This draft has not been submitted. The registering user can submit it when the required information is ready.</p>}
 
         {editing && form ? (
           <form className="space-y-5 p-5" onSubmit={(event) => { event.preventDefault(); if (form) update.mutate(form); }}>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {editField("Detection date", "date_detected", <input id="edit-date_detected" type="date" required value={form.date_detected} onChange={setValue("date_detected")} className={inputClass} />, true)}
+              {editField("Detection date", "date_detected", <input id="edit-date_detected" type="date" value={form.date_detected} onChange={setValue("date_detected")} className={inputClass} />)}
               {editField("Channel", "channel", <input id="edit-channel" maxLength={100} value={form.channel} onChange={setValue("channel")} className={inputClass} />)}
-              {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" required value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value, fraud_type_id: "" }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>, true)}
+              {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value, fraud_type_id: "" }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Fraud type", "fraud_type_id", <select id="edit-fraud_type_id" value={form.fraud_type_id} onChange={setValue("fraud_type_id")} className={inputClass}><option value="">{types.data?.length ? "Select type (optional)" : "No types configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Responsible branch (optional)", "branch_id", <select id="edit-branch_id" value={form.branch_id} onChange={setValue("branch_id")} className={inputClass}><option value="">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
-              {editField("Severity", "severity", <select id="edit-severity" required value={form.severity} onChange={setValue("severity")} className={inputClass}><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>, true)}
-              {editField("Currency", "currency", <input id="edit-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.currency} onChange={setValue("currency")} className={inputClass} />)}
+              {editField("Severity", "severity", <select id="edit-severity" value={form.severity} onChange={setValue("severity")} className={inputClass}><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>)}
+              {editField("Currency", "currency", <input id="edit-currency" minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.currency} onChange={setValue("currency")} className={inputClass} />)}
             </div>
-            {editField("Brief description", "brief_description", <textarea id="edit-brief_description" required maxLength={500} rows={3} value={form.brief_description} onChange={setValue("brief_description")} className={inputClass} />, true)}
+            {editField("Brief description", "brief_description", <textarea id="edit-brief_description" maxLength={500} rows={3} value={form.brief_description} onChange={setValue("brief_description")} className={inputClass} />)}
             {editField("Additional incident details (optional)", "detailed_description", <textarea id="edit-detailed_description" maxLength={50000} rows={4} value={form.detailed_description} onChange={setValue("detailed_description")} className={inputClass} />)}
             <div className="grid gap-4 sm:grid-cols-2">
               {editField("Amount involved (optional)", "amount_involved", <input id="edit-amount_involved" type="number" min="0" step="0.01" value={form.amount_involved} onChange={setValue("amount_involved")} className={inputClass} />)}
-              {editField("Financial loss", "financial_loss", <input id="edit-financial_loss" type="number" min="0" step="0.01" required value={form.financial_loss} onChange={setValue("financial_loss")} className={inputClass} />)}
-              {editField("Amount recovered", "amount_recovered", <input id="edit-amount_recovered" type="number" min="0" step="0.01" required value={form.amount_recovered} onChange={setValue("amount_recovered")} className={inputClass} />)}
+              {editField("Financial loss", "financial_loss", <input id="edit-financial_loss" type="number" min="0" step="0.01" value={form.financial_loss} onChange={setValue("financial_loss")} className={inputClass} />)}
+              {editField("Amount recovered", "amount_recovered", <input id="edit-amount_recovered" type="number" min="0" step="0.01" value={form.amount_recovered} onChange={setValue("amount_recovered")} className={inputClass} />)}
             </div>
             {editField("Control gap identified", "control_gap_identified", <textarea id="edit-control_gap_identified" maxLength={10000} rows={3} value={form.control_gap_identified} onChange={setValue("control_gap_identified")} className={inputClass} />)}
             {editField("EFM Alert ID (Clari5)", "external_reference", <input id="edit-external_reference" maxLength={100} value={form.external_reference} onChange={setValue("external_reference")} className={inputClass} />)}
@@ -232,24 +237,24 @@ export default function IncidentDetails() {
           </form>
         ) : (
           <dl className="grid gap-x-6 gap-y-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
-            <Detail label="Detection date" value={dateText(incident.date_detected)} />
-            <Detail label="Channel" value={incident.channel} />
-            <Detail label="Fraud category" value={incident.fraud_category} />
-            <Detail label="Fraud type" value={incident.fraud_type} />
-            <Detail label="Severity" value={incident.severity} />
-            <Detail label="Incident date" value={dateText(incident.incident_date)} />
-            <Detail label="Incident status" value={incident.status} />
+            <Detail label="Detection date" value={incident.date_detected ? dateText(incident.date_detected) : importedValue("date_detected", null)} />
+            <Detail label="Channel" value={importedValue("channel", incident.channel)} />
+            <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
+            <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
+            <Detail label="Severity" value={importedValue("severity", incident.severity)} />
+            <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />
+            <Detail label="Incident status" value={importedValue("status", incident.status)} />
             <Detail label="Registered by" value={incident.registered_by} />
-            {fullView && incident.historical_excel_registrar && <Detail label="Original Excel registered by" value={incident.historical_excel_registrar} />}
+            {fullView && incident.imported_from_excel && (incident.historical_excel_registrar || incident.import_missing_fields.includes("historical_registrar")) && <Detail label="Original Excel registered by" value={importedValue("historical_registrar", incident.historical_excel_registrar)} />}
             <Detail label="Assigned officer" value={incident.assigned_officer} />
-            <div className="sm:col-span-2 lg:col-span-3"><Detail label="Brief description" value={incident.brief_description} /></div>
+            <div className="sm:col-span-2 lg:col-span-3"><Detail label="Brief description" value={importedValue("brief_description", incident.brief_description)} /></div>
             {fullView && <>
-              <div className="sm:col-span-2 lg:col-span-3"><Detail label="Control gap identified" value={incident.control_gap_identified} /></div>
+              <div className="sm:col-span-2 lg:col-span-3"><Detail label="Control gap identified" value={importedValue("control_gap", incident.control_gap_identified)} /></div>
               <div className="sm:col-span-2 lg:col-span-3"><Detail label="Detailed description" value={incident.detailed_description} /></div>
               <Detail label="Detection method" value={incident.detection_method} />
               <Detail label="Incident location" value={incident.incident_location} />
-              <Detail label="EFM Alert ID (Clari5)" value={incident.external_reference} />
-              <Detail label="Responsible branch" value={incident.responsible_branch ?? "Not specified"} />
+              <Detail label="EFM Alert ID (Clari5)" value={importedValue("external_reference", incident.external_reference)} />
+              <Detail label="Responsible branch" value={incident.responsible_branch ?? (incident.imported_from_excel && incident.import_missing_fields.includes("branch") ? "Imported with no value" : "Not specified")} />
               <Detail label="Transaction reference" value={incident.transaction_reference} />
               <Detail label="Investigation status" value={incident.investigation_status} />
             </>}
@@ -261,11 +266,11 @@ export default function IncidentDetails() {
       <section id="financial-information" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white p-5">
         <h2 className="mb-4 text-sm font-semibold text-ink-strong">Financial information</h2>
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Detail label="Currency" value={incident.currency} />
-          <Detail label="Amount involved" value={`${incident.currency} ${moneyText(incident.amount_involved)}`} />
-          <Detail label="Financial loss" value={`${incident.currency} ${moneyText(incident.financial_loss)}`} />
-          <Detail label="Amount recovered" value={`${incident.currency} ${moneyText(incident.amount_recovered)}`} />
-          <Detail label="Net loss" value={`${incident.currency} ${moneyText(incident.net_loss)}`} />
+          <Detail label="Currency" value={importedValue("currency", incident.currency)} />
+          <Detail label="Amount involved" value={financialValue("amount_involved", incident.amount_involved)} />
+          <Detail label="Financial loss" value={financialValue("financial_loss", incident.financial_loss)} />
+          <Detail label="Amount recovered" value={financialValue("amount_recovered", incident.amount_recovered)} />
+          <Detail label="Net loss" value={incident.net_loss === null ? "Not available" : financialValue("net_loss", incident.net_loss)} />
         </dl>
       </section>
 
@@ -380,7 +385,7 @@ export default function IncidentDetails() {
             <h2 className="text-sm font-semibold text-ink-strong">Change status</h2>
             <p className="mt-1 text-xs text-ink-muted">Enter a reason for the status change.</p>
             <div className="mt-3 space-y-3">
-              <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => ALLOWED_NEXT_STATUS[incident.status]?.includes(item.name)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+              <select aria-label="New status" value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className={inputClass}><option value="">Select status</option>{statuses.data?.filter((item) => incident.status === null ? item.name === "Draft" : ALLOWED_NEXT_STATUS[incident.status]?.includes(item.name)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
               <textarea aria-label="Status change reason" value={statusReason} onChange={(event) => setStatusReason(event.target.value)} maxLength={1000} placeholder="Reason" className={inputClass} />
               <button type="button" disabled={!nextStatus || !statusReason.trim() || changeStatus.isPending} onClick={() => changeStatus.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">Update status</button>
             </div>

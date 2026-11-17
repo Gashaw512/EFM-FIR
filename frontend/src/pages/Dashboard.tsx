@@ -27,12 +27,13 @@ interface Summary {
   total_linked_victims: number;
   affected_branches: number;
   financial_totals_by_currency: {
-    currency: string;
-    total_financial_exposure: string;
-    financial_loss: string;
-    amount_recovered: string;
-    outstanding_loss: string;
-    recovery_rate: string;
+    currency: string | null;
+    total_financial_exposure: string | null;
+    financial_loss: string | null;
+    amount_recovered: string | null;
+    outstanding_loss: string | null;
+    recovery_rate: string | null;
+    incomplete_amount_records: number;
   }[];
 }
 interface Point {
@@ -48,18 +49,18 @@ interface Charts {
   by_source: Point[];
   by_channel: Point[];
   by_branch: Point[];
-  monthly_financial_loss_by_currency: { month: string; currency: string; financial_loss: string }[];
-  monthly_recovery_by_currency: { month: string; currency: string; amount_recovered: string }[];
+  monthly_financial_loss_by_currency: { month: string; currency: string | null; financial_loss: string | null }[];
+  monthly_recovery_by_currency: { month: string; currency: string | null; amount_recovered: string | null }[];
 }
 interface Recent {
   id: string;
   incident_ref: string;
-  date_detected: string;
-  fraud_type: string;
-  brief_description: string;
-  financial_loss: string;
+  date_detected: string | null;
+  fraud_type: string | null;
+  brief_description: string | null;
+  financial_loss: string | null;
   currency: string | null;
-  status: string;
+  status: string | null;
   registered_by: string;
 }
 interface RecentPage {
@@ -304,12 +305,12 @@ export default function Dashboard() {
             {s.financial_totals_by_currency.length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records match the current filters.</p> : (
               <div className="overflow-x-auto"><table className="w-full min-w-[760px] table-fixed text-sm">
               <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th scope="col" className="w-[14%] px-4 py-3 text-left font-medium">Currency</th>{["Financial loss", "Amount recovered", "Outstanding loss", "Recovery rate"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-right font-medium">{label}</th>)}</tr></thead>
-                <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency} className="border-t border-line even:bg-surface/40">
-                  <th scope="row" className="px-4 py-3 text-left font-semibold text-ink tabular-nums">{row.currency}</th>
-                  <td className="px-4 py-3 text-right tabular-nums">{moneyText(row.financial_loss)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{moneyText(row.amount_recovered)}</td>
-                  <td className="px-4 py-3 text-right font-medium tabular-nums">{moneyText(row.outstanding_loss)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{row.recovery_rate}%</td>
+                <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency ?? "currency-not-recorded"} className="border-t border-line even:bg-surface/40">
+                  <th scope="row" className="px-4 py-3 text-left font-semibold text-ink tabular-nums">{row.currency ?? "Currency not recorded"}</th>
+                  <td className="px-4 py-3 text-right tabular-nums">{row.financial_loss === null ? "Not recorded" : moneyText(row.financial_loss)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{row.amount_recovered === null ? "Not recorded" : moneyText(row.amount_recovered)}</td>
+                  <td className="px-4 py-3 text-right font-medium tabular-nums">{row.outstanding_loss === null ? "Not available" : moneyText(row.outstanding_loss)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{row.recovery_rate === null ? "Not available" : `${row.recovery_rate}%`}</td>
                 </tr>)}</tbody>
               </table></div>
             )}
@@ -333,11 +334,11 @@ export default function Dashboard() {
               </div></Suspense>}
               <section className="overflow-hidden rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly financial loss by currency</h2>
-            {(charts.data?.monthly_financial_loss_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records match the current filters.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Financial loss</th></tr></thead><tbody>{charts.data?.monthly_financial_loss_by_currency.map((r) => <tr key={`${r.month}-${r.currency}`} className="border-t border-line"><td className="px-4 py-2">{monthText(r.month)}</td><td className="px-4 py-2">{r.currency}</td><td className="px-4 py-2 text-right">{moneyText(r.financial_loss)}</td></tr>)}</tbody></table></div>}
+            {(charts.data?.monthly_financial_loss_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records match the current filters.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Financial loss</th></tr></thead><tbody>{charts.data?.monthly_financial_loss_by_currency.map((r) => <tr key={`${r.month}-${r.currency ?? "unknown"}`} className="border-t border-line"><td className="px-4 py-2">{monthText(r.month)}</td><td className="px-4 py-2">{r.currency ?? "Currency not recorded"}</td><td className="px-4 py-2 text-right">{r.financial_loss === null ? "Not recorded" : moneyText(r.financial_loss)}</td></tr>)}</tbody></table></div>}
           </section>
               <section className="overflow-hidden rounded-lg border border-line bg-white">
                 <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly recovery by currency</h2>
-                {(charts.data?.monthly_recovery_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No recovery records match the current filters.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Amount recovered</th></tr></thead><tbody>{charts.data?.monthly_recovery_by_currency.map((row) => <tr key={`${row.month}-${row.currency}`} className="border-t border-line"><td className="px-4 py-2">{monthText(row.month)}</td><td className="px-4 py-2">{row.currency}</td><td className="px-4 py-2 text-right tabular-nums">{moneyText(row.amount_recovered)}</td></tr>)}</tbody></table></div>}
+                {(charts.data?.monthly_recovery_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No recovery records match the current filters.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Amount recovered</th></tr></thead><tbody>{charts.data?.monthly_recovery_by_currency.map((row) => <tr key={`${row.month}-${row.currency ?? "unknown"}`} className="border-t border-line"><td className="px-4 py-2">{monthText(row.month)}</td><td className="px-4 py-2">{row.currency ?? "Currency not recorded"}</td><td className="px-4 py-2 text-right tabular-nums">{row.amount_recovered === null ? "Not recorded" : moneyText(row.amount_recovered)}</td></tr>)}</tbody></table></div>}
               </section>
             </div>
           </details>
@@ -352,7 +353,7 @@ export default function Dashboard() {
               ["Awaiting review or approval", workQueues.data?.awaiting_review ?? []],
               ["Follow-up date reached", workQueues.data?.requiring_follow_up ?? []],
             ] as const).map(([title, items]) => <Card key={title} title={title}>
-              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{dateText(item.date_detected)} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
+              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{dateText(item.date_detected)} · {item.fraud_type ?? "Category not recorded"} · {item.status ?? "Status not recorded"}</div></li>)}</ul>}
             </Card>)}
           </section>
           <p className="px-4 pb-4 text-xs text-ink-muted">Follow-up entries are incidents with a recorded date of today or earlier. EFM-FIR does not currently track whether that follow-up was completed.</p>
@@ -377,10 +378,10 @@ export default function Dashboard() {
                       <tr key={r.id} className="border-t border-line">
                         <td className="whitespace-nowrap px-4 py-2 font-medium text-ink-strong"><Link className="hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand" to={`/incidents/${r.id}`}>{r.incident_ref}</Link></td>
                         <td className="whitespace-nowrap px-4 py-2">{dateText(r.date_detected)}</td>
-                        <td className="px-4 py-2">{r.fraud_type}</td>
-                        <td className="max-w-xs truncate px-4 py-2" title={r.brief_description}>{r.brief_description}</td>
-                        <td className="whitespace-nowrap px-4 py-2 text-right">{r.currency ?? ""} {moneyText(r.financial_loss)}</td>
-                        <td className="px-4 py-2"><StatusBadge status={r.status} /></td>
+                        <td className="px-4 py-2">{r.fraud_type ?? "Not recorded"}</td>
+                        <td className="max-w-xs truncate px-4 py-2" title={r.brief_description ?? undefined}>{r.brief_description ?? "Not recorded"}</td>
+                        <td className="whitespace-nowrap px-4 py-2 text-right">{r.financial_loss === null ? "Not recorded" : `${r.currency ?? ""} ${moneyText(r.financial_loss)}`}</td>
+                        <td className="px-4 py-2">{r.status ? <StatusBadge status={r.status} /> : "Not recorded"}</td>
                         <td className="px-4 py-2">{r.registered_by}</td>
                       </tr>
                     ))}
