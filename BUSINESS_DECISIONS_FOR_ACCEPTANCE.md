@@ -1,0 +1,47 @@
+# EFM-FIR Business Decisions for Acceptance
+
+**Purpose:** obtain explicit records-owner and EFM management decisions before changing sensitive search, relationship history, workflow authority, or historical import behavior. Recommendations below are proposals, not configured policy. No permissions or data rules change until approved.
+
+## Decision 1 — Date meanings
+
+**Question:** What dates should EFM-FIR retain for a historical incident?
+
+**Recommendation:** distinguish (1) date occurred, (2) date detected, and (3) date registered in EFM-FIR. Continue using the existing detection field as-is; use the system creation timestamp for EFM-FIR registration. Add optional occurrence date only after records-owner approval, with explicit exact/approximate/unknown precision. Do not infer occurrence date from detection date or backfill existing records.
+
+**Approval needed:** records owner confirms the definitions, approximate date representation, source for any legacy registration date, and allowed unknown-date handling. Schema proposal is in `DATE_MODEL_RECOMMENDATION.md`.
+
+## Decision 2 — Protected victim-name search
+
+**Question:** May roles with victim search find profiles by customer name, and under what matching behavior?
+
+**Recommendation:** if approved, allow normalized exact name lookup using a keyed HMAC index and existing victim search permissions. Do not use unrestricted substring search or decrypt/scan all victim records per request. Keep results masked according to the existing role permissions and audit sensitive lookups.
+
+**Approval needed:** permitted roles, exact versus prefix behavior, normalization/diacritics policy, audit/retention expectations, and whether the bank authorizes an index backfill. No name-search index or backfill is implemented.
+
+## Decision 3 — Entity and indicator unlinking
+
+**Question:** Who may correct an incorrect association, and how should its history be retained?
+
+**Recommendation:** authorize only an explicitly designated existing role; require a reason; mark the association inactive rather than deleting it; retain creator/remover/time/reason; audit the action; exclude inactive links from current relationship summaries while allowing authorized history review. Never delete the underlying profile or incident.
+
+**Approval needed:** role authority, mandatory reason, any second-person review for confirmed entity links, who can view removed-link history, and retention period. No entity/indicator unlink capability is implemented. Existing victim-link removal remains governed by its separate current permission/API.
+
+## Decision 4 — Record ownership and reviewer authority
+
+**Question:** Who may edit an incident at each status, and which roles may review, reject, close, reopen, or confirm/reverse classification?
+
+**Recommendation:** define separate rules for draft ownership, post-submission corrections, review authority, and final approval. Keep existing backend permission checks in force; do not infer assignment or manager-only approval. Avoid introducing assignment queues unless the business identifies a real ownership need.
+
+**Approval needed:** whether only the registering officer can edit a draft; who may edit submitted/closed records; whether supervisor/manager authority differs; allowed reasons and status transitions; whether final approval requires a second role. No permission grants are proposed in this document.
+
+## Decision 5 — Legacy import rules
+
+**Question:** How should incomplete or inconsistent historical workbook rows be treated?
+
+**Recommendation:** preserve source incident IDs and original values; preview row-level errors; import valid rows transactionally only after a user confirms; never fabricate severity, status, currency, branch, or occurrence dates. Use authenticated importer attribution while retaining source registrar text as historical source data. Detect duplicate IDs without overwriting existing incidents.
+
+**Approval needed:** authoritative workbook/version and column mapping, accepted date formats, currency codes/precision, missing mandatory-field handling, status/severity mapping, duplicate policy, correction workflow, and retained source workbook requirements. Test only with a sanitized workbook in an isolated database.
+
+## Approval record
+
+Record decision owner, approver, date, approved option, conditions, and related change reference for each item. Until recorded, retain current behavior and mark dependent implementation/UAT as pending.

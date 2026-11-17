@@ -143,3 +143,10 @@ For bank deployment, replace these local commands with the reviewed internal rel
 - The automated backend baseline previously reported 70 passing tests; this is historical evidence, not a current Phase 4 test result. Python compilation, TypeScript check, and production build passed in Phase 4; no database was accessed. Current unverified scenarios are recorded in `PHASE_STATUS.md`, `UAT_TEST_PLAN.md`, and `IMPLEMENTATION_CHECKLIST.md`.
 
 Older paragraphs in this document describe earlier project snapshots. Where they conflict with this dated clarification or the current source, verify the exact deployed revision and repeat checks under change control; do not treat historical test counts or migration reads as current deployment evidence.
+
+## Phase 5 business acceptance status
+
+- Historical Intelligence clears stale results when criteria are edited and resets its page position. Python compilation, TypeScript check, and production build passed; browser behavior has not yet been exercised by a UAT user.
+- UAT scenarios are prepared, but no named-role business walkthrough or database-backed test was performed in this phase. No application database was accessed.
+- Five business decisions remain open and are listed with recommended options in `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md`. Production use remains blocked on those decisions where applicable, successful role-based UAT, database test evidence, and the security/operations approvals above.
+- The source-only module usability findings and recommended follow-up are recorded in `PHASE_5_BUSINESS_REVIEW.md`; they do not substitute for officer/supervisor/manager acceptance.

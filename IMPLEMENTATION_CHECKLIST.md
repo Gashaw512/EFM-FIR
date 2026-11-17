@@ -67,6 +67,18 @@ This checklist tracks source-verified improvements for the existing incident-cen
 - [ ] Complete browser UAT; no browser automation is configured.
 - [ ] Run database-backed report/RBAC regression suite against an explicitly verified isolated PostgreSQL test database. Database access was prohibited for this phase.
 
+## Phase G — Operational excellence and business acceptance
+
+- [x] Historical Intelligence clears previous results and resets pagination when search criteria or record type changes, preventing stale results from being mistaken for the new query.
+- [x] Prepare synthetic officer/supervisor/manager/administrator/read-only UAT scenarios without inserting test data into any database.
+- [x] Prepare concise decision requests for occurrence dates, victim-name search, entity/indicator unlinking, record ownership/reviewer authority, and legacy import rules.
+- [x] Record source-inspected business workflow and usability gaps by existing module in `PHASE_5_BUSINESS_REVIEW.md`.
+- [ ] EFM business owners approve or defer the five decisions in `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md`.
+- [ ] Execute role-specific end-to-end UAT, including generated ID, optional alert/branch, victim/entity/indicator links, reports, dashboard reconciliation, reference administration, and audit history.
+- [ ] Confirm active/inactive reference behavior and historical labels with actual approved reference rows in an authorized UAT environment.
+- [ ] Run backend integration/regression tests against an explicitly verified isolated PostgreSQL test database; this phase has not accessed any database.
+- [ ] Complete browser UAT and record actual outcomes; no automated browser harness is configured.
+
 ## Current role/action baseline (source: `backend/app/core/permissions.py`)
 
 | Action | Officer | Supervisor | Manager | System Administrator | Read-only |

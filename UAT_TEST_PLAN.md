@@ -14,6 +14,28 @@ The current Phase 4 code increment adds a report generation timestamp to CSV res
 
 Business decisions still open: occurrence date semantics, victim-name search, entity/indicator unlink authority and history, reviewer/owner boundaries, and legacy import mapping. See `IMPLEMENTATION_CHECKLIST.md` and `DATE_MODEL_RECOMMENDATION.md`.
 
+## Phase 5 business acceptance scenarios — synthetic data only
+
+These scenarios are prepared for named UAT accounts and an approved isolated UAT environment. Actual results are **not run** until executed by EFM users; never seed or alter the configured operational database. Use clearly synthetic names, account/phone values, branches, incidents, and cross-links.
+
+| ID | Role / scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| P5-INC-01 | Officer registers an incident with approved type, required severity/description, no branch, and no Clari5 alert ID | Save succeeds; generated ID is permanent; empty optional references display as Not specified; backend records authenticated registrar | Not run | NOT RUN |
+| P5-INC-02 | Officer registers an incident with a manually supplied Clari5 EFM Alert ID and responsible branch | Both values are retained and searchable; no Clari5 connection is attempted | Not run | NOT RUN |
+| P5-REL-01 | Link an existing synthetic victim and a new victim where permitted | Link is explicit; profile PII follows role masking; the same incident loss is not duplicated in victim totals | Not run | NOT RUN |
+| P5-REL-02 | Search, link and inspect an existing person/organization | Profile lists recorded related incidents and neutral association state; no guilt conclusion is shown | Not run | NOT RUN |
+| P5-REL-03 | Register/link a repeated synthetic indicator and exact-search it | Exact type-specific match returns visible associated incident IDs, direct/indirect relationship source and masked value as authorized | Not run | NOT RUN |
+| P5-SEARCH-01 | Search by incident ID, Clari5 reference, type/subtype, branch, date and status; change criteria after obtaining results | Results paginate and open original records; stale results clear when criteria change; empty results explain no match | Source change clears results and resets page; TypeScript check and production build passed; browser behavior not run | NOT RUN |
+| P5-SEARCH-02 | Search a protected indicator as allowed and disallowed roles using exact value | Authorized role receives only permitted masked historical associations; unauthorized request is rejected by backend | Not run | NOT RUN |
+| P5-DASH-01 | Supervisor/manager applies the same date/type/status/branch filters and reconciles totals to synthetic records | KPI counts reconcile; missing branch remains visible; currencies are separate; recovery rate is computed per currency | Not run | NOT RUN |
+| P5-RPT-01 | Authorized manager generates incident and historical relationship CSV reports | Filters match report scope; generated timestamp is present; exports are audited; masked/restricted fields remain omitted | Source/static build only; database/API export verification not run | NOT RUN |
+| P5-REF-01 | Authorized administrator reviews active/inactive type, subtype and branch values | Active values are offered for new registration; inactive values remain visible for history and cannot damage incident references | Not run | NOT RUN |
+| P5-RBAC-01 | Officer, supervisor, manager, administrator and read-only users attempt permitted and prohibited actions through UI and direct API calls | Backend controls are authoritative; UI visibility agrees; no role receives a new permission | Not run | NOT RUN |
+| P5-AUD-01 | Create/update/link/review/export synthetic records and review audit entries | Actor/time/action/reference are visible where authorized; sensitive identifier plaintext is absent | Not run | NOT RUN |
+| P5-IMPORT-01 | Preview sanitized historical workbook with valid, duplicate, malformed, and incomplete rows | Row errors are actionable; existing incidents are not overwritten; import follows approved mapping and records importer; no made-up values | Pending records-owner mapping approval; not run | PENDING DECISION |
+
+Business decisions required before the dependent scenarios can pass: `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md` items 1–5.
+
 ## Test environment and evidence
 
 ### Current business-usability increment (2026-11-17)

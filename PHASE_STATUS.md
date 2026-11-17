@@ -106,3 +106,11 @@ No permission grants were expanded and no schema changes were made.
 - Added `IMPLEMENTATION_CHECKLIST.md` as the current module-by-module completion and follow-up register. README/UAT/deployment docs distinguish code present from work verified and business approval still required.
 - No database was accessed, no migration was applied or changed, and no role/permission grant was changed.
 - Verification for this increment: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules and emitted production chunks). `git diff --check` passed with only LF/CRLF notices. Backend tests were intentionally not run because this request explicitly prohibited database access; browser UAT was not run because no browser automation is configured. No operational or test database was connected.
+
+## Phase 5 operational excellence and business acceptance preparation (2026-11-17)
+
+- Historical Intelligence now clears prior results and resets pagination when its record type or search criteria change, avoiding stale result lists during a new search.
+- Prepared [BUSINESS_DECISIONS_FOR_ACCEPTANCE.md](BUSINESS_DECISIONS_FOR_ACCEPTANCE.md) with recommendations and explicit approval questions for date semantics, protected victim-name search, entity/indicator unlinking, role/record ownership, and legacy imports.
+- Added synthetic end-to-end acceptance scenarios to `UAT_TEST_PLAN.md`, including optional branch/Clari5 fields, relationships, exact indicator search, dashboard reconciliation, reports, reference administration, role restrictions, and audit review.
+- No permission, database schema, migration, or application data changed. No database was accessed.
+- Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with only line-ending notices. Backend tests and browser UAT were not run. The frontend package has no test script; the search-result change is listed as a browser UAT scenario. No database was accessed.
