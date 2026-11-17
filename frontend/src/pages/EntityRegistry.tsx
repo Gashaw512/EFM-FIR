@@ -132,7 +132,8 @@ export default function EntityRegistry() {
     return <div className="space-y-5">
       <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to entities</Link>} />
       {error && <ErrorState message={error} />}
-      <Card title="Entity profile">
+      <Card title="Person or organization profile">
+        <p className="mb-3 text-xs text-ink-muted">Association status describes the recorded relationship and its review state. It does not establish ownership, responsibility, or wrongdoing.</p>
         {!sensitive && <p className="mb-3 text-sm text-ink-muted">Some personal details are hidden based on your access.</p>}
         {editing ? <form onSubmit={(e) => { e.preventDefault(); update.mutate(); }} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>

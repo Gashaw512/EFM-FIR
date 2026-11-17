@@ -322,7 +322,7 @@ export default function IncidentDetails() {
       {fullView && can("indicator.search") && <section id="indicators" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated identifiers and indicators</h2>
-          <p className="mt-1 text-xs text-ink-muted">Reusable account, contact, device, and transaction references. These are historical links, not fraud findings.</p>
+          <p className="mt-1 text-xs text-ink-muted">Reusable account, contact, device, and transaction references directly linked to this incident. Related incidents may also connect through a shared profile. These links are historical references, not findings of ownership or wrongdoing.</p>
         </div>
         {incident.associated_indicators.length ? <ul className="divide-y divide-line px-5">{incident.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
           <span><Link className="font-medium text-brand underline" to={`/indicators/${indicator.indicator_id}`}>{indicator.indicator_type}</Link>{indicator.role && <span className="ml-2 text-xs text-ink-muted">{indicator.role}</span>}</span><span className="text-ink-muted">{indicator.value}</span>

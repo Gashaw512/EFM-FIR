@@ -19,6 +19,13 @@ interface Result {
 }
 interface Ref { id: string; incident_ref?: string; entity_ref?: string; entity_type?: string; victim_ref?: string }
 
+function relationshipLabel(source: string) {
+  if (source === "Direct incident link") return "Direct indicator link";
+  if (source === "Through linked person or organization") return "Through person or organization";
+  if (source === "Through linked victim") return "Through victim profile";
+  return source;
+}
+
 export default function IndicatorSearch() {
   const { can } = useAuth();
   const { indicatorId } = useParams();
@@ -77,32 +84,34 @@ export default function IndicatorSearch() {
     },
     onError: (e) => setError(errorMessage(e)),
   });
-  const submitSearch = (e: FormEvent) => { e.preventDefault(); if (!value.trim()) return; search.mutate(); };
+  const submitSearch = (e: FormEvent) => { e.preventDefault(); if (!value.trim()) return; setError(""); setResult(null); search.mutate(); };
 
   return <div className="space-y-5">
     <PageHeader title="Identifiers & Indicators" description="Reusable identifiers linked to historical incidents." actions={can("indicator.create") ? <button className={buttonPrimary} onClick={() => setCreateOpen((x) => !x)}>Add identifier or indicator</button> : undefined} />
     {error && <ErrorState message={error} />}
     {createOpen && <Card title="Add identifier or indicator"><form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Type<select className={inputClass} value={createType} onChange={(e) => setCreateType(e.target.value as (typeof TYPES)[number])}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Value<input required className={inputClass} value={createValue} onChange={(e) => setCreateValue(e.target.value)} /></label><label className="text-sm">Related incident<select className={inputClass} value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">No direct incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select></label><label className="text-sm">Associated entity<select className={inputClass} value={entityId} onChange={(e) => setEntityId(e.target.value)}><option value="">None</option>{entities.data?.map((x) => <option key={x.id} value={x.id}>{x.entity_ref}</option>)}</select></label>{can("victim.search") && <label className="text-sm">Associated victim<select className={inputClass} value={victimId} onChange={(e) => setVictimId(e.target.value)}><option value="">None</option>{victims.data?.map((x) => <option key={x.id} value={x.id}>{x.victim_ref}</option>)}</select></label>}<label className="text-sm">Relationship note<input maxLength={100} className={inputClass} value={role} onChange={(e) => setRole(e.target.value)} /></label><div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save identifier</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div></form></Card>}
-    <Card title="Historical indicator search"><form onSubmit={submitSearch} className="grid gap-3 sm:grid-cols-[220px_1fr_auto]"><label className="text-sm">Indicator type<select className={inputClass} value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact value<input required className={inputClass} autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} /></label><button className={`${buttonPrimary} self-end`} disabled={search.isPending}>{search.isPending ? "Searching" : "Search history"}</button></form></Card>
+    <Card title="Historical indicator search"><form onSubmit={submitSearch} className="grid gap-3 sm:grid-cols-[220px_1fr_auto]"><label className="text-sm">Indicator type<select className={inputClass} value={type} onChange={(e) => { setType(e.target.value as (typeof TYPES)[number]); if (!indicatorId) setResult(null); }}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact value<input required className={inputClass} autoComplete="off" value={value} onChange={(e) => { setValue(e.target.value); if (!indicatorId) setResult(null); }} /></label><button className={`${buttonPrimary} self-end`} disabled={search.isPending}>{search.isPending ? "Searching" : "Search history"}</button></form></Card>
     {(search.isPending || profileLoading) && <LoadingState label={profileLoading ? "Loading indicator history" : "Searching recorded indicators"} />}
     {result && (result.found ? <div className="grid gap-4 xl:grid-cols-2">
       <Card title="Historical indicator"><dl className="grid gap-3 sm:grid-cols-2">
         <div><dt className="text-xs text-ink-muted">Type</dt><dd>{result.indicator_type}</dd></div>
         <div><dt className="text-xs text-ink-muted">Value</dt><dd className="break-all">{result.value ?? "Restricted"}</dd></div>
-        <div><dt className="text-xs text-ink-muted">Associated incidents</dt><dd>{result.incident_count}</dd></div>
+        <div><dt className="text-xs text-ink-muted">Related incidents</dt><dd>{result.incident_count}</dd></div>
         <div><dt className="text-xs text-ink-muted">First / last observed</dt><dd>{dateText(result.first_observed_date)} / {dateText(result.last_observed_date)}</dd></div>
       </dl>
+      {!indicatorId && result.indicator_id && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/indicators/${result.indicator_id}`}>Open indicator profile</Link>}
+      <p className="mt-3 text-xs text-ink-muted">These are recorded historical links. They do not establish ownership, responsibility, or wrongdoing.</p>
       <h3 className="mt-4 text-sm font-semibold">Related incidents</h3>
-      {result.incident_links.length ? <ul className="mt-2 space-y-2 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><p className="text-xs text-ink-muted">{item.relationship_sources.join("; ") || "Recorded historical link"}</p></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}
+      {result.incident_links.length ? <ul className="mt-2 space-y-3 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><div className="mt-1 flex flex-wrap gap-1">{(item.relationship_sources.length ? item.relationship_sources : ["Recorded historical link"]).map((source) => <span key={source} className="rounded bg-surface-alt px-2 py-0.5 text-xs text-ink-muted">{relationshipLabel(source)}</span>)}</div></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No related incidents are recorded.</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated people and organizations</h3>
-      {result.entities.length ? <ul className="mt-2 space-y-1 text-sm">{result.entities.map((entity) => <li key={entity.id}><Link className="text-brand underline" to={`/entities/${entity.id}`}>{entity.entity_ref}</Link><span className="ml-2 text-ink-muted">{entity.entity_type}</span></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No entity profiles are linked.</p>}
+      {result.entities.length ? <ul className="mt-2 space-y-1 text-sm">{result.entities.map((entity) => <li key={entity.id}><Link className="text-brand underline" to={`/entities/${entity.id}`}>{entity.entity_ref}</Link><span className="ml-2 text-ink-muted">{entity.entity_type}</span></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">{can("entity.view") ? "No people or organization profiles are linked." : "Profile associations are not available for your role."}</p>}
       {indicatorId && can("indicator.create") && can("entity.edit") && <form onSubmit={(event) => { event.preventDefault(); associateEntity.mutate(); }} className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
         <label className="min-w-56 flex-1 text-sm">Associate an existing profile<select className={inputClass} value={linkEntityId} onChange={(event) => setLinkEntityId(event.target.value)}><option value="">Select a person or organization</option>{profileEntities.data?.filter((entity) => !result.entities.some((linked) => linked.id === entity.id)).map((entity) => <option key={entity.id} value={entity.id}>{entity.entity_ref} · {entity.entity_type}</option>)}</select></label>
         <button className={buttonPrimary} disabled={!linkEntityId || associateEntity.isPending || profileEntities.isLoading}>{associateEntity.isPending ? "Associating…" : "Associate profile"}</button>
       </form>}
       {linkNotice && <p role="status" className="mt-2 text-sm text-success">{linkNotice}</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated victims</h3>
-      {result.victim_profiles.length ? <ul className="mt-2 space-y-1 text-sm">{result.victim_profiles.map((victim) => <li key={victim.id}><Link className="text-brand underline" to={`/victims/${victim.id}`}>{victim.victim_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No victim profiles are linked or visible to you.</p>}</Card>
+      {result.victim_profiles.length ? <ul className="mt-2 space-y-1 text-sm">{result.victim_profiles.map((victim) => <li key={victim.id}><Link className="text-brand underline" to={`/victims/${victim.id}`}>{victim.victim_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">{can("victim.view") || can("victim.search") ? "No victim profiles are linked." : "Victim associations are not available for your role."}</p>}</Card>
       <div className="space-y-4">
         <Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency} className="flex justify-between py-2"><span>{x.currency}</span><span className="text-right tabular-nums">{moneyText(x.total_exposure)}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card>
         <Card title="Related indicators">{result.related_indicators.length ? <ul className="divide-y divide-line">{result.related_indicators.map((x) => <li key={x.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/indicators/${x.id}`}>{x.indicator_type}</Link><span className="ml-2 text-ink-muted">{x.value}</span></li>)}</ul> : <EmptyState title="No related indicators" description="Related values appear when they are linked to these records." />}</Card>

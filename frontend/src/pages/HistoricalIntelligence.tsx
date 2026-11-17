@@ -16,6 +16,13 @@ type SearchResult =
   | { kind: "indicator"; found: boolean; indicator_id: string | null; indicator_type: string; value: string | null; incident_refs: string[]; incident_links: { id: string; incident_ref: string; relationship_sources: string[] }[]; incident_count: number; entities: { id: string; entity_ref: string; entity_type: string }[]; victim_profiles: { id: string; victim_ref: string }[]; first_observed_date: string | null; last_observed_date: string | null };
 type Reference = { id: string; name: string };
 
+function relationshipLabel(source: string) {
+  if (source === "Direct incident link") return "Direct indicator link";
+  if (source === "Through linked person or organization") return "Through person or organization";
+  if (source === "Through linked victim") return "Through victim profile";
+  return source;
+}
+
 export default function HistoricalIntelligence() {
   const { can } = useAuth();
   const [kind, setKind] = useState(() => can("incident.view") || can("incident.oversight.view") ? "incident"
@@ -114,8 +121,10 @@ export default function HistoricalIntelligence() {
       {search.data.items.length ? <><ul className="divide-y divide-line">{search.data.items.map((item) => <li key={item.id} className="py-3 text-sm"><Link className="font-medium text-brand underline" to={`/victims/${item.id}`}>{item.victim_ref}</Link><span className="ml-2 text-ink-muted">{item.full_name ?? "Personal details restricted"}</span>{item.links?.length ? <span className="ml-2 text-ink-muted">· {item.links.length} linked incidents</span> : null}</li>)}</ul><Pagination page={search.data.page} pageSize={search.data.page_size} total={search.data.total} onChange={(next) => { setPage(next); search.mutate(next); }} /></> : <EmptyState title="No victim found" description="No victim matched the permitted search." />}
     </Card>}
     {search.data?.kind === "indicator" && <Card title="Historical indicator result">
-      {search.data.found ? <div className="space-y-3 text-sm"><p><strong>{search.data.indicator_type}</strong> · {search.data.value ?? "Value restricted"} · {search.data.incident_count} associated incident(s)</p><p className="text-ink-muted">First observed: {dateText(search.data.first_observed_date)} · Last observed: {dateText(search.data.last_observed_date)}</p>
-        <div><h3 className="font-semibold">Related incidents</h3>{search.data.incident_links.length ? <ul className="mt-1 space-y-2">{search.data.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><p className="text-xs text-ink-muted">{item.relationship_sources.join("; ") || "Recorded historical link"}</p></li>)}</ul> : <p className="text-ink-muted">No incident links are visible.</p>}</div>
+      {search.data.found ? <div className="space-y-3 text-sm"><p><strong>{search.data.indicator_type}</strong> · {search.data.value ?? "Value restricted"} · {search.data.incident_count} related incident(s)</p><p className="text-ink-muted">First observed: {dateText(search.data.first_observed_date)} · Last observed: {dateText(search.data.last_observed_date)}</p>
+        {search.data.indicator_id && <Link className="text-brand underline" to={`/indicators/${search.data.indicator_id}`}>Open indicator history</Link>}
+        {!search.data.indicator_id && <p className="text-xs text-ink-muted">This exact value appears in a profile record; a reusable indicator profile has not been created.</p>}
+        <div><h3 className="font-semibold">Related incidents</h3>{search.data.incident_links.length ? <ul className="mt-1 space-y-2">{search.data.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><div className="mt-1 flex flex-wrap gap-1">{(item.relationship_sources.length ? item.relationship_sources : ["Recorded historical link"]).map((source) => <span key={source} className="rounded bg-surface-alt px-2 py-0.5 text-xs text-ink-muted">{relationshipLabel(source)}</span>)}</div></li>)}</ul> : <p className="text-ink-muted">No related incidents are available to your role.</p>}</div>
         {search.data.entities.length > 0 && <div><h3 className="font-semibold">Associated people and organizations</h3><ul className="mt-1 flex flex-wrap gap-x-4">{search.data.entities.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/entities/${item.id}`}>{item.entity_ref}</Link></li>)}</ul></div>}
         {search.data.victim_profiles.length > 0 && <div><h3 className="font-semibold">Associated victims</h3><ul className="mt-1 flex flex-wrap gap-x-4">{search.data.victim_profiles.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/victims/${item.id}`}>{item.victim_ref}</Link></li>)}</ul></div>}
         <p className="text-xs text-ink-muted">This is a recorded historical association, not a finding of wrongdoing.</p>

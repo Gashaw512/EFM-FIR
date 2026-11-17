@@ -139,6 +139,12 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 
 | LINK-ENTITY-INDICATOR-02 | As an unauthorized role, attempt entity-indicator linking directly through the API and inspect profile responses | Backend rejects linking; unauthorized users do not receive indicator values or entity relationship details | Existing permission dependencies inspected; new negative API assertion added. Execution pending verified isolated PostgreSQL target. | NOT RUN |
 
+| REL-UX-01 | As an authorized EFM Officer, open an incident; find and link an existing person/organization and an exact-match indicator; follow links from the incident to each profile and back to the incident; open the indicator profile and associate another existing profile; search the indicator again in Historical Intelligence | Links are clearly navigable in both directions; incident-to-indicator and profile-mediated incident relationships are labeled distinctly; duplicate links are not offered or are rejected clearly; no-match states explain that linking is optional; association labels do not imply ownership or wrongdoing | Scenario prepared from current incident, entity, indicator, and Historical Intelligence screens. Runtime execution pending a verified isolated PostgreSQL test target and browser walkthrough. | NOT RUN |
+
+| REL-UX-02 | Repeat the relationship walkthrough as a manager and as a role without indicator reveal or entity edit; attempt direct API linking where the role is unauthorized | Only permitted relationships and actions appear; backend rejects unauthorized links; values remain masked; unavailable profile details are described as restricted rather than incorrectly reported as absent | Role checks reflected in current UI and API dependencies; runtime role walkthrough not executed. | NOT RUN |
+
+UX verification for these scenarios: `npx tsc -b`, `npm run build` (Vite transformed 2,310 modules), and `git diff --check` passed. No browser walkthrough or database-backed workflow was run in this increment.
+
 ## UAT execution sign-off
 
 Before management or business UAT, use named UAT accounts with least-privilege roles, confirm the target database name/revision in the change record, and complete UI-01/UI-02/UAT-01. Record tester, date, browser, test account role, result, and defect reference in the table above. Do not use live customer identifiers or copy synthetic profiles into the operational database.
