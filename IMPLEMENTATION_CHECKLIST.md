@@ -187,3 +187,12 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Python compilation, TypeScript check, frontend production build, and `git diff --check` pass.
 - [ ] Run migration and database-backed tests after verifying the isolated PostgreSQL endpoint. It timed out at `localhost:54329`; no application database was accessed.
 - [ ] Complete browser UAT for preview, partial import summary, editing, and role restrictions.
+
+## Excel import column mapping
+
+- [x] Detect common header alternatives and return confidence/ambiguity, populated-row counts, and every source column for review.
+- [x] Support explicit per-column mapping to incident fields; absent fields remain unmapped and are handled by existing incomplete-import rules.
+- [x] Require explicit confirmation before populated unmapped columns are excluded; reject duplicate destination mappings and revalidate after mapping changes.
+- [x] Add session-only reusable mapping templates based on header names, without storing workbook row values in browser storage.
+- [x] Add synthetic API regression cases for aliases, manual mapping, ambiguous columns, and exclusion confirmation.
+- [ ] Execute mapping/import API scenarios against the verified isolated PostgreSQL database and complete browser UAT.

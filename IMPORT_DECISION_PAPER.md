@@ -74,6 +74,13 @@ This additive relaxation is needed to store unknown values without false zeroes,
 
 The implementation commits all complete/incomplete rows in one transaction and reports rejected rows separately. Database failure rolls back all importable rows. Unknown currency remains NULL unless the user explicitly supplies the optional single-currency override. Branch and Clari5 references remain empty when missing.
 
+## Flexible source-column mapping
+
+- Preview detects recognized aliases and marks matches high-confidence only when a destination is unique. Colliding suggestions remain unmapped and are shown as ambiguous. The first 25 rows show mapped source values for operator review; those values are omitted from import responses and audit logs.
+- Authorized import users can map each source column to an existing incident field, leave source fields unmapped, and preview validation again before commit. Populated unmapped columns are listed and require explicit exclusion confirmation; duplicate destination mappings are rejected.
+- Reusable mapping templates are held only in the current page session and contain header-to-field choices, not workbook rows. No persistent template table or browser storage was added. The selected header-to-field mapping is audited; unknown source values are not copied into audit logs, so operators must map them or explicitly confirm exclusion.
+- This change uses the existing preview/import endpoints and introduces no schema migration or permission change.
+
 ## Verification gate
 
 Next verification: apply migration 0006→0007 only on a verified isolated PostgreSQL database; prove existing values are preserved; run import tests for complete/incomplete/rejected/duplicate rows, status deferral and normal post-import editing; run full backend tests against that isolated database and browser UAT. In this increment, Python compilation, TypeScript check, and production build pass; database tests did not run because `localhost:54329` timed out. No configured application database was accessed and no migration was applied.

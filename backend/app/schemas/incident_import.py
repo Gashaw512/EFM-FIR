@@ -9,6 +9,20 @@ class ImportIssue(BaseModel):
     message: str
 
 
+class ImportColumn(BaseModel):
+    source_index: int
+    header: str
+    suggested_field: str | None = None
+    mapped_field: str | None = None
+    confidence: str
+    populated_rows: int
+
+
+class ImportField(BaseModel):
+    name: str
+    label: str
+
+
 class ImportRowPreview(BaseModel):
     row: int
     incident_id: str | None = None
@@ -24,6 +38,7 @@ class ImportRowPreview(BaseModel):
     outcome: str
     reasons: list[str] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
+    source_values: dict[str, str | None] = Field(default_factory=dict)
 
 
 class IncidentImportPreview(BaseModel):
@@ -35,6 +50,8 @@ class IncidentImportPreview(BaseModel):
     invalid_rows: int
     currency_override: str | None
     ignored_columns: list[str]
+    columns: list[ImportColumn] = Field(default_factory=list)
+    available_fields: list[ImportField] = Field(default_factory=list)
     rows: list[ImportRowPreview]
     issues: list[ImportIssue]
 

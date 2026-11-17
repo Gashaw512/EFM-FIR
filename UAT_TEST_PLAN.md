@@ -161,6 +161,12 @@ UX verification for these scenarios: `npx tsc -b`, `npm run build` (Vite transfo
 
 | IMPORT-NULL-03 | Open an imported incomplete incident, complete missing fields using an authorized account, then inspect list, details, reports, dashboard and audit | Missing source values remain NULL until supplied; display label does not become stored fact; corrections are distinguishable from Excel source data and audited; unknown amounts are excluded from numeric sums and currencies remain separate; submission validation remains enforced | API/UI/report support and regression coverage implemented; migration 0007 is not applied; runtime/browser verification pending. | NOT RUN |
 
+| IMPORT-MAP-01 | Preview a synthetic workbook using common alternate headings such as Incident Reference, Date Reported, Summary, Loss Amount, and Currency Code | High-confidence columns are mapped to the matching incident fields; preview shows the selected mapping and row validation before import | Implemented with API regression test; test not run because isolated PostgreSQL was unavailable. | NOT RUN |
+
+| IMPORT-MAP-02 | Map unfamiliar source headings manually, leave fields unmapped, and review unknown populated columns | Manual mapping is applied to preview and commit; missing source columns remain incomplete rather than failing the workbook; populated unmapped columns are named and require explicit exclusion confirmation | Implemented with API regression test; browser/API runtime verification pending isolated PostgreSQL. | NOT RUN |
+
+| IMPORT-MAP-03 | Upload a workbook with two headings that both suggest Incident ID, then resolve the mapping | Both columns are reported as ambiguous and neither is silently selected; user can choose the correct source column; duplicate target mappings are rejected | Implemented with API regression test; browser/API runtime verification pending isolated PostgreSQL. | NOT RUN |
+
 ## UAT execution sign-off
 
 Before management or business UAT, use named UAT accounts with least-privilege roles, confirm the target database name/revision in the change record, and complete UI-01/UI-02/UAT-01. Record tester, date, browser, test account role, result, and defect reference in the table above. Do not use live customer identifiers or copy synthetic profiles into the operational database.

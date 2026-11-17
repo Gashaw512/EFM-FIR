@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from datetime import date
 
 from openpyxl import Workbook
@@ -128,6 +129,61 @@ def test_xlsx_import_accepts_excel_dates_and_validates_saved_net_loss(client, ac
     assert response.json()["rows"][0]["detection_date"] == "2020-04-15"
 
 
+def test_import_detects_common_alternative_column_names(client, actors):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Incident Reference", "Date Reported", "Reporting Channel", "Fraud Category", "Summary", "Loss Amount", "Recovered Amount", "Currency Code"])
+    writer.writerow(["ALT-HEADER-001", "2020-04-15", "Branch", "Card Linkage Change", "SYNTHETIC alternative headers", "100", "25", "ETB"])
+    response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], output.getvalue().encode(), extra={})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["rows"][0]["incident_id"] == "ALT-HEADER-001"
+    assert body["rows"][0]["detection_date"] == "2020-04-15"
+    assert body["rows"][0]["fraud_category"] == "Card Linkage Change"
+    assert {column["header"]: column["mapped_field"] for column in body["columns"]}["Loss Amount"] == "financial_loss"
+
+
+def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_source_data(client, actors):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Old Ref", "When Detected", "Classification", "Narrative", "Loss ETB", "Officer Notes"])
+    writer.writerow(["MANUAL-MAP-001", "2020-04-15", "Card Linkage Change", "SYNTHETIC manually mapped", "100", "Synthetic extra value"])
+    mapping = {"0": "incident_ref", "1": "date_detected", "2": "category", "3": "brief_description", "4": "financial_loss", "5": None}
+    content = output.getvalue().encode()
+    form = {"currency_override": "ETB", "column_mapping": json.dumps(mapping)}
+    preview = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content, extra=form)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["rows"][0]["incident_id"] == "MANUAL-MAP-001"
+    assert "Officer Notes" in body["ignored_columns"]
+    assert body["rows"][0]["outcome"] == "incomplete"
+
+    duplicate_mapping = {**mapping, "1": "incident_ref"}
+    duplicate_response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content, extra={
+        "currency_override": "ETB", "column_mapping": json.dumps(duplicate_mapping),
+    })
+    assert duplicate_response.status_code == 422
+    assert "Map only one source column" in duplicate_response.json()["detail"]
+
+    rejected_commit = _upload(client, "/api/incidents/import", actors["headers"]["officer"], content, extra={**form, "accept_ignored_columns": "false"})
+    assert rejected_commit.status_code == 422
+    accepted_commit = _upload(client, "/api/incidents/import", actors["headers"]["officer"], content, extra={**form, "accept_ignored_columns": "true"})
+    assert accepted_commit.status_code == 201, accepted_commit.text
+    assert accepted_commit.json()["incident_ids"] == ["MANUAL-MAP-001"]
+
+
+def test_import_reports_ambiguous_duplicate_header_suggestions_for_manual_resolution(client, actors):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Incident ID", "Incident Reference", "Fraud Category", "Brief Description"])
+    writer.writerow(["AMBIGUOUS-001", "SHOULD-NOT-CHOOSE", "Card Linkage Change", "SYNTHETIC ambiguity"])
+    response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], output.getvalue().encode(), extra={})
+    assert response.status_code == 200, response.text
+    refs = [column for column in response.json()["columns"] if column["suggested_field"] == "incident_ref"]
+    assert len(refs) == 2
+    assert all(column["mapped_field"] is None and column["confidence"] == "ambiguous" for column in refs)
+
+
 def test_partial_import_commits_valid_rows_and_returns_row_level_rejections(client, actors, db):
     headers = actors["headers"]["officer"]
     output = io.StringIO(newline="")
@@ -183,6 +239,7 @@ def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_
     assert len(imported_event.new_value["source_file_sha256"]) == 64
     assert imported_event.new_value["batch_id"]
     assert imported_event.new_value["outcome"] == "incomplete"
+    assert imported_event.new_value["source_column_mapping"]
 
     submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
     assert submitted.status_code == 422

@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Branch, FraudSubtype, FraudType, Incident, IncidentStatus
-from app.schemas.incident_import import ImportIssue, ImportRowPreview, IncidentImportPreview
+from app.schemas.incident_import import ImportColumn, ImportField, ImportIssue, ImportRowPreview, IncidentImportPreview
 
 MAX_IMPORT_ROWS = 5000
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -38,28 +38,61 @@ _SUBMISSION_FIELDS = {
 
 _HEADER_NAMES = {
     "incidentid": "incident_ref",
+    "incidentreference": "incident_ref",
+    "incidentregistryid": "incident_ref",
+    "registryid": "incident_ref",
     "detectiondate": "date_detected",
+    "datedetected": "date_detected",
+    "dateofdetection": "date_detected",
+    "datereported": "date_detected",
     "channel": "channel",
+    "reportingchannel": "channel",
+    "detectionchannel": "channel",
     "fraudcategory": "category",
+    "category": "category",
     "fraudtype": "fraud_type",
+    "fraudsubtype": "fraud_type",
     "severity": "severity",
     "incidentbriefdescription": "brief_description",
     "briefdescription": "brief_description",
+    "description": "brief_description",
+    "summary": "brief_description",
+    "incidentdescription": "brief_description",
+    "incidentdetails": "brief_description",
     "financeloss": "financial_loss",
     "financialloss": "financial_loss",
+    "amountlost": "financial_loss",
+    "lossamount": "financial_loss",
     "amountrecovered": "amount_recovered",
+    "recoveredamount": "amount_recovered",
+    "recoveryamount": "amount_recovered",
     "netloss": "net_loss",
     "controlgapidentified": "control_gap",
+    "controlgap": "control_gap",
     "incidentstatus": "status",
     "status": "status",
     "incidentregisteredby": "historical_registrar",
     "registeredby": "historical_registrar",
+    "registeredofficer": "historical_registrar",
+    "officername": "historical_registrar",
+    "registrar": "historical_registrar",
     "currency": "currency",
+    "currencycode": "currency",
     "responsiblebranch": "branch",
+    "branchname": "branch",
     "branch": "branch",
     "efmalidclari5": "external_reference",
     "efmalertidclari5": "external_reference",
     "clari5alertid": "external_reference",
+}
+
+_FIELD_LABELS = {
+    "incident_ref": "Incident Registry ID", "date_detected": "Detection Date", "channel": "Reporting Channel",
+    "category": "Fraud Category", "fraud_type": "Fraud Type", "severity": "Severity",
+    "brief_description": "Incident Brief Description", "financial_loss": "Financial Loss",
+    "amount_recovered": "Amount Recovered", "net_loss": "Net Loss", "control_gap": "Control Gap Identified",
+    "status": "Incident Status", "historical_registrar": "Incident Registered By", "currency": "Currency",
+    "branch": "Responsible Branch", "external_reference": "EFM Alert ID (Clari5)",
 }
 
 
@@ -79,7 +112,11 @@ def _key(value: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
 
-def _matrix(filename: str, content: bytes) -> list[list[Any]]:
+def _matrix(
+    filename: str,
+    content: bytes,
+    column_mapping: dict[int, str | None] | None = None,
+) -> list[list[Any]]:
     suffix = PurePath(filename or "").suffix.casefold()
     try:
         if suffix == ".csv":
@@ -102,7 +139,9 @@ def _matrix(filename: str, content: bytes) -> list[list[Any]]:
                         for index, cell in enumerate(formula_row):
                             cached = cached_row[index].value if index < len(cached_row) else None
                             if cell.data_type == "f":
-                                column = _HEADER_NAMES.get(_key(header[index].value)) if index < len(header) else None
+                                column = (column_mapping or {}).get(index)
+                                if not column and index < len(header):
+                                    column = _HEADER_NAMES.get(_key(header[index].value))
                                 if column != "net_loss":
                                     raise ImportFileError("Formula cells are not accepted except for Net Loss. Replace them with calculated values before import.")
                                 if cached is None:
@@ -156,34 +195,66 @@ def _text(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
-def analyze_import(db: Session, filename: str, content: bytes, currency_override: str | None = None) -> ImportAnalysis:
+def analyze_import(
+    db: Session,
+    filename: str,
+    content: bytes,
+    currency_override: str | None = None,
+    column_mapping: dict[int, str | None] | None = None,
+) -> ImportAnalysis:
     if not content:
         raise ImportFileError("The uploaded file is empty.")
     if len(content) > MAX_FILE_BYTES:
         raise ImportFileError("The file is larger than the 10 MB import limit.")
-    matrix = _matrix(filename, content)
+    matrix = _matrix(filename, content, column_mapping)
     if not matrix:
         raise ImportFileError("The uploaded file has no header row.")
 
     headers = matrix[0]
+    suggested_by_index: dict[int, str] = {}
+    raw_columns: list[dict[str, Any]] = []
+    for index, header in enumerate(headers):
+        header_text = _text(header) or f"(Blank column {index + 1})"
+        suggested = _HEADER_NAMES.get(_key(header))
+        if suggested:
+            suggested_by_index[index] = suggested
+        raw_columns.append({"source_index": index, "header": header_text, "suggested_field": suggested})
+
+    if column_mapping is not None:
+        for source_index, field in column_mapping.items():
+            if source_index < 0 or source_index >= len(headers):
+                raise ImportFileError("The mapping refers to a column that is not in the uploaded workbook.")
+            if field not in (None, "", *_FIELD_LABELS.keys()):
+                raise ImportFileError("The mapping contains an unsupported EFM-FIR field.")
+
+    suggested_counts: dict[str, int] = {}
+    for suggested in suggested_by_index.values():
+        suggested_counts[suggested] = suggested_counts.get(suggested, 0) + 1
     indexes: dict[str, int] = {}
     ignored_columns: list[str] = []
-    duplicates: list[str] = []
-    for index, header in enumerate(headers):
-        normalized = _key(header)
-        field = _HEADER_NAMES.get(normalized)
-        if field is None:
-            if _text(header):
-                ignored_columns.append(_text(header))
-            continue
-        if field in indexes:
-            duplicates.append(_text(header))
-        indexes[field] = index
-
-    if duplicates:
-        raise ImportFileError("Duplicate column headings are not allowed: " + ", ".join(duplicates))
-    if not indexes:
-        raise ImportFileError("The workbook does not contain any recognized incident columns.")
+    columns: list[ImportColumn] = []
+    audit_mapping: list[dict[str, Any]] = []
+    for column in raw_columns:
+        source_index = column["source_index"]
+        suggested = column["suggested_field"]
+        unique_suggestion = bool(suggested and suggested_counts[suggested] == 1)
+        if column_mapping is None:
+            selected = suggested if unique_suggestion else None
+        else:
+            selected = column_mapping.get(source_index, suggested if unique_suggestion else None) or None
+        if selected:
+            if selected in indexes:
+                raise ImportFileError(f"Map only one source column to {_FIELD_LABELS[selected]}; clear or ignore the other column.")
+            indexes[selected] = source_index
+            audit_mapping.append({"source_index": source_index, "source_header": column["header"], "incident_field": selected})
+        elif any(_text(row[source_index]) for row in matrix[1:] if source_index < len(row)):
+            ignored_columns.append(column["header"])
+        populated = sum(1 for row in matrix[1:] if source_index < len(row) and _text(row[source_index]))
+        confidence = "manual" if selected and selected != suggested else "high" if selected else "ambiguous" if suggested else "none"
+        columns.append(ImportColumn(
+            source_index=source_index, header=column["header"], suggested_field=suggested,
+            mapped_field=selected, confidence=confidence, populated_rows=populated,
+        ))
 
     source_rows = []
     for row_number, cells in enumerate(matrix[1:], start=2):
@@ -328,6 +399,7 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
         normalized["missing_fields"] = sorted(set(missing_fields))
         normalized["unresolved_fields"] = sorted(unresolved_fields)
         normalized["source_fields"] = sorted(indexes)
+        normalized["source_column_mapping"] = audit_mapping
         normalized["content_hash"] = digest
         normalized["row_key"] = uuid.uuid5(uuid.NAMESPACE_URL, f"efm-fir-import:{digest}:{row_number}")
         prior_import = db.scalar(select(Incident).where(Incident.registration_request_id == normalized["row_key"]))
@@ -352,6 +424,7 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
                 net_loss=str(normalized["net_loss"]) if normalized.get("net_loss") is not None else None,
                 currency=currency, status=status_name or None, outcome=outcome, reasons=row_errors,
                 missing_fields=normalized["missing_fields"],
+                source_values={field: _text(values.get(field)) or None for field in indexes},
             )
         row_results.append(result_row)
         if len(sample_rows) < MAX_PREVIEW_ROWS:
@@ -365,7 +438,8 @@ def analyze_import(db: Session, filename: str, content: bytes, currency_override
         preview=IncidentImportPreview(
             total_rows=total, complete_rows=complete, incomplete_rows=incomplete, rejected_rows=rejected,
             valid_rows=len(importable_rows), invalid_rows=rejected,
-            currency_override=override, ignored_columns=ignored_columns,
+            currency_override=override, ignored_columns=ignored_columns, columns=columns,
+            available_fields=[ImportField(name=name, label=label) for name, label in _FIELD_LABELS.items()],
             rows=sample_rows, issues=issues[:500],
         ),
         importable_rows=importable_rows,

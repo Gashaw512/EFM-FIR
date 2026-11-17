@@ -1,4 +1,5 @@
 import uuid
+import json
 from datetime import date
 from typing import Literal
 
@@ -92,10 +93,27 @@ def list_incidents(
     )
 
 
-async def _analyze_upload(db: Session, file: UploadFile, currency_override: str | None):
+def _parse_column_mapping(raw_mapping: str | None) -> dict[int, str | None] | None:
+    if not raw_mapping:
+        return None
+    try:
+        raw = json.loads(raw_mapping)
+        if not isinstance(raw, dict):
+            raise ValueError
+        return {int(index): (str(field) if field else None) for index, field in raw.items()}
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(422, "Column mapping must be a valid JSON object of column indexes and EFM-FIR fields.") from None
+
+
+async def _analyze_upload(
+    db: Session,
+    file: UploadFile,
+    currency_override: str | None,
+    column_mapping_raw: str | None = None,
+):
     content = await file.read(MAX_FILE_BYTES + 1)
     try:
-        return analyze_import(db, file.filename or "", content, currency_override)
+        return analyze_import(db, file.filename or "", content, currency_override, _parse_column_mapping(column_mapping_raw))
     except ImportFileError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -104,11 +122,12 @@ async def _analyze_upload(db: Session, file: UploadFile, currency_override: str 
 async def preview_import(
     file: UploadFile = File(...),
     currency_override: str | None = Form(default=None, max_length=3),
+    column_mapping: str | None = Form(default=None, max_length=10000),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportPreview:
     _ = ctx  # Permission check is required even though preview does not create records.
-    analysis = await _analyze_upload(db, file, currency_override)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping)
     return analysis.preview
 
 
@@ -117,10 +136,11 @@ async def import_historical_incidents(
     file: UploadFile = File(...),
     currency_override: str | None = Form(default=None, max_length=3),
     accept_ignored_columns: bool = Form(default=False),
+    column_mapping: str | None = Form(default=None, max_length=10000),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportResult:
-    analysis = await _analyze_upload(db, file, currency_override)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping)
     preview = analysis.preview
     if preview.ignored_columns and not accept_ignored_columns:
         raise HTTPException(422, "The workbook contains extra columns. Confirm in the preview that they may be ignored.")
@@ -174,6 +194,7 @@ async def import_historical_incidents(
                     "source": "historical_excel_import", "batch_id": str(import_id),
                     "source_row": row["source_row"], "source_file_sha256": row["content_hash"],
                     "source_fields": row["source_fields"],
+                    "source_column_mapping": row["source_column_mapping"],
                     "missing_fields": row["missing_fields"],
                     "source_status": row["status"].name if row["status"] else None,
                     "outcome": row["outcome"],
@@ -204,6 +225,8 @@ async def import_historical_incidents(
         db.rollback()
         raise
 
+    for row_result in analysis.row_results:
+        row_result.source_values = {}
     return IncidentImportResult(
         imported_count=len(imported_ids), complete_count=complete_count,
         incomplete_count=incomplete_count, rejected_count=preview.rejected_rows,
