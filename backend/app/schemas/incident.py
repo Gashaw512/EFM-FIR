@@ -10,10 +10,13 @@ CreateAction = Literal["save", "submit"]
 
 
 class IncidentCreate(BaseModel):
+    registration_request_id: uuid.UUID
     date_detected: date
     channel: str | None = Field(default=None, max_length=100)
     fraud_category_id: uuid.UUID
     fraud_type_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity
     brief_description: str = Field(min_length=1, max_length=500)
     control_gap_identified: str | None = Field(default=None, max_length=10000)
@@ -39,6 +42,8 @@ class IncidentUpdate(BaseModel):
     channel: str | None = Field(default=None, max_length=100)
     fraud_category_id: uuid.UUID | None = None
     fraud_type_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity | None = None
     brief_description: str | None = Field(default=None, min_length=1, max_length=500)
     control_gap_identified: str | None = Field(default=None, max_length=10000)
@@ -93,6 +98,7 @@ class IncidentListItem(BaseModel):
     currency: str
     status: str
     registered_by: str
+    responsible_branch: str | None = None
 
 
 class StatusHistoryItem(BaseModel):
@@ -145,6 +151,7 @@ class IncidentDetail(IncidentListItem):
     historical_excel_registrar: str | None = None
     fraud_category_id: uuid.UUID
     fraud_type_id: uuid.UUID | None
+    branch_id: uuid.UUID | None
     incident_date: date
     date_reported: date | None
     detailed_description: str | None

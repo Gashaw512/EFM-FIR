@@ -6,11 +6,13 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_permission
 from app.core.permissions import EXPORT_RECORDS
 from app.db.session import get_db
+from app.models import Incident
 from app.services.audit import record_audit
 from app.services.incidents import list_incidents
 from app.services import dashboard as dashboard_service
@@ -36,17 +38,21 @@ def incident_register_csv(
     status_id: uuid.UUID | None = None,
     channel: str | None = Query(default=None, max_length=100),
     branch_id: uuid.UUID | None = None,
+    branch_unassigned: bool = False,
     ctx: AuthContext = Depends(require_permission(EXPORT_RECORDS)),
     db: Session = Depends(get_db),
 ) -> Response:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "date_from must not be after date_to")
+    if branch_id and branch_unassigned:
+        raise HTTPException(422, "Choose a specific responsible branch or records without a branch")
     rows = []
     page = 1
     while True:
         result = list_incidents(db, search=search, date_from=date_from, date_to=date_to,
                                 category_id=category_id, type_id=type_id, severity=severity,
                                 status_id=status_id, channel=channel, branch_id=branch_id,
+                                branch_unassigned=branch_unassigned,
                                 page=page, page_size=100,
                                 sort_by="date_detected", sort_order="desc")
         rows.extend(result.items)
@@ -55,14 +61,21 @@ def incident_register_csv(
         page += 1
     output = io.StringIO(newline="")
     writer = csv.writer(output)
+    control_gaps = dict(db.execute(
+        select(Incident.id, Incident.control_gap_identified).where(Incident.id.in_([row.id for row in rows]))
+    ).all()) if rows else {}
     writer.writerow(["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity",
-                     "Brief Description", "Financial Loss", "Amount Recovered", "Net Loss", "Currency", "Status", "Registered By"])
+                     "Brief Description", "Financial Loss", "Amount Recovered", "Net Loss", "Control Gap Identified",
+                     "Currency", "Incident Status", "Incident Registered By", "Responsible Branch", "EFM Alert ID (Clari5)"])
     for row in rows:
-        writer.writerow([_safe_cell(getattr(row, field)) for field in (
+        values = [_safe_cell(getattr(row, field)) for field in (
             "incident_ref", "date_detected", "channel", "fraud_category", "fraud_type", "severity",
-            "brief_description", "financial_loss", "amount_recovered", "net_loss", "currency", "status", "registered_by")])
+            "brief_description", "financial_loss", "amount_recovered", "net_loss")]
+        values += [_safe_cell(control_gaps.get(row.id)), _safe_cell(row.currency), _safe_cell(row.status),
+                   _safe_cell(row.registered_by), _safe_cell(row.responsible_branch), _safe_cell(row.external_reference)]
+        writer.writerow(values)
     record_audit(db, user_id=ctx.user.id, action="INCIDENT_REGISTER_EXPORTED", record_type="incident_report",
-                 details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id,channel,branch_id))}")
+                 details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id,channel,branch_id)) + int(branch_unassigned)}")
     db.commit()
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=efm-incident-register.csv", "Cache-Control": "no-store"})
@@ -79,14 +92,17 @@ def summary_csv(
     channel: str | None = Query(default=None, max_length=100),
     severity: Literal["Low", "Medium", "High", "Critical"] | None = None,
     branch_id: uuid.UUID | None = None,
+    branch_unassigned: bool = False,
     ctx: AuthContext = Depends(require_permission(EXPORT_RECORDS)),
     db: Session = Depends(get_db),
 ) -> Response:
     if start_date and end_date and start_date > end_date:
         raise HTTPException(422, "start_date must not be after end_date")
+    if branch_id and branch_unassigned:
+        raise HTTPException(422, "Choose a specific responsible branch or records without a branch")
     filters = {"start": start_date, "end": end_date, "fraud_type_id": fraud_type_id,
                "subtype_id": subtype_id, "status_id": status_id, "channel": channel,
-               "severity": severity, "branch_id": branch_id}
+                 "severity": severity, "branch_id": branch_id, "branch_unassigned": branch_unassigned}
     summary = dashboard_service.summary(db, **filters)
     charts = dashboard_service.charts(db, **filters)
     output = io.StringIO(newline="")

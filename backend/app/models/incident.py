@@ -22,9 +22,12 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "incidents"
+    __table_args__ = (UniqueConstraint("registration_request_id", name="uq_incidents_registration_request_id"),)
 
     incident_ref: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)  # backend-generated
     external_reference: Mapped[str | None] = mapped_column(String(100))  # manual note only, no system link
+    registration_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    registration_payload_hash: Mapped[str | None] = mapped_column(String(64))
 
     incident_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     date_detected: Mapped[date | None] = mapped_column(Date)

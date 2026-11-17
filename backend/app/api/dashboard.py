@@ -27,11 +27,15 @@ class Filters:
         channel: str | None = Query(default=None, max_length=100),
         severity: Literal["Low", "Medium", "High", "Critical"] | None = None,
         branch_id: uuid.UUID | None = None,
+        branch_unassigned: bool = False,
     ) -> None:
         if start_date and end_date and start_date > end_date:
             raise HTTPException(status_code=422, detail="start_date must not be after end_date")
+        if branch_id and branch_unassigned:
+            raise HTTPException(status_code=422, detail="Choose a specific responsible branch or records without a branch")
         self.kwargs = {"start": start_date, "end": end_date, "fraud_type_id": fraud_type_id, "status_id": status_id,
-                       "subtype_id": subtype_id, "channel": channel, "severity": severity, "branch_id": branch_id}
+                       "subtype_id": subtype_id, "channel": channel, "severity": severity, "branch_id": branch_id,
+                       "branch_unassigned": branch_unassigned}
 
 
 @router.get("/summary", response_model=DashboardSummary)

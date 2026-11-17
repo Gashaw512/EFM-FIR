@@ -1,5 +1,7 @@
 from datetime import date
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
+import uuid
 from sqlalchemy import select
 
 from app.models import AuditLog, Branch, FraudSubtype, FraudType, Incident, IncidentStatus
@@ -13,12 +15,15 @@ def _reference_pair(db, category_name="Social Engineering Fraud", type_name="Phi
     if subtype is None:
         subtype = FraudSubtype(fraud_type_id=category.id, name=type_name, is_active=True)
         db.add(subtype)
-        db.commit()
+    if category.code is None:
+        category.code = f"T{category.id.hex[:6].upper()}"
+    db.commit()
     return category, subtype
 
 
 def _payload(category, subtype, **overrides):
     return {
+        "registration_request_id": str(uuid.uuid4()),
         "date_detected": "2026-10-12",
         "channel": "Mobile Banking",
         "fraud_category_id": str(category.id),
@@ -44,9 +49,8 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     category, subtype = _reference_pair(db)
     headers = actors["headers"]["officer"]
 
-    assert client.get("/api/reference/fraud-subtypes", params={"fraud_type_id": str(category.id)}, headers=headers).json() == [
-        {"id": str(subtype.id), "name": subtype.name}
-    ]
+    types = client.get("/api/reference/fraud-subtypes", params={"fraud_type_id": str(category.id)}, headers=headers).json()
+    assert len(types) == 1 and types[0]["id"] == str(subtype.id) and types[0]["name"] == subtype.name
     assert client.get("/api/reference/channels", headers=headers).json() == []
     assert client.post("/api/incidents", json={**_payload(category, subtype), "severity": None}, headers=headers).status_code == 422
     assert client.post("/api/incidents", json=_payload(category, subtype, severity="Urgent"), headers=headers).status_code == 422
@@ -57,7 +61,7 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert client.post("/api/incidents", json=_payload(other_category, subtype), headers=headers).status_code == 422
 
     incident = _create(client, headers, category, subtype)
-    assert incident["incident_ref"].startswith("EFM-FRD-2026-")
+    assert incident["incident_ref"].startswith(f"WEG-{category.code}-")
     assert incident["date_detected"] == "2026-10-12"
     assert incident["fraud_category"] == category.name and incident["fraud_type"] == subtype.name
     assert incident["severity"] == "High" and incident["control_gap_identified"] is None
@@ -74,10 +78,20 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert audit.record_ref == incident["incident_ref"]
 
 
-def test_registration_remains_available_before_optional_reference_values_are_configured(client, actors, db):
+def test_registration_requires_configured_incident_type_code_but_allows_missing_subtype(client, actors, db):
     category = db.scalar(select(FraudType).where(FraudType.name == "Card Linkage Change"))
+    category.code = None
+    category.next_incident_sequence = 1
+    db.commit()
     headers = actors["headers"]["officer"]
+    unconfigured = client.post("/api/incidents", json={
+        **_payload(category, None), "registration_request_id": str(uuid.uuid4()),
+    }, headers=headers)
+    assert unconfigured.status_code == 422
+    category.code = f"T{category.id.hex[:6].upper()}"
+    db.commit()
     response = client.post("/api/incidents", json={
+        "registration_request_id": str(uuid.uuid4()),
         "date_detected": "2026-10-13",
         "fraud_category_id": str(category.id),
         "severity": "Medium",
@@ -89,6 +103,61 @@ def test_registration_remains_available_before_optional_reference_values_are_con
     assert response.status_code == 201, response.text
     assert response.json()["fraud_type"] is None
     assert response.json()["channel"] is None
+
+
+def test_incident_id_sequence_is_independent_unbounded_and_retry_safe(client, actors, db):
+    category, subtype = _reference_pair(db)
+    category.next_incident_sequence = 1000
+    db.commit()
+    payload = _payload(category, subtype)
+    response = client.post("/api/incidents", json=payload, headers=actors["headers"]["officer"])
+    assert response.status_code == 201, response.text
+    first = response.json()
+    assert first["incident_ref"] == f"WEG-{category.code}-1000"
+    retry = client.post("/api/incidents", json=payload, headers=actors["headers"]["officer"])
+    assert retry.status_code == 201 and retry.json()["id"] == first["id"]
+    changed = {**payload, "brief_description": "Changed body with reused request id"}
+    assert client.post("/api/incidents", json=changed, headers=actors["headers"]["officer"]).status_code == 409
+
+    other_category, other_subtype = _reference_pair(db, "DR from No DR", "Synthetic Other Type")
+    other_start = other_category.next_incident_sequence
+    other = _create(client, actors["headers"]["officer"], other_category, other_subtype)
+    assert other["incident_ref"] == f"WEG-{other_category.code}-{other_start:03d}"
+
+
+def test_concurrent_incident_creation_uses_unique_per_type_sequences(client, actors, db):
+    category, subtype = _reference_pair(db, "Over Withdrawal Txn", "Synthetic Concurrent Type")
+    start = category.next_incident_sequence
+    headers = actors["headers"]["officer"]
+    payloads = [_payload(category, subtype, registration_request_id=str(uuid.uuid4()),
+                         brief_description=f"Synthetic concurrent incident {i}") for i in range(8)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        responses = list(pool.map(lambda body: client.post("/api/incidents", json=body, headers=headers), payloads))
+    assert all(item.status_code == 201 for item in responses), [item.text for item in responses]
+    refs = {item.json()["incident_ref"] for item in responses}
+    assert len(refs) == 8
+    assert refs == {f"WEG-{category.code}-{n:03d}" for n in range(start, start + 8)}
+
+
+def test_responsible_branch_and_clari5_alert_id_are_optional_searchable_and_editable(client, actors, db):
+    category, subtype = _reference_pair(db)
+    payload = _payload(category, subtype, external_reference="CLARI5-SYNTH-ALERT-401")
+    saved = _create(client, actors["headers"]["officer"], category, subtype, **{
+        "registration_request_id": payload["registration_request_id"],
+        "external_reference": payload["external_reference"],
+        "branch_id": None,
+    })
+    assert saved["responsible_branch"] is None and saved["external_reference"] == "CLARI5-SYNTH-ALERT-401"
+    found = client.get("/api/incidents", params={"search": "CLARI5-SYNTH-ALERT-401"}, headers=actors["headers"]["officer"]).json()
+    assert found["total"] == 1 and found["items"][0]["incident_ref"] == saved["incident_ref"]
+    branch = Branch(name="Synthetic Responsible Branch", code="SYN-RB-401")
+    db.add(branch); db.commit()
+    updated = client.patch(f"/api/incidents/{saved['id']}", json={"branch_id": str(branch.id), "external_reference": "CLARI5-SYNTH-ALERT-402"}, headers=actors["headers"]["supervisor"])
+    assert updated.status_code == 200 and updated.json()["responsible_branch"] == branch.name
+    assert updated.json()["external_reference"] == "CLARI5-SYNTH-ALERT-402"
+    _create(client, actors["headers"]["officer"], category, subtype, brief_description="Synthetic no branch incident")
+    without_branch = client.get("/api/incidents", params={"branch_unassigned": "true"}, headers=actors["headers"]["officer"]).json()
+    assert without_branch["total"] == 1 and without_branch["items"][0]["responsible_branch"] is None
 
 
 def test_registering_officer_can_submit_saved_draft_and_submission_is_audited(client, actors, db):

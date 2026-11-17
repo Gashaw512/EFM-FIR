@@ -99,6 +99,29 @@ def test_chart_data(client, actors, db):
     assert c["monthly_financial_loss_by_currency"][0] == {"month": "2026-01", "currency": "ETB", "financial_loss": "1300.25"}
 
 
+def test_missing_responsible_branch_is_counted_and_filterable(client, actors, db):
+    user = actors["users"]["officer"]
+    add_incident(db, user, ref="BR-NONE-1", when=date(2026, 5, 1), fraud_type="Card Linkage Change", status="Submitted")
+    branch = add_incident(db, user, ref="BR-SET-1", when=date(2026, 5, 2), fraud_type="Card Linkage Change", status="Submitted")
+    from app.models import Branch
+    assigned_branch = Branch(name="Synthetic Dashboard Branch", code="SYN-DASH-BR")
+    db.add(assigned_branch)
+    db.flush()
+    branch.branch_id = assigned_branch.id
+    db.commit()
+
+    headers = actors["headers"]["manager"]
+    all_summary = client.get("/api/dashboard/summary", headers=headers).json()
+    assert all_summary["total_incidents"] == 2
+    assert all_summary["affected_branches"] == 1
+    chart = client.get("/api/dashboard/charts", headers=headers).json()
+    assert {point["label"]: point["count"] for point in chart["by_branch"]} == {
+        "Not specified": 1, "Synthetic Dashboard Branch": 1,
+    }
+    missing = client.get("/api/dashboard/summary", params={"branch_unassigned": "true"}, headers=headers).json()
+    assert missing["total_incidents"] == 1 and missing["affected_branches"] == 0
+
+
 def test_recent_incidents_fields_ordering_and_pagination(client, actors, db):
     _seed(db, actors["users"]["officer"])
     h = actors["headers"]["readonly"]

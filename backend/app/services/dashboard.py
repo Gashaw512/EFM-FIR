@@ -5,11 +5,11 @@ from datetime import date
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.models import AppUser, Branch, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, InvestigationNote
+from app.models import AppUser, Branch, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, IncidentVictim, InvestigationNote
 from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, RecentIncident, RecentIncidentPage
 
 
-def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None) -> list:
+def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, branch_unassigned: bool = False, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None) -> list:
     conds = []
     detected = func.coalesce(Incident.date_detected, Incident.incident_date)
     if start:
@@ -26,6 +26,8 @@ def _conditions(start: date | None = None, end: date | None = None, fraud_type_i
         conds.append(Incident.severity == severity)
     if branch_id:
         conds.append(Incident.branch_id == branch_id)
+    elif branch_unassigned:
+        conds.append(Incident.branch_id.is_(None))
     if subtype_id:
         conds.append(Incident.fraud_subtype_id == subtype_id)
     if incident_ids is not None:
@@ -51,6 +53,13 @@ def summary(db: Session, **filters) -> DashboardSummary:
     counts = {name: n for name, n in db.execute(by_status)}
 
     confirmed = db.scalar(_apply(select(func.count(Incident.id)).where(Incident.is_confirmed_fraud.is_(True)), conds)) or 0
+    linked_victims = db.scalar(_apply(
+        select(func.count(func.distinct(IncidentVictim.victim_id))).select_from(Incident)
+        .join(IncidentVictim, IncidentVictim.incident_id == Incident.id), conds
+    )) or 0
+    affected_branches = db.scalar(_apply(
+        select(func.count(func.distinct(Incident.branch_id))).where(Incident.branch_id.is_not(None)), conds
+    )) or 0
 
     fin = _apply(
         select(
@@ -92,6 +101,8 @@ def summary(db: Session, **filters) -> DashboardSummary:
         high_critical_incidents=high_critical,
         awaiting_review_incidents=counts.get("Submitted", 0) + counts.get("Pending Approval", 0),
         requiring_follow_up_incidents=follow_up,
+        total_linked_victims=linked_victims,
+        affected_branches=affected_branches,
         financial_totals_by_currency=money,
     )
 

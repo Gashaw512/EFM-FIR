@@ -1,17 +1,15 @@
 """Incident registry operations using existing incident, financial, history and audit models."""
-import re
+import hashlib
 import json
 import uuid
-import zlib
 from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.core.config import get_settings
 from app.models import (
     AppUser,
     AuditLog,
@@ -66,6 +64,7 @@ def _bundle_query():
             AppUser.full_name,
             FinancialImpact,
             assigned_user.full_name,
+            Branch.name,
         )
         .join(FraudType, FraudType.id == Incident.fraud_type_id)
         .outerjoin(FraudSubtype, FraudSubtype.id == Incident.fraud_subtype_id)
@@ -73,6 +72,7 @@ def _bundle_query():
         .join(AppUser, AppUser.id == Incident.registered_by_id)
         .outerjoin(FinancialImpact, FinancialImpact.incident_id == Incident.id)
         .outerjoin(assigned_user, assigned_user.id == Incident.assigned_officer_id)
+        .outerjoin(Branch, Branch.id == Incident.branch_id)
     )
 
 
@@ -81,7 +81,7 @@ def _amount(value: Decimal | None) -> str:
 
 
 def _item(row) -> IncidentListItem:
-    incident, category, fraud_type, incident_status, registered_by, financial, _assigned = row
+    incident, category, fraud_type, incident_status, registered_by, financial, _assigned, responsible_branch = row
     loss = financial.actual_loss if financial else Decimal("0.00")
     recovered = financial.recovered_amount if financial else Decimal("0.00")
     return IncidentListItem(
@@ -99,6 +99,7 @@ def _item(row) -> IncidentListItem:
         currency=financial.currency if financial else "ETB",
         status=incident_status,
         registered_by=registered_by,
+        responsible_branch=responsible_branch,
     )
 
 
@@ -116,7 +117,7 @@ def _detail(
     row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
     if row is None:
         raise _not_found()
-    incident, _category, _fraud_type, _incident_status, _registered, _financial, assigned = row
+    incident, _category, _fraud_type, _incident_status, _registered, _financial, assigned, responsible_branch = row
     item = _item(row)
     if oversight:
         return IncidentDetail(
@@ -125,6 +126,7 @@ def _detail(
             historical_excel_registrar=None,
             fraud_category_id=incident.fraud_type_id,
             fraud_type_id=incident.fraud_subtype_id,
+            branch_id=incident.branch_id,
             incident_date=incident.incident_date,
             date_reported=incident.date_reported,
             detailed_description=None,
@@ -139,6 +141,7 @@ def _detail(
             created_at=incident.created_at,
             updated_at=incident.updated_at,
             status_history=[],
+            responsible_branch=responsible_branch,
         )
 
     from_status = aliased(IncidentStatus)
@@ -326,6 +329,7 @@ def _detail(
         historical_excel_registrar=incident.reporting_officer,
         fraud_category_id=incident.fraud_type_id,
         fraud_type_id=incident.fraud_subtype_id,
+        branch_id=incident.branch_id,
         incident_date=incident.incident_date,
         date_reported=incident.date_reported,
         detailed_description=incident.detailed_description,
@@ -349,6 +353,7 @@ def _detail(
             )
             for old, new, actor, at, reason in history_rows
         ],
+        responsible_branch=responsible_branch,
         associated_victims=associated_victims,
         victim_association_history=victim_association_history,
         associated_entities=associated_entities,
@@ -375,44 +380,52 @@ def _status(db: Session, name: str) -> IncidentStatus:
     return row
 
 
-def _next_reference(db: Session, detected_on: date) -> str:
-    settings = get_settings()
-    configured = db.get(SystemSetting, "incident_id_format")
-    template = configured.value if configured else "{prefix}-{year}-{seq}"
-    if template.count("{seq}") != 1:
-        raise HTTPException(500, "Incident ID format setting is invalid")
-    prefix = settings.incident_id_prefix.strip()
-    try:
-        before, after = template.split("{seq}")
-        head = before.format(prefix=prefix, year=detected_on.year)
-        tail = after.format(prefix=prefix, year=detected_on.year)
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(500, "Incident ID format setting is invalid") from exc
+def _allocate_reference(db: Session, fraud_category_id: uuid.UUID) -> str:
+    """Atomically reserve a type-specific sequence in the incident transaction."""
+    for _ in range(10_000):
+        allocation = db.execute(
+            update(FraudType)
+            .where(FraudType.id == fraud_category_id, FraudType.is_active.is_(True), FraudType.code.is_not(None))
+            .values(next_incident_sequence=FraudType.next_incident_sequence + 1)
+            .returning(FraudType.code, FraudType.next_incident_sequence)
+        ).one_or_none()
+        if allocation is None:
+            raise HTTPException(422, "The selected fraud type has no approved Incident ID code. Ask a reference administrator to configure one.")
+        code, next_value = allocation
+        candidate = f"WEG-{code}-{next_value - 1:03d}"
+        # Historical imports can already occupy this namespace; never reuse them.
+        if db.scalar(select(Incident.id).where(Incident.incident_ref == candidate)) is None:
+            return candidate
+    raise HTTPException(409, "Could not find an unused Incident ID sequence; contact system support")
 
-    lock_key = zlib.crc32(f"efm-fir-incident-id:{prefix}".encode("utf-8"))
-    if lock_key >= 2**31:
-        lock_key -= 2**32
-    db.execute(select(func.pg_advisory_xact_lock(lock_key, detected_on.year)))
 
-    pattern = re.compile(r"^" + re.escape(head) + r"(\d+)" + re.escape(tail) + r"$")
-    refs = db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.like(f"{head}%"))).all()
-    last = max((int(match.group(1)) for ref in refs if (match := pattern.fullmatch(ref))), default=0)
-    sequence = str(last + 1).zfill(settings.incident_id_seq_digits)
-    try:
-        return template.format(prefix=prefix, year=detected_on.year, seq=sequence)
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(500, "Incident ID format setting is invalid") from exc
+def _registration_payload_hash(data: IncidentCreate) -> str:
+    payload = data.model_dump(exclude={"registration_request_id"}, mode="json")
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> IncidentDetail:
+    fingerprint = _registration_payload_hash(data)
+    existing = db.scalar(select(Incident).where(Incident.registration_request_id == data.registration_request_id))
+    if existing is not None:
+        if existing.registration_payload_hash != fingerprint:
+            raise HTTPException(409, "This registration request ID was already used for different incident details")
+        return _detail(db, existing.id)
     _validate_type_pair(db, data.fraud_category_id, data.fraud_type_id)
+    branch = db.get(Branch, data.branch_id) if data.branch_id else None
+    if data.branch_id and (branch is None or not branch.is_active):
+        raise HTTPException(422, "Responsible branch is not available")
     initial_status = _status(db, "Draft" if data.action == "save" else "Submitted")
     incident = Incident(
-        incident_ref=_next_reference(db, data.date_detected),
+        incident_ref=_allocate_reference(db, data.fraud_category_id),
+        registration_request_id=data.registration_request_id,
+        registration_payload_hash=fingerprint,
+        external_reference=(data.external_reference or "").strip() or None,
         incident_date=data.date_detected,
         date_detected=data.date_detected,
         fraud_type_id=data.fraud_category_id,
         fraud_subtype_id=data.fraud_type_id,
+        branch_id=data.branch_id,
         status_id=initial_status.id,
         brief_description=data.brief_description.strip(),
         severity=data.severity,
@@ -458,6 +471,11 @@ def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> I
         db.commit()
     except IntegrityError as exc:
         db.rollback()
+        existing = db.scalar(select(Incident).where(Incident.registration_request_id == data.registration_request_id))
+        if existing is not None and existing.registration_payload_hash == fingerprint:
+            return _detail(db, existing.id)
+        if existing is not None:
+            raise HTTPException(409, "This registration request ID was already used for different incident details") from exc
         raise HTTPException(409, "Could not allocate a unique Incident ID; please retry") from exc
     return _detail(db, incident.id)
 
@@ -474,6 +492,7 @@ def list_incidents(
     status_id: uuid.UUID | None,
     channel: str | None = None,
     branch_id: uuid.UUID | None = None,
+    branch_unassigned: bool = False,
     page: int,
     page_size: int,
     sort_by: str,
@@ -483,7 +502,7 @@ def list_incidents(
     conds = []
     if search:
         term = f"%{search.strip()}%"
-        conds.append(Incident.incident_ref.ilike(term) | Incident.brief_description.ilike(term))
+        conds.append(Incident.incident_ref.ilike(term) | Incident.brief_description.ilike(term) | Incident.external_reference.ilike(term))
     if date_from:
         conds.append(detected >= date_from)
     if date_to:
@@ -500,6 +519,8 @@ def list_incidents(
         conds.append(Incident.fraud_channel == channel)
     if branch_id:
         conds.append(Incident.branch_id == branch_id)
+    elif branch_unassigned:
+        conds.append(Incident.branch_id.is_(None))
 
     count_stmt = select(func.count(Incident.id))
     for condition in conds:
@@ -562,6 +583,10 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
         raise HTTPException(422, "Amount recovered cannot exceed financial loss")
     if "currency" in provided and not {"financial_loss", "amount_recovered"}.issubset(provided):
         raise HTTPException(422, "Changing currency requires both financial_loss and amount_recovered in the new currency")
+    if provided.get("branch_id"):
+        branch = db.get(Branch, provided["branch_id"])
+        if branch is None or not branch.is_active:
+            raise HTTPException(422, "Responsible branch is not available")
 
     audit_fields: list[str] = []
     value_mapping = {
@@ -572,13 +597,15 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
         "severity": "severity",
         "brief_description": "brief_description",
         "control_gap_identified": "control_gap_identified",
+        "branch_id": "branch_id",
+        "external_reference": "external_reference",
     }
     for api_field, model_field in value_mapping.items():
         if api_field in provided:
             value = provided[api_field]
-            if api_field in ("channel", "brief_description") and value is not None:
+            if api_field in ("channel", "brief_description", "external_reference") and value is not None:
                 value = value.strip()
-            if api_field == "channel":
+            if api_field in ("channel", "external_reference"):
                 value = value or None
             if api_field == "control_gap_identified":
                 value = (value or "").strip() or None
@@ -715,17 +742,17 @@ def change_confirmation(
 
 
 def available_channels(db: Session) -> list[str]:
-    observed = set(db.scalars(
-        select(Incident.fraud_channel)
-        .where(Incident.fraud_channel.is_not(None), Incident.fraud_channel != "")
-        .distinct()
-    ))
     setting = db.get(SystemSetting, "incident_channels")
     if setting:
         try:
             configured = json.loads(setting.value)
             if isinstance(configured, list) and all(isinstance(value, str) for value in configured):
-                observed.update(value for value in configured if value.strip())
+                return sorted({value.strip() for value in configured if value.strip()}, key=str.casefold)
         except (TypeError, json.JSONDecodeError):
             pass
+    observed = set(db.scalars(
+        select(Incident.fraud_channel)
+        .where(Incident.fraud_channel.is_not(None), Incident.fraud_channel != "")
+        .distinct()
+    ))
     return sorted(observed, key=str.casefold)

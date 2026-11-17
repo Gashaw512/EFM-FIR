@@ -27,6 +27,8 @@ class DashboardSummary(BaseModel):
     high_critical_incidents: int
     awaiting_review_incidents: int
     requiring_follow_up_incidents: int
+    total_linked_victims: int
+    affected_branches: int
     financial_totals_by_currency: list[CurrencyTotals]
 
 

@@ -59,6 +59,7 @@ def list_incidents(
     status_id: uuid.UUID | None = None,
     channel: str | None = Query(default=None, max_length=100),
     branch_id: uuid.UUID | None = None,
+    branch_unassigned: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort_by: Literal["date_detected", "incident_ref", "severity", "financial_loss", "status", "created_at"] = "date_detected",
@@ -68,6 +69,8 @@ def list_incidents(
 ) -> IncidentPage:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "date_from must not be after date_to")
+    if branch_id and branch_unassigned:
+        raise HTTPException(422, "Choose a specific responsible branch or records without a branch")
     return svc.list_incidents(
         db,
         search=search,
@@ -79,6 +82,7 @@ def list_incidents(
         status_id=status_id,
         channel=channel,
         branch_id=branch_id,
+        branch_unassigned=branch_unassigned,
         page=page,
         page_size=page_size,
         sort_by=sort_by,
