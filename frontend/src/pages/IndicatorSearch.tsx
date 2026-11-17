@@ -4,12 +4,13 @@ import { Link, useParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
+import { moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const TYPES = ["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"] as const;
 interface Result {
   found: boolean; indicator_id: string | null; indicator_type: string; value: string | null;
-  incident_count: number; incident_refs: string[]; incident_links: { id: string; incident_ref: string }[];
+  incident_count: number; incident_refs: string[]; incident_links: { id: string; incident_ref: string; relationship_sources: string[] }[];
   first_observed_date: string | null; last_observed_date: string | null;
   entities: { id: string; entity_ref: string; entity_type: string }[]; victims: string[];
   victim_profiles: { id: string; victim_ref: string }[];
@@ -71,13 +72,13 @@ export default function IndicatorSearch() {
         <div><dt className="text-xs text-ink-muted">First / last observed</dt><dd>{result.first_observed_date ?? "—"} / {result.last_observed_date ?? "—"}</dd></div>
       </dl>
       <h3 className="mt-4 text-sm font-semibold">Related incidents</h3>
-      {result.incident_links.length ? <ul className="mt-2 space-y-1 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}
+      {result.incident_links.length ? <ul className="mt-2 space-y-2 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><p className="text-xs text-ink-muted">{item.relationship_sources.join("; ") || "Recorded historical link"}</p></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated people and organizations</h3>
       {result.entities.length ? <ul className="mt-2 space-y-1 text-sm">{result.entities.map((entity) => <li key={entity.id}><Link className="text-brand underline" to={`/entities/${entity.id}`}>{entity.entity_ref}</Link><span className="ml-2 text-ink-muted">{entity.entity_type}</span></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No entity profiles are linked.</p>}
       <h3 className="mt-4 text-sm font-semibold">Associated victims</h3>
       {result.victim_profiles.length ? <ul className="mt-2 space-y-1 text-sm">{result.victim_profiles.map((victim) => <li key={victim.id}><Link className="text-brand underline" to={`/victims/${victim.id}`}>{victim.victim_ref}</Link></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No victim profiles are linked or visible to you.</p>}</Card>
       <div className="space-y-4">
-        <Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency} className="flex justify-between py-2"><span>{x.currency}</span><span>{x.total_exposure}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card>
+        <Card title="Financial exposure by currency">{result.financial_exposure_by_currency.length ? <ul className="divide-y divide-line">{result.financial_exposure_by_currency.map((x) => <li key={x.currency} className="flex justify-between py-2"><span>{x.currency}</span><span className="text-right tabular-nums">{moneyText(x.total_exposure)}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No financial records are associated.</p>}</Card>
         <Card title="Related indicators">{result.related_indicators.length ? <ul className="divide-y divide-line">{result.related_indicators.map((x) => <li key={x.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/indicators/${x.id}`}>{x.indicator_type}</Link><span className="ml-2 text-ink-muted">{x.value}</span></li>)}</ul> : <EmptyState title="No related indicators" description="Related values appear when they are linked to these records." />}</Card>
       </div>
     </div> : <EmptyState title="No historical match" description="No indicator has been recorded with this value." />)}

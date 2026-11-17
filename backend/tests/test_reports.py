@@ -56,6 +56,9 @@ def test_csv_export_is_permission_checked_filtered_safe_and_audited(client, acto
     assert client.get("/api/audit", headers=actors["headers"]["officer"]).status_code == 403
     audit_page = client.get("/api/audit", params={"search": "INCIDENT_REGISTER_EXPORTED"}, headers=actors["headers"]["admin"])
     assert audit_page.status_code == 200 and audit_page.json()["total"] >= 1
+    exact_incident_audit = client.get("/api/audit", params={"record_ref": "CSV-1"}, headers=actors["headers"]["admin"])
+    assert exact_incident_audit.status_code == 200 and exact_incident_audit.json()["items"]
+    assert all(item["record_ref"] == "CSV-1" for item in exact_incident_audit.json()["items"])
     assert "previous_value" not in audit_page.text and "new_value" not in audit_page.text
     financial_report = client.get("/api/reports/summary.csv", params={"group_by": "financial", "start_date": "2026-06-01", "end_date": "2026-06-30"}, headers=actors["headers"]["manager"])
     assert financial_report.status_code == 200 and "Currency,Financial Loss" in financial_report.text and "ETB" in financial_report.text
@@ -65,6 +68,8 @@ def test_csv_export_is_permission_checked_filtered_safe_and_audited(client, acto
     assert currency_register.status_code == 200 and "CSV-1" in currency_register.text
     monthly_report = client.get("/api/reports/summary.csv", params={"group_by": "monthly_financial", "start_date": "2026-06-01", "end_date": "2026-06-30"}, headers=actors["headers"]["manager"])
     assert monthly_report.status_code == 200 and "2026-06,ETB" in monthly_report.text
+    recovery_report = client.get("/api/reports/summary.csv", params={"group_by": "monthly_recovery", "start_date": "2026-06-01", "end_date": "2026-06-30"}, headers=actors["headers"]["manager"])
+    assert recovery_report.status_code == 200 and "Month,Currency,Amount Recovered" in recovery_report.text
     branch_report = client.get("/api/reports/summary.csv", params={"group_by": "branch", "branch_unassigned": "true"}, headers=actors["headers"]["manager"])
     assert branch_report.status_code == 200 and "Not specified" in branch_report.text
 

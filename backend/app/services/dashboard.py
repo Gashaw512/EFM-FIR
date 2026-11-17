@@ -6,7 +6,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from app.models import AppUser, Branch, FinancialImpact, FraudSubtype, FraudType, Incident, IncidentSource, IncidentStatus, IncidentVictim, InvestigationNote
-from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, RecentIncident, RecentIncidentPage
+from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, MonthlyRecoveryPoint, RecentIncident, RecentIncidentPage
 
 
 def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, branch_unassigned: bool = False, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None, currency: str | None = None) -> list:
@@ -146,7 +146,8 @@ def charts(db: Session, **filters) -> DashboardCharts:
         .group_by(branch_label).order_by(func.count(Incident.id).desc(), branch_label), conds
     )).all()
     month_fin = db.execute(_apply(
-        select(month, FinancialImpact.currency, func.sum(FinancialImpact.actual_loss))
+        select(month, FinancialImpact.currency, func.sum(FinancialImpact.actual_loss),
+               func.sum(FinancialImpact.recovered_amount))
         .select_from(Incident).join(FinancialImpact, FinancialImpact.incident_id == Incident.id)
         .group_by(month, FinancialImpact.currency).order_by(month, FinancialImpact.currency), conds
     )).all()
@@ -162,6 +163,7 @@ def charts(db: Session, **filters) -> DashboardCharts:
         by_channel=pts(by_channel),
         by_branch=pts(by_branch),
         monthly_financial_loss_by_currency=[MonthlyFinancialPoint(month=m, currency=c, financial_loss=format(v or 0, ".2f")) for m, c, v in month_fin],
+        monthly_recovery_by_currency=[MonthlyRecoveryPoint(month=m, currency=c, amount_recovered=format(recovered or 0, ".2f")) for m, c, _loss, recovered in month_fin],
     )
 
 

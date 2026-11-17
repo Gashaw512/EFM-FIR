@@ -24,7 +24,7 @@ from app.services import dashboard as dashboard_service
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
-ReportKind = Literal["fraud_category", "fraud_type", "branch", "severity", "status", "financial", "monthly_trend", "monthly_financial"]
+ReportKind = Literal["fraud_category", "fraud_type", "branch", "severity", "status", "financial", "monthly_trend", "monthly_financial", "monthly_recovery"]
 MAX_HISTORY_EXPORT_ROWS = 20000
 
 
@@ -175,6 +175,9 @@ def summary_csv(
     elif group_by == "monthly_financial":
         writer.writerow(["Month", "Currency", "Financial Loss"])
         writer.writerows([row.month, row.currency, row.financial_loss] for row in charts.monthly_financial_loss_by_currency)
+    elif group_by == "monthly_recovery":
+        writer.writerow(["Month", "Currency", "Amount Recovered"])
+        writer.writerows([row.month, row.currency, row.amount_recovered] for row in charts.monthly_recovery_by_currency)
     else:
         field = {"fraud_category": charts.by_fraud_type, "fraud_type": charts.by_fraud_subtype,
                  "branch": charts.by_branch,

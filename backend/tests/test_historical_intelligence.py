@@ -287,6 +287,7 @@ def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, d
     assert profile.status_code == 200
     assert profile.json()["value"] == "[restricted]"
     assert {item["incident_ref"] for item in profile.json()["incident_links"]} == {"EFM-IND-UAT-001", "EFM-IND-UAT-002"}
+    assert all("Direct incident link" in item["relationship_sources"] for item in profile.json()["incident_links"])
 
     revealed = client.post("/api/indicators/search", headers=actors["headers"]["supervisor"], json=search_body)
     assert revealed.status_code == 200

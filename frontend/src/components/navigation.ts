@@ -4,6 +4,7 @@ import {
   Fingerprint,
   LayoutDashboard,
   ListChecks,
+  Search,
   type LucideIcon,
   ScrollText,
   Settings,
@@ -24,6 +25,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
   { label: "Fraud Incident Registry", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
+  { label: "Historical Intelligence", path: "/intelligence", icon: Search, anyPermissions: ["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"] },
   { label: "People & Organizations", path: "/entities", icon: UserRound, permission: "entity.view" },
   { label: "Victim Registry", path: "/victims", icon: Users, anyPermissions: ["victim.view", "victim.search"] },
   { label: "Identifiers & Indicators", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },

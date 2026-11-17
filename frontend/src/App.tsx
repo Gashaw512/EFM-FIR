@@ -19,6 +19,7 @@ const AuditTrail = lazy(() => import("./pages/AuditTrail"));
 const EntityRegistry = lazy(() => import("./pages/EntityRegistry"));
 const VictimRegistry = lazy(() => import("./pages/VictimRegistry"));
 const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
+const HistoricalIntelligence = lazy(() => import("./pages/HistoricalIntelligence"));
 const SystemStatus = lazy(() => import("./pages/SystemStatus"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
@@ -37,6 +38,9 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="status" element={<SystemStatus />} />
+          <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"]} />}>
+            <Route path="intelligence" element={<HistoricalIntelligence />} />
+          </Route>
           <Route element={<ProtectedRoute permission="entity.view" />}>
             <Route path="entities" element={<EntityRegistry />} />
             <Route path="entities/:entityId" element={<EntityRegistry />} />

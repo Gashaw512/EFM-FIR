@@ -1,5 +1,6 @@
 """Historical exact-match indicator storage and search; no monitoring or blocking actions."""
 import uuid
+from collections import defaultdict
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -70,19 +71,20 @@ def create_indicator(db: Session, data: IndicatorCreate, actor_id: uuid.UUID) ->
     return indicator
 
 
-def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, include_victims: bool, actor_id: uuid.UUID) -> IndicatorSearchResult:
+def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, include_entities: bool,
+                     include_victims: bool, actor_id: uuid.UUID) -> IndicatorSearchResult:
     digest = lookup_hmac(kind, value)
     indicator = db.scalar(select(HistoricalIndicator).where(
         HistoricalIndicator.indicator_type == kind, HistoricalIndicator.lookup_hmac == digest,
     ))
     entity_identifiers = list(db.scalars(select(EntityIdentifier).where(
-        EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest)))
+        EntityIdentifier.identifier_type == kind, EntityIdentifier.lookup_hmac == digest))) if include_entities else []
     victim_match = {
         "Bank Account": Victim.account_reference_hmac,
         "Telephone Number": Victim.phone_hmac,
         "Email Address": Victim.email_hmac,
     }.get(kind)
-    victim_rows = list(db.scalars(select(Victim).where(victim_match == digest))) if victim_match is not None else []
+    victim_rows = list(db.scalars(select(Victim).where(victim_match == digest))) if include_victims and victim_match is not None else []
     if indicator is None and not entity_identifiers and not victim_rows:
         record_audit(db, user_id=actor_id, action="INDICATOR_SEARCHED", record_type="historical_indicator",
                      details=f"No-match exact lookup; type={kind}")
@@ -93,29 +95,42 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
             first_observed_date=None, last_observed_date=None, entities=[], victims=[], related_indicators=[],
             financial_exposure_by_currency=[])
 
-    incident_ids = set(db.scalars(select(IncidentIndicator.incident_id).where(IncidentIndicator.indicator_id == indicator.id))) if indicator else set()
-    entity_ids = set(db.scalars(select(EntityIndicator.entity_id).where(EntityIndicator.indicator_id == indicator.id))) if indicator else set()
+    incident_ids: set[uuid.UUID] = set()
+    relationship_sources: dict[uuid.UUID, set[str]] = defaultdict(set)
+    if indicator:
+        direct_links = db.execute(select(IncidentIndicator.incident_id).where(
+            IncidentIndicator.indicator_id == indicator.id)).all()
+        for (incident_id,) in direct_links:
+            incident_ids.add(incident_id)
+            relationship_sources[incident_id].add("Direct incident link")
+    entity_ids = set(db.scalars(select(EntityIndicator.entity_id).where(
+        EntityIndicator.indicator_id == indicator.id))) if indicator and include_entities else set()
     entity_ids.update(row.entity_id for row in entity_identifiers)
-    victim_ids = set(db.scalars(select(VictimIndicator.victim_id).where(VictimIndicator.indicator_id == indicator.id))) if indicator else set()
+    victim_ids = set(db.scalars(select(VictimIndicator.victim_id).where(
+        VictimIndicator.indicator_id == indicator.id))) if indicator and include_victims else set()
     victim_ids.update(v.id for v in victim_rows)
     if entity_ids:
-        incident_ids.update(db.scalars(select(IncidentEntity.incident_id).where(IncidentEntity.entity_id.in_(entity_ids))))
+        for (incident_id,) in db.execute(select(IncidentEntity.incident_id).where(IncidentEntity.entity_id.in_(entity_ids))):
+            incident_ids.add(incident_id)
+            relationship_sources[incident_id].add("Through linked person or organization")
     if victim_ids:
-        incident_ids.update(db.scalars(select(IncidentVictim.incident_id).where(IncidentVictim.victim_id.in_(victim_ids))))
+        for (incident_id,) in db.execute(select(IncidentVictim.incident_id).where(IncidentVictim.victim_id.in_(victim_ids))):
+            incident_ids.add(incident_id)
+            relationship_sources[incident_id].add("Through linked victim")
     incidents = list(db.execute(select(Incident.id, Incident.incident_ref, func.coalesce(Incident.date_detected, Incident.incident_date))
         .where(Incident.id.in_(incident_ids)).order_by(Incident.incident_ref))) if incident_ids else []
     dates = [row[2] for row in incidents]
     financial = db.execute(select(FinancialImpact.currency, func.sum(FinancialImpact.total_exposure))
         .where(FinancialImpact.incident_id.in_(incident_ids)).group_by(FinancialImpact.currency)
         .order_by(FinancialImpact.currency)).all() if incident_ids else []
-    entities = db.scalars(select(Entity).where(Entity.id.in_(entity_ids)).order_by(Entity.entity_ref)).all() if entity_ids else []
+    entities = db.scalars(select(Entity).where(Entity.id.in_(entity_ids)).order_by(Entity.entity_ref)).all() if include_entities and entity_ids else []
     victim_profiles = db.execute(select(Victim.id, Victim.victim_ref).where(Victim.id.in_(victim_ids)).order_by(Victim.victim_ref)).all() if include_victims and victim_ids else []
     related_ids = set()
     if incident_ids:
         related_ids.update(db.scalars(select(IncidentIndicator.indicator_id).where(IncidentIndicator.incident_id.in_(incident_ids))))
-    if entity_ids:
+    if include_entities and entity_ids:
         related_ids.update(db.scalars(select(EntityIndicator.indicator_id).where(EntityIndicator.entity_id.in_(entity_ids))))
-    if victim_ids:
+    if include_victims and victim_ids:
         related_ids.update(db.scalars(select(VictimIndicator.indicator_id).where(VictimIndicator.victim_id.in_(victim_ids))))
     related_query = select(HistoricalIndicator).where(HistoricalIndicator.id.in_(related_ids)).order_by(HistoricalIndicator.indicator_type).limit(50) if related_ids else None
     if related_query is not None and indicator is not None:
@@ -129,11 +144,12 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
         encrypted_value = {"Bank Account": victim_rows[0].account_reference_encrypted,
                            "Telephone Number": victim_rows[0].phone_encrypted,
                            "Email Address": victim_rows[0].email_encrypted}.get(kind)
-    raw = decrypt_field(encrypted_value) if reveal and encrypted_value else None
+    raw = decrypt_field(encrypted_value) if reveal and indicator is not None and encrypted_value else None
     return IndicatorSearchResult(found=True, indicator_id=indicator.id if indicator else None, indicator_type=kind,
-        value=raw if reveal else "[restricted]", incident_count=len(incidents),
+        value=raw if raw is not None else "[restricted]", incident_count=len(incidents),
         incident_refs=[row[1] for row in incidents], first_observed_date=min(dates) if dates else (indicator.first_observed_date if indicator else None),
-        incident_links=[{"id": str(row[0]), "incident_ref": row[1]} for row in incidents],
+        incident_links=[{"id": str(row[0]), "incident_ref": row[1],
+                          "relationship_sources": sorted(relationship_sources.get(row[0], set()))} for row in incidents],
         last_observed_date=max(dates) if dates else (indicator.last_observed_date if indicator else None),
         entities=[{"id": str(entity.id), "entity_ref": entity.entity_ref, "entity_type": entity.entity_type} for entity in entities],
         victims=[ref for _, ref in victim_profiles],
@@ -143,7 +159,8 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
         financial_exposure_by_currency=[{"currency": currency, "total_exposure": format(amount or 0, ".2f")} for currency, amount in financial])
 
 
-def get_indicator(db: Session, indicator_id: uuid.UUID, *, reveal: bool, include_victims: bool, actor_id: uuid.UUID):
+def get_indicator(db: Session, indicator_id: uuid.UUID, *, reveal: bool, include_entities: bool,
+                  include_victims: bool, actor_id: uuid.UUID):
     indicator = db.get(HistoricalIndicator, indicator_id)
     if indicator is None:
         raise HTTPException(404, "Historical indicator not found")
@@ -151,5 +168,5 @@ def get_indicator(db: Session, indicator_id: uuid.UUID, *, reveal: bool, include
     value = decrypt_field(indicator.value_encrypted)
     if value is None:
         raise HTTPException(404, "Historical indicator not found")
-    return search_indicator(db, indicator.indicator_type, value, reveal=reveal,
+    return search_indicator(db, indicator.indicator_type, value, reveal=reveal, include_entities=include_entities,
                             include_victims=include_victims, actor_id=actor_id)

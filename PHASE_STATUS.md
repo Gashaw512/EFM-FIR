@@ -88,3 +88,13 @@ No permission grants were expanded and no schema changes were made.
 - Entity and indicator unlinking endpoints are not present. Victim unlinking is already permission-checked and audited. Do not add entity/indicator unlink behavior until association-history retention and the existing permission grant are approved.
 - Reference controls remain native dropdowns/type-ahead; a custom searchable selector has not been added. Test actual reference-list size with officers before adding complexity.
 - Historical relationship exports and unified search need isolated PostgreSQL API tests and role-based browser UAT before business use.
+
+## Connected historical workspace refinement (2026-11-17)
+
+- Moved unified record search from the Incident Registry into a dedicated, role-gated **Historical Intelligence** navigation page. Incident searches support date, category, subtype, status, and responsible-branch filters, including unassigned branch records. Entity, victim, and indicator searches continue to use their existing permission-dependent methods; sensitive identifiers remain exact-match only.
+- Added a monthly recovery-by-currency dashboard table and a matching authorized CSV report. Recovery and loss remain grouped by currency.
+- Indicator search results now label direct incident links and links found through profiles only when the user has the corresponding entity/victim visibility permission. Indicator profile links lead to incident and authorized profile records.
+- Incident Details now includes a recent, read-only audit excerpt for users with `audit.view`. The API supports exact `record_ref` filtering; the full Audit Trail remains authoritative and remains linked from the details page.
+- Added [ASSOCIATION_UNLINK_POLICY_RECOMMENDATION.md](ASSOCIATION_UNLINK_POLICY_RECOMMENDATION.md). Entity and indicator link removal remains unavailable pending management approval of role authority and inactive-link history. No permission grant was added.
+- Re-reviewed [DATE_MODEL_RECOMMENDATION.md](DATE_MODEL_RECOMMENDATION.md). Keep its proposed meanings and additive occurrence-date model pending the records owner's approval; no historical dates were reinterpreted.
+- Verification for this increment: Python compilation, TypeScript check, and Vite production build passed. Backend tests were not run because the isolated PostgreSQL target is not configured in the environment; browser UAT was not run. No database or migration operation was performed.

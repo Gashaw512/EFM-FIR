@@ -55,6 +55,13 @@ export default function IncidentDetails() {
   const [indicatorLinkMessage, setIndicatorLinkMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const incident = query.data;
+  const auditEvents = useQuery({
+    queryKey: ["incident-audit", incidentId, incident?.incident_ref],
+    enabled: Boolean(incident && can("audit.view")),
+    queryFn: async () => (await api.get<{ items: { id: string; occurred_at: string; actor: string | null; action: string; record_type: string; record_ref: string | null }[] }>("/audit", {
+      params: { record_ref: incident?.incident_ref, page: 1, page_size: 10 },
+    })).data,
+  });
 
   useEffect(() => {
     if (incident) setForm(initialEdit(incident));
@@ -172,7 +179,7 @@ export default function IncidentDetails() {
         {fullView && can("indicator.search") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#indicators">Identifiers and indicators</a>}
         {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#related-incidents">Related incidents</a>}
         {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#status-history">Status history</a>}
-        {can("audit.view") && <Link className="rounded px-3 py-2 text-brand hover:bg-surface-alt" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Audit history</Link>}
+        {can("audit.view") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#audit-history">Audit history</a>}
       </nav>
       <section id="incident-information" className="scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
@@ -381,6 +388,10 @@ export default function IncidentDetails() {
           <div className="text-sm text-ink"><span className="font-medium">{entry.from_status ?? "Created"}</span> → <span className="font-medium">{entry.to_status}</span>{entry.reason && <p className="mt-1 text-xs text-ink-muted">{entry.reason}</p>}</div>
           <div className="text-xs text-ink-muted">{entry.changed_by} · {new Date(entry.changed_at).toLocaleString()}</div>
         </li>)}</ol> : <p className="px-5 py-5 text-sm text-ink-muted">No status history is available.</p>}
+      </section>}
+      {can("audit.view") && <section id="audit-history" className="mt-5 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-white">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4"><div><h2 className="text-sm font-semibold text-ink-strong">Audit history</h2><p className="mt-1 text-xs text-ink-muted">Recent actions recorded for this incident. Sensitive field values are omitted.</p></div><Link className="text-sm font-medium text-brand underline" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Open full Audit Trail</Link></div>
+        {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : auditEvents.data?.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{auditEvents.data.items.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{entry.action}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No audit entries are available for this incident.</p>}
       </section>}
       {types.error && editing && <div className="mt-4"><ErrorState message={errorMessage(types.error)} onRetry={() => void types.refetch()} /></div>}
     </div>

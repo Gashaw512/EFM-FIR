@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { moneyText } from "../lib/incidents";
+import { useAuth } from "../lib/auth";
 
 const CountChart = lazy(() => import("../components/DashboardCountChart"));
 
@@ -48,6 +49,7 @@ interface Charts {
   by_channel: Point[];
   by_branch: Point[];
   monthly_financial_loss_by_currency: { month: string; currency: string; financial_loss: string }[];
+  monthly_recovery_by_currency: { month: string; currency: string; amount_recovered: string }[];
 }
 interface Recent {
   id: string;
@@ -104,6 +106,7 @@ function CompactMetric({ label, value }: { label: string; value: string }) {
 }
 
 export default function Dashboard() {
+  const { can } = useAuth();
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const [page, setPage] = useState(1);
@@ -149,7 +152,8 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" description="Management overview of registered incidents and recorded financial outcomes." />
+      <PageHeader title="Dashboard" description="Management overview of registered incidents and recorded financial outcomes."
+        actions={<div className="flex flex-wrap gap-2">{can("incident.create") && <Link to="/incidents/new" className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong">Register incident</Link>}<Link to="/intelligence" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Search history</Link>{can("report.view") && <Link to="/reports" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Open reports</Link>}</div>} />
 
       <details className="group mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-strong">
@@ -284,6 +288,10 @@ export default function Dashboard() {
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly financial loss by currency</h2>
             {(charts.data?.monthly_financial_loss_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Financial loss</th></tr></thead><tbody>{charts.data?.monthly_financial_loss_by_currency.map((r) => <tr key={`${r.month}-${r.currency}`} className="border-t border-line"><td className="px-4 py-2">{r.month}</td><td className="px-4 py-2">{r.currency}</td><td className="px-4 py-2 text-right">{moneyText(r.financial_loss)}</td></tr>)}</tbody></table></div>}
           </section>
+              <section className="overflow-hidden rounded-lg border border-line bg-white">
+                <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Monthly recovery by currency</h2>
+                {(charts.data?.monthly_recovery_by_currency ?? []).length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No recovery records are available.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-4 py-3">Month</th><th className="px-4 py-3">Currency</th><th className="px-4 py-3 text-right">Amount recovered</th></tr></thead><tbody>{charts.data?.monthly_recovery_by_currency.map((row) => <tr key={`${row.month}-${row.currency}`} className="border-t border-line"><td className="px-4 py-2">{row.month}</td><td className="px-4 py-2">{row.currency}</td><td className="px-4 py-2 text-right tabular-nums">{moneyText(row.amount_recovered)}</td></tr>)}</tbody></table></div>}
+              </section>
             </div>
           </details>
 

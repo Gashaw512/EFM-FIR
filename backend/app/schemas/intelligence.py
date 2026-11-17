@@ -282,6 +282,12 @@ class IndicatorLink(BaseModel):
     value: str
 
 
+class IndicatorIncidentLink(BaseModel):
+    id: uuid.UUID
+    incident_ref: str
+    relationship_sources: list[str] = Field(default_factory=list)
+
+
 class IndicatorSearchResult(BaseModel):
     found: bool
     indicator_id: uuid.UUID | None = None
@@ -289,7 +295,7 @@ class IndicatorSearchResult(BaseModel):
     value: str | None
     incident_count: int
     incident_refs: list[str]
-    incident_links: list[dict[str, str]] = Field(default_factory=list)
+    incident_links: list[IndicatorIncidentLink] = Field(default_factory=list)
     first_observed_date: date | None
     last_observed_date: date | None
     entities: list[dict[str, str]]

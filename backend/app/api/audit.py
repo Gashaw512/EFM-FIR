@@ -33,6 +33,7 @@ class AuditPage(BaseModel):
 @router.get("", response_model=AuditPage)
 def list_audit(
     search: str | None = Query(default=None, max_length=100),
+    record_ref: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
     _: AuthContext = Depends(require_permission(AUDIT_VIEW)),
@@ -42,10 +43,14 @@ def list_audit(
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(or_(AuditLog.action.ilike(pattern), AuditLog.record_type.ilike(pattern), AuditLog.record_ref.ilike(pattern)))
+    if record_ref:
+        stmt = stmt.where(AuditLog.record_ref == record_ref.strip())
     total_stmt = select(func.count(AuditLog.id))
     if search:
         pattern = f"%{search.strip()}%"
         total_stmt = total_stmt.where(or_(AuditLog.action.ilike(pattern), AuditLog.record_type.ilike(pattern), AuditLog.record_ref.ilike(pattern)))
+    if record_ref:
+        total_stmt = total_stmt.where(AuditLog.record_ref == record_ref.strip())
     total = db.scalar(total_stmt) or 0
     rows = db.execute(stmt.order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     return AuditPage(items=[AuditItem(id=log.id, occurred_at=log.occurred_at, actor=name, action=log.action,

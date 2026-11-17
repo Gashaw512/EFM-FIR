@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_permission
-from app.core.permissions import ENTITY_EDIT, INDICATOR_CREATE, INDICATOR_REVEAL, INDICATOR_SEARCH, VICTIM_CREATE, VICTIM_EDIT
+from app.core.permissions import ENTITY_EDIT, ENTITY_VIEW, INDICATOR_CREATE, INDICATOR_REVEAL, INDICATOR_SEARCH, VICTIM_CREATE, VICTIM_EDIT
 from app.core.permissions import VICTIM_SEARCH, VICTIM_VIEW
 from app.db.session import get_db
 from app.schemas.intelligence import IndicatorCreate, IndicatorSearch, IndicatorSearchResult
@@ -33,6 +33,7 @@ def search_indicator(body: IndicatorSearch,
                      db: Session = Depends(get_db)):
     return svc.search_indicator(db, body.indicator_type, body.value,
                                 reveal=INDICATOR_REVEAL in ctx.permissions,
+                                include_entities=ENTITY_VIEW in ctx.permissions,
                                 include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
                                 actor_id=ctx.user.id)
 
@@ -43,5 +44,6 @@ def indicator_detail(indicator_id: uuid.UUID,
                      db: Session = Depends(get_db)):
     return svc.get_indicator(db, indicator_id,
         reveal=INDICATOR_REVEAL in ctx.permissions,
+        include_entities=ENTITY_VIEW in ctx.permissions,
         include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
         actor_id=ctx.user.id)

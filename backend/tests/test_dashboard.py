@@ -25,7 +25,8 @@ def test_empty_database_returns_zeros_and_empty_lists(client, actors):
     assert s["total_incidents"] == 0 and s["financial_totals_by_currency"] == []
     c = client.get("/api/dashboard/charts", headers=h).json()
     assert c == {"monthly": [], "by_fraud_type": [], "by_severity": [], "by_status": [], "by_source": [],
-                 "by_fraud_subtype": [], "by_channel": [], "by_branch": [], "monthly_financial_loss_by_currency": []}
+                 "by_fraud_subtype": [], "by_channel": [], "by_branch": [], "monthly_financial_loss_by_currency": [],
+                 "monthly_recovery_by_currency": []}
     r = client.get("/api/dashboard/recent-incidents", headers=h).json()
     assert r["items"] == [] and r["total"] == 0
 
@@ -81,6 +82,12 @@ def test_dashboard_keeps_financial_totals_separate_by_currency(client, actors, d
         {"currency": "USD", "total_financial_exposure": "75.00", "financial_loss": "50.00",
          "amount_recovered": "10.00", "outstanding_loss": "40.00", "recovery_rate": "20.00"},
     ]
+    charts = client.get("/api/dashboard/charts", headers=actors["headers"]["manager"])
+    assert charts.status_code == 200
+    assert charts.json()["monthly_recovery_by_currency"] == [
+        {"month": "2026-04", "currency": "ETB", "amount_recovered": "25.00"},
+        {"month": "2026-04", "currency": "USD", "amount_recovered": "10.00"},
+    ]
 
 
 def test_chart_data(client, actors, db):
@@ -97,6 +104,7 @@ def test_chart_data(client, actors, db):
         "Customer Reported": 2, "Branch Reported": 1, "Internal Audit": 1, "Not specified": 1}
     assert c["by_branch"] == [{"label": "Not specified", "count": 5}]
     assert c["monthly_financial_loss_by_currency"][0] == {"month": "2026-01", "currency": "ETB", "financial_loss": "1300.25"}
+    assert c["monthly_recovery_by_currency"][0] == {"month": "2026-01", "currency": "ETB", "amount_recovered": "600.00"}
 
 
 def test_missing_responsible_branch_is_counted_and_filterable(client, actors, db):
