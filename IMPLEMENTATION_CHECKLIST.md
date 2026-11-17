@@ -177,3 +177,13 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Confirm registration already supports required/optional fields, server-assigned registrar and incident ID, draft/submit, and optional post-save relationship linking; preserve the existing behavior.
 - [x] Add end-to-end UAT cases for officer registration/linking and reviewer/manager detail access.
 - [ ] Complete browser UAT and database-backed lifecycle verification using an approved isolated test database.
+
+## Historical Excel import empty-cell handling
+
+- [x] Inspect workbook parsing, row validation, transaction behavior, import UI/result, incident and financial schema, audit metadata, and normal post-import editing.
+- [x] Identify blank-cell behavior and schema constraints; document required migration impact without creating or applying a migration.
+- [ ] Obtain EFM decision on missing category and system status handling, partial-import policy, and sentinel-vs-NULL handling for optional text fields.
+- [ ] Approve forward-only changes for missing detection dates and financial amounts; make list/detail/dashboard/report amount and date projections preserve unknown values rather than displaying zero or an invented date.
+- [ ] Implement source-field/missing-field provenance and an import summary (imported, attention, rejected) with understandable row reasons.
+- [ ] Add synthetic preview/commit tests for empty cells, invalid values, duplicate imports, partial results, audit/provenance, and post-import editing.
+- [ ] Run tests only against a verified isolated PostgreSQL database and perform end-to-end import UAT.
