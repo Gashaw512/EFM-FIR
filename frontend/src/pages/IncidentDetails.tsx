@@ -16,6 +16,19 @@ const ALLOWED_NEXT_STATUS: Record<string, string[]> = {
   Closed: ["Reopened"], Rejected: ["Reopened"],
   Reopened: ["Under Review", "Under Investigation", "Rejected"],
 };
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  INCIDENT_CREATED: "Incident registered",
+  INCIDENT_UPDATED: "Incident details updated",
+  INCIDENT_SUBMITTED: "Incident submitted",
+  INCIDENT_STATUS_CHANGED: "Status changed",
+  INCIDENT_CONFIRMATION_CHANGED: "Fraud confirmation changed",
+  INCIDENT_INDICATORS_VIEWED: "Indicators viewed",
+  INCIDENT_IMPORTED: "Incident imported",
+};
+
+function auditActionLabel(action: string) {
+  return AUDIT_ACTION_LABELS[action] ?? action.toLocaleLowerCase().replace(/_/g, " ").replace(/^[a-z]/, (letter: string) => letter.toLocaleUpperCase());
+}
 type EditValues = {
   date_detected: string; channel: string; fraud_category_id: string; fraud_type_id: string; severity: string;
   branch_id: string; external_reference: string; brief_description: string; detailed_description: string; control_gap_identified: string;
@@ -193,6 +206,7 @@ export default function IncidentDetails() {
             {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
           </div>
         </div>
+        {incident.status === "Draft" && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">This draft has not been submitted. The registering user can submit it when the required information is ready.</p>}
 
         {editing && form ? (
           <form className="space-y-5 p-5" onSubmit={(event) => { event.preventDefault(); if (form) update.mutate(form); }}>
@@ -354,7 +368,7 @@ export default function IncidentDetails() {
       </section>}
 
       {fullView && (can("entity.view") || can("indicator.search") || can("victim.view") || can("victim.search")) && <section id="related-incidents" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
-        <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Related historical incidents</h2>
+        <div className="border-b border-line px-5 py-4"><h2 className="text-sm font-semibold text-ink-strong">Related historical incidents</h2><p className="mt-1 text-xs text-ink-muted">These links show shared profiles, victims, indicators, or an explicit incident relationship. A historical connection is not a finding of wrongdoing.</p></div>
         {incident.related_historical_incidents.length ? <ul className="divide-y divide-line px-5">{incident.related_historical_incidents.map((related) => <li key={related.incident_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
           <Link className="font-medium text-ink-strong hover:underline" to={`/incidents/${related.incident_id}`}>{related.incident_ref}</Link><span className="text-ink-muted">{related.relationship}</span>
         </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No related incidents were found through linked profiles or indicators.</p>}
@@ -391,7 +405,7 @@ export default function IncidentDetails() {
       </section>}
       {can("audit.view") && <section id="audit-history" className="mt-5 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-white">
         <div className="flex items-center justify-between border-b border-line px-5 py-4"><div><h2 className="text-sm font-semibold text-ink-strong">Audit history</h2><p className="mt-1 text-xs text-ink-muted">Recent actions recorded for this incident. Sensitive field values are omitted.</p></div><Link className="text-sm font-medium text-brand underline" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Open full Audit Trail</Link></div>
-        {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : auditEvents.data?.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{auditEvents.data.items.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{entry.action}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No audit entries are available for this incident.</p>}
+        {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : auditEvents.data?.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{auditEvents.data.items.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{auditActionLabel(entry.action)}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No audit entries are available for this incident.</p>}
       </section>}
       {types.error && editing && <div className="mt-4"><ErrorState message={errorMessage(types.error)} onRetry={() => void types.refetch()} /></div>}
     </div>
@@ -399,5 +413,5 @@ export default function IncidentDetails() {
 }
 
 function Detail({ label, value }: { label: string; value: string | null | undefined }) {
-  return <div><dt className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-strong">{value || "—"}</dd></div>;
+  return <div><dt className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-strong">{value?.trim() || "Not recorded"}</dd></div>;
 }

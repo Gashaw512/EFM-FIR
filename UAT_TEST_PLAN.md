@@ -145,6 +145,10 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 
 UX verification for these scenarios: `npx tsc -b`, `npm run build` (Vite transformed 2,310 modules), and `git diff --check` passed. No browser walkthrough or database-backed workflow was run in this increment.
 
+| INC-WF-UX-01 | As an EFM Officer, register an incident with required fields, save as draft, confirm the permanent ID and authenticated registrar, edit optional details, link existing profiles/indicators, then submit | Required and optional inputs are clear; draft is visibly pending submission; permanent ID and status are visible; links are optional and reusable; missing values are described accurately; each action appears in status/audit history | Scenario prepared from implemented screens and service behavior. Browser/database execution not run in this increment. | NOT RUN |
+
+| INC-WF-UX-02 | As an authorized reviewer/manager, open the same incident and review its status, dates, financial impact, branch/Clari5 reference when supplied, linked records, related incidents, status history, and permitted audit history | Incident Details provides the key record in one view; related links navigate to authorized records; restricted information remains masked; audit actions use understandable labels; associations are not presented as findings | Source and permission-gated sections inspected. Runtime role walkthrough not run in this increment. | NOT RUN |
+
 ## UAT execution sign-off
 
 Before management or business UAT, use named UAT accounts with least-privilege roles, confirm the target database name/revision in the change record, and complete UI-01/UI-02/UAT-01. Record tester, date, browser, test account role, result, and defect reference in the table above. Do not use live customer identifiers or copy synthetic profiles into the operational database.

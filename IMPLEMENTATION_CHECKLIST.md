@@ -169,3 +169,11 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Audit association changes without recording raw indicator values; preserve masked responses.
 - [x] Add API regression coverage for cross-incident reuse, duplicate links, access control, audit, and masking.
 - [ ] Run API regression tests against a verified isolated PostgreSQL database and complete browser walkthrough.
+
+## Incident registration and detail usability
+
+- [x] Inspect the registration form, incident detail sections, status history, audit excerpt, and existing backend lifecycle permissions.
+- [x] Clarify draft pending-submission state, missing optional information, related-incident relationship context, and audit action labels.
+- [x] Confirm registration already supports required/optional fields, server-assigned registrar and incident ID, draft/submit, and optional post-save relationship linking; preserve the existing behavior.
+- [x] Add end-to-end UAT cases for officer registration/linking and reviewer/manager detail access.
+- [ ] Complete browser UAT and database-backed lifecycle verification using an approved isolated test database.
