@@ -23,6 +23,8 @@ interface Summary {
   high_critical_incidents: number;
   awaiting_review_incidents: number;
   requiring_follow_up_incidents: number;
+  total_linked_victims: number;
+  affected_branches: number;
   financial_totals_by_currency: {
     currency: string;
     total_financial_exposure: string;
@@ -83,7 +85,9 @@ interface Filters {
 const EMPTY: Filters = { start_date: "", end_date: "", fraud_type_id: "", subtype_id: "", status_id: "", channel: "", severity: "", branch_id: "" };
 const PAGE_SIZE = 10;
 function clean(f: Filters) {
-  return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ""));
+  const result = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "" && v !== "__unassigned"));
+  if (f.branch_id === "__unassigned") result.branch_unassigned = "true";
+  return result;
 }
 
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: "accent" }) {
@@ -145,11 +149,11 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" description="Overview of incident volumes, review status, and financial outcomes." />
+      <PageHeader title="Dashboard" description="Management overview of registered incidents and recorded financial outcomes." />
 
       <details className="group mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-strong">
-          <span>Dashboard filters</span>
+          <span>Reporting period and filters</span>
           <span className="flex items-center gap-2 text-xs font-normal text-ink-muted">{activeFilterCount ? `${activeFilterCount} active` : "No filters applied"}<ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden /></span>
         </summary>
         <form
@@ -202,7 +206,7 @@ export default function Dashboard() {
         <div>
           <label htmlFor="f-branch" className="mb-1 block text-xs font-medium text-ink-muted">Branch</label>
           <select id="f-branch" value={draft.branch_id} onChange={set("branch_id")} className={inputClass}>
-            <option value="">All branches</option>{branches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value="">All responsible branches</option><option value="__unassigned">Not specified</option>{branches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         </div>
         <div className="flex items-end gap-2">
@@ -221,9 +225,9 @@ export default function Dashboard() {
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Kpi label="Registered incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
+            <Kpi label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
-            <Kpi label="Open incidents" value={s.open_incidents.toLocaleString()} />
-            <Kpi label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
+            <Kpi label="Linked victims" value={s.total_linked_victims.toLocaleString()} />
           </div>
           <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are those marked confirmed by an incident reviewer.</p>
 
@@ -237,21 +241,23 @@ export default function Dashboard() {
               <CompactMetric label="Rejected" value={s.rejected_incidents.toLocaleString()} />
               <CompactMetric label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
               <CompactMetric label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
-              <CompactMetric label="Follow-up dates due" value={s.requiring_follow_up_incidents.toLocaleString()} />
+              <CompactMetric label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
+              <CompactMetric label="Open incidents" value={s.open_incidents.toLocaleString()} />
+              <CompactMetric label="Responsible branches represented" value={s.affected_branches.toLocaleString()} />
             </dl>
           </details>
 
           <section className="mt-4 overflow-hidden rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Financial totals by currency</h2>
             {s.financial_totals_by_currency.length === 0 ? <p className="px-4 py-5 text-sm text-ink-muted">No financial records are available.</p> : (
-              <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Currency", "Financial loss", "Recovered", "Outstanding loss", "Recovery rate"].map((label) => <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>)}</tr></thead>
-                <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency} className="border-t border-line">
-                  <th scope="row" className="px-4 py-3 font-semibold text-ink">{row.currency}</th>
-                  <td className="px-4 py-3 text-right">{moneyText(row.financial_loss)}</td>
-                  <td className="px-4 py-3 text-right">{moneyText(row.amount_recovered)}</td>
-                  <td className="px-4 py-3 text-right">{moneyText(row.outstanding_loss)}</td>
-                  <td className="px-4 py-3 text-right">{row.recovery_rate}%</td>
+              <div className="overflow-x-auto"><table className="w-full min-w-[760px] table-fixed text-sm">
+              <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th scope="col" className="w-[14%] px-4 py-3 text-left font-medium">Currency</th>{["Financial loss", "Amount recovered", "Outstanding loss", "Recovery rate"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-right font-medium">{label}</th>)}</tr></thead>
+                <tbody>{s.financial_totals_by_currency.map((row) => <tr key={row.currency} className="border-t border-line even:bg-surface/40">
+                  <th scope="row" className="px-4 py-3 text-left font-semibold text-ink tabular-nums">{row.currency}</th>
+                  <td className="px-4 py-3 text-right tabular-nums">{moneyText(row.financial_loss)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{moneyText(row.amount_recovered)}</td>
+                  <td className="px-4 py-3 text-right font-medium tabular-nums">{moneyText(row.outstanding_loss)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{row.recovery_rate}%</td>
                 </tr>)}</tbody>
               </table></div>
             )}

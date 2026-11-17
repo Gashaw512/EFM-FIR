@@ -18,12 +18,14 @@ const ALLOWED_NEXT_STATUS: Record<string, string[]> = {
 };
 type EditValues = {
   date_detected: string; channel: string; fraud_category_id: string; fraud_type_id: string; severity: string;
-  brief_description: string; control_gap_identified: string; financial_loss: string; amount_recovered: string; currency: string;
+  branch_id: string; external_reference: string; brief_description: string; control_gap_identified: string;
+  financial_loss: string; amount_recovered: string; currency: string;
 };
 
 function initialEdit(item: IncidentDetail): EditValues {
   return {
     date_detected: item.date_detected, channel: item.channel ?? "", fraud_category_id: item.fraud_category_id, fraud_type_id: item.fraud_type_id ?? "",
+    branch_id: item.branch_id ?? "", external_reference: item.external_reference ?? "",
     severity: item.severity ?? "", brief_description: item.brief_description,
     control_gap_identified: item.control_gap_identified ?? "", financial_loss: item.financial_loss,
     amount_recovered: item.amount_recovered, currency: item.currency,
@@ -37,6 +39,7 @@ export default function IncidentDetails() {
   const query = useQuery({ queryKey: ["incident", incidentId], queryFn: () => incidentApi.detail(incidentId), enabled: !!incidentId });
   const categories = useQuery({ queryKey: ["incident-categories"], queryFn: incidentApi.categories });
   const statuses = useQuery({ queryKey: ["incident-statuses"], queryFn: incidentApi.statuses });
+  const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<{ id: string; name: string }[]>("/reference/branches")).data });
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<EditValues | null>(null);
   const [selectedCategory, setSelectedCategory] = useState("");
@@ -73,6 +76,7 @@ export default function IncidentDetails() {
     mutationFn: async (values: EditValues) => api.patch(`/incidents/${incidentId}`, {
       date_detected: values.date_detected, channel: values.channel, fraud_category_id: values.fraud_category_id,
       fraud_type_id: values.fraud_type_id, severity: values.severity, brief_description: values.brief_description,
+      branch_id: values.branch_id || null, external_reference: values.external_reference || null,
       control_gap_identified: values.control_gap_identified || null, financial_loss: values.financial_loss,
       amount_recovered: values.amount_recovered, currency: values.currency,
     }),
@@ -179,6 +183,7 @@ export default function IncidentDetails() {
               {editField("Channel", "channel", <input id="edit-channel" maxLength={100} value={form.channel} onChange={setValue("channel")} className={inputClass} />)}
               {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" required value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value, fraud_type_id: "" }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>, true)}
               {editField("Fraud type", "fraud_type_id", <select id="edit-fraud_type_id" value={form.fraud_type_id} onChange={setValue("fraud_type_id")} className={inputClass}><option value="">{types.data?.length ? "Select type (optional)" : "No types configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
+              {editField("Responsible branch (optional)", "branch_id", <select id="edit-branch_id" value={form.branch_id} onChange={setValue("branch_id")} className={inputClass}><option value="">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Severity", "severity", <select id="edit-severity" required value={form.severity} onChange={setValue("severity")} className={inputClass}><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>, true)}
               {editField("Currency", "currency", <input id="edit-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.currency} onChange={setValue("currency")} className={inputClass} />)}
             </div>
@@ -188,6 +193,7 @@ export default function IncidentDetails() {
               {editField("Amount recovered", "amount_recovered", <input id="edit-amount_recovered" type="number" min="0" step="0.01" required value={form.amount_recovered} onChange={setValue("amount_recovered")} className={inputClass} />)}
             </div>
             {editField("Control gap identified", "control_gap_identified", <textarea id="edit-control_gap_identified" maxLength={10000} rows={3} value={form.control_gap_identified} onChange={setValue("control_gap_identified")} className={inputClass} />)}
+            {editField("EFM Alert ID (Clari5)", "external_reference", <input id="edit-external_reference" maxLength={100} value={form.external_reference} onChange={setValue("external_reference")} className={inputClass} />)}
             <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(false)} className="rounded-md border border-line px-4 py-2 text-sm text-ink">Cancel</button><button type="submit" disabled={update.isPending} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{update.isPending ? "Saving" : "Save changes"}</button></div>
           </form>
         ) : (
@@ -211,7 +217,8 @@ export default function IncidentDetails() {
               <div className="sm:col-span-2 lg:col-span-3"><Detail label="Detailed description" value={incident.detailed_description} /></div>
               <Detail label="Detection method" value={incident.detection_method} />
               <Detail label="Incident location" value={incident.incident_location} />
-              <Detail label="External reference" value={incident.external_reference} />
+              <Detail label="EFM Alert ID (Clari5)" value={incident.external_reference} />
+              <Detail label="Responsible branch" value={incident.responsible_branch ?? "Not specified"} />
               <Detail label="Transaction reference" value={incident.transaction_reference} />
               <Detail label="Investigation status" value={incident.investigation_status} />
             </>}

@@ -61,7 +61,8 @@ export default function IncidentRegistry() {
   if (severity) params.severity = severity;
   if (statusId) params.status_id = statusId;
   if (channel) params.channel = channel;
-  if (branchId) params.branch_id = branchId;
+  if (branchId && branchId !== "__unassigned") params.branch_id = branchId;
+  if (branchId === "__unassigned") params.branch_unassigned = "true";
   const incidents = useQuery({
     queryKey: ["incidents", params],
     queryFn: () => incidentApi.list(params),
@@ -152,7 +153,7 @@ export default function IncidentRegistry() {
         <div><label htmlFor="severity" className="mb-1 block text-xs font-medium text-ink-muted">Severity</label><select id="severity" value={severity} onChange={(event) => { setSeverity(event.target.value); setPage(1); }} className={inputClass}><option value="">All severities</option>{SEVERITIES.map((item) => <option key={item}>{item}</option>)}</select></div>
         <div><label htmlFor="status" className="mb-1 block text-xs font-medium text-ink-muted">Status</label><select id="status" value={statusId} onChange={(event) => { setStatusId(event.target.value); setPage(1); }} className={inputClass}><option value="">All statuses</option>{statuses.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label htmlFor="channel" className="mb-1 block text-xs font-medium text-ink-muted">Channel</label><select id="channel" value={channel} onChange={(event) => { setChannel(event.target.value); setPage(1); }} className={inputClass}><option value="">All channels</option>{channels.data?.map((item) => <option key={item}>{item}</option>)}</select></div>
-        <div><label htmlFor="branch" className="mb-1 block text-xs font-medium text-ink-muted">Branch</label><select id="branch" value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className={inputClass}><option value="">All branches</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+        <div><label htmlFor="branch" className="mb-1 block text-xs font-medium text-ink-muted">Responsible branch</label><select id="branch" value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className={inputClass}><option value="">All branches</option><option value="__unassigned">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label htmlFor="sort" className="mb-1 block text-xs font-medium text-ink-muted">Sort by</label><select id="sort" value={sortBy} onChange={(event) => { setSortBy(event.target.value); setPage(1); }} className={inputClass}><option value="date_detected">Detection date</option><option value="incident_ref">Incident ID</option><option value="severity">Severity</option><option value="financial_loss">Financial loss</option><option value="status">Status</option><option value="created_at">Registration time</option></select></div>
         <div className="flex items-end gap-2"><label htmlFor="sort-order" className="sr-only">Sort order</label><select id="sort-order" value={sortOrder} onChange={(event) => { setSortOrder(event.target.value); setPage(1); }} className={inputClass}><option value="desc">Descending</option><option value="asc">Ascending</option></select><button type="button" onClick={reset} className="shrink-0 rounded-md border border-line px-3 py-2 text-sm text-ink hover:bg-surface-alt">Reset</button></div>
       </form>
@@ -162,15 +163,15 @@ export default function IncidentRegistry() {
       {invalidDateRange ? <div className="rounded-lg border border-line bg-white"><EmptyState title="Update the date range" description="Choose a start date on or before the end date to view results." /></div> : loadError ? <ErrorState message={errorMessage(loadError)} onRetry={() => void incidents.refetch()} /> : incidents.isLoading || !incidents.data ? <LoadingState label="Loading incidents" /> : incidents.data.items.length === 0 ? <div className="rounded-lg border border-line bg-white"><EmptyState title="No incidents found" description="Try changing your filters or register an incident." /></div> : (
         <section className="overflow-hidden rounded-lg border border-line bg-white">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1180px] text-left text-sm">
+            <table className="w-full min-w-[1300px] text-left text-sm">
               <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>
-                {["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity", "Brief Description", "Financial Loss", "Recovered", "Net Loss", "Status", "Registered By"].map((label) => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}
+                {["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity", "Brief Description", "Responsible Branch", "Financial Loss", "Recovered", "Net Loss", "Status", "Registered By"].map((label) => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}
               </tr></thead>
               <tbody>{incidents.data.items.map((item) => <tr key={item.id} className="border-t border-line hover:bg-surface/70">
                 <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} className="text-ink-strong underline-offset-2 hover:underline">{item.incident_ref}</Link></td>
                 <td className="whitespace-nowrap px-3 py-3">{item.date_detected}</td><td className="px-3 py-3">{item.channel ?? "—"}</td>
                 <td className="px-3 py-3">{item.fraud_category}</td><td className="px-3 py-3">{item.fraud_type ?? "—"}</td>
-                <td className="px-3 py-3">{item.severity ?? "—"}</td><td className="max-w-xs truncate px-3 py-3" title={item.brief_description}>{item.brief_description}</td>
+                <td className="px-3 py-3">{item.severity ?? "—"}</td><td className="max-w-xs truncate px-3 py-3" title={item.brief_description}>{item.brief_description}</td><td className="px-3 py-3">{item.responsible_branch ?? "Not specified"}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {moneyText(item.financial_loss)}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {moneyText(item.amount_recovered)}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {moneyText(item.net_loss)}</td>

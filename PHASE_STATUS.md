@@ -31,6 +31,16 @@ Earlier isolated verification exercised migration 0004 to 0005 and recorded pres
 7. Security and operations work remains: login rate limiting/MFA/SSO, hardened browser session design, key rotation/recovery, review of legacy plaintext fields, tamper-evident audit protection, production logging/monitoring, backups/restores, reverse proxy/TLS/CSP, and disaster recovery.
 8. Named-role browser acceptance, approved reference values, owner-supplied logo, and bank security/privacy/architecture approvals remain outstanding.
 
+## Current type-coded ID and dashboard increment
+
+- Source now supports type-based IDs `WEG-{approved code}-{sequence}` with a per-fraud-type atomic counter, a read-only preview, database uniqueness, and retry-safe registration keys. Existing incident IDs and imported IDs are not rewritten.
+- New forward-only Alembic revision 0006 is present but has **not** been applied or tested against a database in this increment. Revisions 0001–0005 were not modified.
+- EFM Alert ID remains manual and optional in the existing `external_reference` field. Responsible Branch remains optional in the existing `branch_id` field. Missing branch records are included in the branch chart and can be filtered explicitly.
+- Reference administration now supports creating and updating/deactivating/reactivating fraud types, subtypes, and branches; active reporting channels can be maintained. Hard deletion is not offered. Severity and workflow statuses remain controlled pending business approval.
+- The incident CSV uses the original registration columns, includes generated IDs and control-gap data, and appends currency, responsible branch, and EFM Alert ID.
+- Only `SC`, `GC`, and `UD` were explicitly provided as approved codes. Other existing fraud types remain unconfigured; administrators must enter the records owner's approved codes before registration is enabled for them.
+- New backend tests, migration verification, frontend checks, and production build for this increment are pending. The isolated test PostgreSQL service at `localhost:54329` was unreachable and `TEST_DATABASE_URL` was not configured in this environment. No configured application database was accessed.
+
 ## Recent role-flow changes
 
 - Draft submission is restricted to its registering user; reviewers cannot bypass that action through a direct status change.

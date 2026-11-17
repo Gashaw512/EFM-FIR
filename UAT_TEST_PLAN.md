@@ -36,6 +36,12 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | UI-01 | Click through all navigation pages and actions | No broken route, dead action, or misleading success state | Route map inspected; latest production build is unverified; no browser automation/manual walkthrough run | NOT RUN — perform with UAT users |
 | UI-02 | Login/logout and responsive behavior in supported browsers | Pages render, forms and navigation work at supported screen sizes | No browser automation is configured | NOT RUN — perform with UAT users |
 | UAT-01 | Review synthetic dataset through the application | Eight requested fraud examples, multiple currencies/branches/parties, and repeated indicators are discoverable | Seed completed on isolated UAT DB (8 incidents, 3 entities, 3 victims, 3 indicators); interactive review remains | PARTIAL |
+| ID-01 | Configure a new fraud type code, preview, then register | Preview is read-only; the saved incident receives `WEG-{CODE}-001`; duplicate code rejected | Implemented and synthetic API test added; test DB unavailable for execution | NOT RUN |
+| ID-02 | Register concurrently for the same type and retry the same request | Unique increasing IDs; same request/body returns the original incident; different body with same request key is rejected | Atomic counter and request fingerprint implemented; concurrent/idempotency API tests added but not executed | NOT RUN |
+| ID-03 | Register without subtype, Clari5 alert, or responsible branch | Registration succeeds; alert is optional/manual; branch is displayed as Not specified and filterable | Implemented and API tests added; test DB unavailable for execution | NOT RUN |
+| ID-04 | Export the authorized incident register | Original Excel fields, generated ID, control gap, currency, optional branch and alert reference are present; export is audited | Implemented; existing/new tests not rerun for this increment | NOT RUN |
+| REF-02 | Configure/deactivate/reactivate a fraud type code and reference values | Unique codes; audit event; no hard deletion; used codes cannot change after IDs exist | Implemented with API coverage for new-type code setup; not executed in this increment | NOT RUN |
+| DASH-02 | Filter dashboard to records with no responsible branch | KPIs/charts remain filter-consistent; branch chart explicitly groups Not specified; currencies remain separate | Source implements the filter and grouping; this increment's test execution pending | NOT RUN |
 
 ## UAT execution sign-off
 

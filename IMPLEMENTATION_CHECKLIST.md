@@ -65,3 +65,20 @@ This checklist tracks source-verified improvements for the existing incident-cen
 | View reports / export records | No / No | Yes / No | Yes / Yes | No / No | Yes / No |
 
 This records current grants; it does not endorse the shared reviewer authority. Manager/supervisor action boundaries, record ownership, and lifecycle rules still require business approval before changing permissions.
+
+## Phase E — Type-coded incident references and management dashboard
+
+- [x] Add a new forward-only migration 0006 for nullable fraud-type codes, per-type sequence counters, and retry-safe incident registration request keys. Migrations 0001–0005 remain unchanged.
+- [x] Allocate `WEG-{CODE}-{sequence}` atomically in the incident transaction; retain existing/imported IDs and leave failed/uncommitted allocations reusable because they were never issued.
+- [x] Add read-only ID preview and administrator-managed code configuration; reject duplicate codes and code changes after sequence allocation or incident use.
+- [x] Keep the Clari5 EFM Alert ID manual/optional and the Responsible Branch optional; search/filter unassigned branch records and include them in dashboard branch breakdowns.
+- [x] Extend authorized register CSV to the original Excel fields and append currency, responsible branch, and optional EFM Alert ID.
+- [x] Add synthetic tests for concurrency, retry behavior, sequence 1000, new types, role restrictions, optional fields, and existing reference administration.
+- [ ] Run new backend tests and migration 0005→0006 against the isolated PostgreSQL test database. The isolated service is not available in this environment; do not substitute the configured application database.
+- [ ] Run frontend TypeScript and production build checks for this increment; complete browser UAT when the runtime is available.
+- [ ] Records owner must approve codes for existing fraud types that were not explicitly assigned a code in business feedback. Do not infer abbreviations.
+- [ ] Confirm dashboard financial formatting and responsive rendering in supported browsers.
+
+### Phase E verification boundary
+
+Source changes are implemented but not database-tested or release-verified. No migration was applied to any database. The only codes populated by the seed script for a fresh reference set are `SC`, `GC`, and `UD`, which are the explicit business examples; the other five existing types remain blocked for new entry until a records administrator enters approved codes.

@@ -5,6 +5,11 @@ export type Severity = "Low" | "Medium" | "High" | "Critical";
 export interface RefItem {
   id: string;
   name: string;
+  code?: string | null;
+  description?: string | null;
+  is_active?: boolean;
+  fraud_type_id?: string | null;
+  can_register?: boolean | null;
 }
 
 export interface IncidentListItem {
@@ -22,6 +27,8 @@ export interface IncidentListItem {
   currency: string;
   status: string;
   registered_by: string;
+  responsible_branch: string | null;
+  branch_id?: string | null;
 }
 
 export interface StatusHistoryItem {

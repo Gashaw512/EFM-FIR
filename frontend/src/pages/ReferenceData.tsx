@@ -1,23 +1,40 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { Card, ErrorState, inputClass, PageHeader, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 
-interface Ref { id: string; name: string }
+interface Ref { id: string; name: string; code?: string | null; description?: string | null; is_active: boolean; can_register?: boolean | null }
+interface Branch extends Ref { code?: string | null }
+interface TypeDraft { name: string; code: string; description: string }
+interface BranchDraft { name: string; code: string }
 
 export default function ReferenceData() {
   const qc = useQueryClient();
-  const categories = useQuery({ queryKey: ["ref-types"], queryFn: async () => (await api.get<Ref[]>("/reference/fraud-types")).data });
+  const categories = useQuery({ queryKey: ["ref-types", "admin"], queryFn: async () => (await api.get<Ref[]>("/reference/fraud-types", { params: { include_inactive: true } })).data });
+  const branches = useQuery({ queryKey: ["ref-branches", "admin"], queryFn: async () => (await api.get<Branch[]>("/reference/branches", { params: { include_inactive: true } })).data });
   const channels = useQuery({ queryKey: ["ref-channels"], queryFn: async () => (await api.get<string[]>("/reference/channels")).data });
-  const branches = useQuery({ queryKey: ["ref-branches"], queryFn: async () => (await api.get<Ref[]>("/reference/branches")).data });
-  const [category, setCategory] = useState("");
-  const [subtype, setSubtype] = useState("");
-  const [branch, setBranch] = useState("");
-  const [branchCode, setBranchCode] = useState("");
+  const subtypeQueries = useQueries({ queries: (categories.data ?? []).map((item) => ({
+    queryKey: ["ref-subtypes", item.id],
+    queryFn: async () => (await api.get<Ref[]>("/reference/fraud-subtypes", { params: { fraud_type_id: item.id, include_inactive: true } })).data,
+  })) });
+  const [newType, setNewType] = useState<TypeDraft>({ name: "", code: "", description: "" });
+  const [newSubtype, setNewSubtype] = useState<Record<string, string>>({});
+  const [typeDrafts, setTypeDrafts] = useState<Record<string, TypeDraft>>({});
+  const [subtypeDrafts, setSubtypeDrafts] = useState<Record<string, string>>({});
+  const [newBranch, setNewBranch] = useState<BranchDraft>({ name: "", code: "" });
+  const [branchDrafts, setBranchDrafts] = useState<Record<string, BranchDraft>>({});
   const [channelsText, setChannelsText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (categories.data) setTypeDrafts(Object.fromEntries(categories.data.map((item) => [item.id, { name: item.name, code: item.code ?? "", description: item.description ?? "" }])));
+  }, [categories.data]);
+  useEffect(() => {
+    if (branches.data) setBranchDrafts(Object.fromEntries(branches.data.map((item) => [item.id, { name: item.name, code: item.code ?? "" }])));
+  }, [branches.data]);
+
   const invalidate = async (...keys: string[]) => Promise.all(keys.map((key) => qc.invalidateQueries({ queryKey: [key] })));
   const submit = async (action: () => Promise<unknown>, keys: string[]) => {
     setError(""); setBusy(true);
@@ -25,32 +42,69 @@ export default function ReferenceData() {
     catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   };
-  const addCategory = () => submit(() => api.post("/reference/fraud-types", { name: category }), ["ref-types"]).then(() => setCategory(""));
-  const addBranch = () => submit(() => api.post("/reference/branches", { name: branch, code: branchCode || null }), ["ref-branches"]).then(() => { setBranch(""); setBranchCode(""); });
-  const saveChannels = () => submit(() => api.put("/reference/channels", { values: (channelsText ?? channels.data?.join("\n") ?? "").split("\n") }), ["ref-channels"]).then(() => setChannelsText(null));
+  const createType = () => submit(() => api.post("/reference/fraud-types", { ...newType, code: newType.code.trim().toUpperCase(), description: newType.description || null }), ["ref-types"]).then(() => setNewType({ name: "", code: "", description: "" }));
+  const saveChannels = () => submit(() => api.put("/reference/channels", { values: (channelsText ?? channels.data?.join("\n") ?? "").split("\n") }), ["ref-channels", "incident-channels"]).then(() => setChannelsText(null));
+  const createBranch = () => submit(() => api.post("/reference/branches", { name: newBranch.name, code: newBranch.code || null }), ["ref-branches", "incident-branches"]).then(() => setNewBranch({ name: "", code: "" }));
 
-  return <div>
-    <PageHeader title="Reference Data" description="Manage approved values used in incident records." />
-    {error && <div className="mb-4"><ErrorState message={error} /></div>}
+  if (categories.isLoading || branches.isLoading || channels.isLoading) return <p className="text-sm text-ink-muted">Loading reference values…</p>;
+  const loadError = categories.error ?? branches.error ?? channels.error;
+  if (loadError) return <ErrorState message={errorMessage(loadError)} onRetry={() => { void categories.refetch(); void branches.refetch(); void channels.refetch(); }} />;
+
+  return <div className="space-y-5">
+    <PageHeader title="Reference Data" description="Maintain approved incident types, branches, and reporting channels. Values in use are deactivated rather than deleted." />
+    {error && <ErrorState message={error} />}
     <div className="grid gap-4 xl:grid-cols-2">
-      <Card title="Fraud categories and types">
-        <form onSubmit={(e) => { e.preventDefault(); void addCategory(); }} className="flex gap-2"><input aria-label="New fraud category" className={inputClass} maxLength={150} required value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Approved category name" /><button className={buttonPrimary} disabled={busy}>Add category</button></form>
-        <div className="mt-4 space-y-3">{categories.data?.map((item) => <div key={item.id} className="rounded-md border border-line p-3"><div className="font-medium text-ink-strong">{item.name}</div><form onSubmit={(e) => { e.preventDefault(); void submit(() => api.post("/reference/fraud-subtypes", { name: subtype, fraud_type_id: item.id }), ["ref-types"]).then(() => setSubtype("")); }} className="mt-2 flex gap-2"><input aria-label={`New fraud type under ${item.name}`} className={inputClass} maxLength={150} required value={subtype} onChange={(e) => setSubtype(e.target.value)} placeholder="Add fraud type" /><button className="rounded-md border border-line px-3 py-2 text-sm text-ink" disabled={busy}>Add type</button></form></div>)}</div>
-        {categories.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No categories are configured.</p>}
+      <Card title="Fraud incident types and ID codes">
+        <form onSubmit={(e) => { e.preventDefault(); void createType(); }} className="grid gap-2 sm:grid-cols-2">
+          <input aria-label="Incident type name" className={inputClass} maxLength={150} required placeholder="Approved incident type" value={newType.name} onChange={(e) => setNewType({ ...newType, name: e.target.value })} />
+          <input aria-label="Unique incident ID code" className={inputClass} minLength={2} maxLength={10} pattern="[A-Za-z0-9]{2,10}" required placeholder="Unique code, e.g. MBF" value={newType.code} onChange={(e) => setNewType({ ...newType, code: e.target.value.toUpperCase() })} />
+          <input aria-label="Incident type description" className={`${inputClass} sm:col-span-2`} maxLength={2000} placeholder="Description (optional)" value={newType.description} onChange={(e) => setNewType({ ...newType, description: e.target.value })} />
+          <button className={`${buttonPrimary} sm:col-span-2`} disabled={busy}>Add incident type</button>
+        </form>
+        <div className="mt-4 space-y-3">{(categories.data ?? []).map((item, index) => {
+          const draft = typeDrafts[item.id] ?? { name: item.name, code: item.code ?? "", description: item.description ?? "" };
+          const subtypes = subtypeQueries[index]?.data ?? [];
+          return <section key={item.id} className="rounded-md border border-line p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><div className="font-medium text-ink-strong">{item.name}</div><div className="text-xs text-ink-muted">{item.code ? `ID code: ${item.code}` : "ID code not configured"} · {item.is_active ? "Active" : "Inactive"}</div></div>
+              <button type="button" disabled={busy} className="rounded border px-3 py-1.5 text-xs" onClick={() => void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { is_active: !item.is_active }), ["ref-types"])}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div>
+            <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { ...draft, code: draft.code.trim().toUpperCase() || null }), ["ref-types", "incident-categories"]); }} className="grid gap-2 sm:grid-cols-2">
+              <input aria-label={`Name for ${item.name}`} className={inputClass} maxLength={150} required value={draft.name} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, name: e.target.value } })} />
+              <input aria-label={`ID code for ${item.name}`} className={inputClass} minLength={2} maxLength={10} pattern="[A-Za-z0-9]{2,10}" value={draft.code} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, code: e.target.value.toUpperCase() } })} placeholder="Approved code" />
+              <input aria-label={`Description for ${item.name}`} className={`${inputClass} sm:col-span-2`} maxLength={2000} value={draft.description} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, description: e.target.value } })} placeholder="Description" />
+              <button className="rounded border px-3 py-2 text-sm sm:col-span-2" disabled={busy}>Save type details</button>
+            </form>
+            <details className="mt-3 border-t border-line pt-2"><summary className="cursor-pointer text-sm font-medium">Subtypes ({subtypes.length})</summary>
+              <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.post("/reference/fraud-subtypes", { name: newSubtype[item.id], fraud_type_id: item.id }), ["ref-subtypes"] ).then(() => setNewSubtype({ ...newSubtype, [item.id]: "" })); }} className="mt-2 flex gap-2">
+                <input aria-label={`New subtype under ${item.name}`} className={inputClass} maxLength={150} required placeholder="Subtype name" value={newSubtype[item.id] ?? ""} onChange={(e) => setNewSubtype({ ...newSubtype, [item.id]: e.target.value })} />
+                <button className="rounded border px-3 text-sm" disabled={busy}>Add subtype</button>
+              </form>
+              <ul className="mt-2 divide-y divide-line">{subtypes.map((subtype) => <li key={subtype.id} className="flex flex-wrap items-center gap-2 py-2">
+                <input className={`${inputClass} min-w-[12rem] flex-1`} maxLength={150} value={subtypeDrafts[subtype.id] ?? subtype.name} onChange={(e) => setSubtypeDrafts({ ...subtypeDrafts, [subtype.id]: e.target.value })} />
+                <span className="text-xs text-ink-muted">{subtype.is_active ? "Active" : "Inactive"}</span>
+                <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/fraud-subtypes/${subtype.id}`, { name: subtypeDrafts[subtype.id] ?? subtype.name }), ["ref-subtypes"])}>Save</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/fraud-subtypes/${subtype.id}`, { is_active: !subtype.is_active }), ["ref-subtypes"])}>{subtype.is_active ? "Deactivate" : "Reactivate"}</button>
+              </li>)}</ul>
+            </details>
+          </section>;
+        })}</div>
+        {categories.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No incident types are configured.</p>}
       </Card>
-      <Card title="Detection channels">
-        <p className="mb-2 text-sm text-ink-muted">Enter one approved channel per line. Existing incident channels remain available.</p>
-        <textarea aria-label="Approved detection channels" className={inputClass} rows={7} value={channelsText ?? channels.data?.join("\n") ?? ""} onChange={(e) => setChannelsText(e.target.value)} />
-        <button type="button" className={`${buttonPrimary} mt-3`} disabled={busy} onClick={() => void saveChannels()}>Save channels</button>
+      <Card title="Reporting channels">
+        <p className="mb-2 text-sm text-ink-muted">Maintain the approved active list, one channel per line. Removing a value does not change historical incident records.</p>
+        <textarea aria-label="Approved reporting channels" className={inputClass} rows={8} value={channelsText ?? channels.data?.join("\n") ?? ""} onChange={(e) => setChannelsText(e.target.value)} />
+        <button type="button" className={`${buttonPrimary} mt-3`} disabled={busy} onClick={() => void saveChannels()}>Save active channels</button>
       </Card>
-      <Card title="Branches">
-        <form onSubmit={(e) => { e.preventDefault(); void addBranch(); }} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><input aria-label="Branch name" className={inputClass} maxLength={200} required value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="Approved branch name" /><input aria-label="Branch code" className={inputClass} maxLength={50} value={branchCode} onChange={(e) => setBranchCode(e.target.value)} placeholder="Branch code (optional)" /><button className={buttonPrimary} disabled={busy}>Add</button></form>
-        <ul className="mt-4 divide-y divide-line">{branches.data?.map((item) => <li key={item.id} className="py-2 text-sm text-ink">{item.name}</li>)}</ul>
-        {branches.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No branch values are configured.</p>}
+      <Card title="Responsible branches">
+        <form onSubmit={(e) => { e.preventDefault(); void createBranch(); }} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><input aria-label="Branch name" className={inputClass} maxLength={200} required placeholder="Approved branch name" value={newBranch.name} onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })} /><input aria-label="Branch code" className={inputClass} maxLength={50} placeholder="Branch code (optional)" value={newBranch.code} onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value })} /><button className={buttonPrimary} disabled={busy}>Add branch</button></form>
+        <ul className="mt-4 divide-y divide-line">{(branches.data ?? []).map((item) => { const draft = branchDrafts[item.id] ?? { name: item.name, code: item.code ?? "" }; return <li key={item.id} className="grid gap-2 py-2 sm:grid-cols-[1fr_1fr_auto_auto]">
+          <input aria-label={`Branch name ${item.name}`} className={inputClass} maxLength={200} value={draft.name} onChange={(e) => setBranchDrafts({ ...branchDrafts, [item.id]: { ...draft, name: e.target.value } })} />
+          <input aria-label={`Branch code ${item.name}`} className={inputClass} maxLength={50} value={draft.code} onChange={(e) => setBranchDrafts({ ...branchDrafts, [item.id]: { ...draft, code: e.target.value } })} />
+          <button type="button" className="rounded border px-3 py-2 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/branches/${item.id}`, { ...draft, code: draft.code || null }), ["ref-branches", "incident-branches"])}>Save</button>
+          <button type="button" className="rounded border px-3 py-2 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/branches/${item.id}`, { is_active: !item.is_active }), ["ref-branches", "incident-branches"])}>{item.is_active ? "Deactivate" : "Reactivate"}</button>
+        </li>; })}</ul>
+        {branches.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No branches are configured.</p>}
       </Card>
-      <Card title="Fixed workflow values">
-        <p className="text-sm text-ink-muted">Severity options are Low, Medium, High, and Critical. Incident statuses follow the approved workflow.</p>
-      </Card>
+      <Card title="Controlled workflow values"><p className="text-sm text-ink-muted">Severity levels are Low, Medium, High, and Critical. Incident statuses follow the approved workflow and are not editable here. Reference values in historical records are retained; hard deletion is not offered.</p></Card>
     </div>
   </div>;
 }
