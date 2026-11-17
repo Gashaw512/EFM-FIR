@@ -24,6 +24,16 @@ function todayLocal() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+function FormSection({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return <section className="rounded-lg border border-line bg-white p-5">
+    <div className="mb-4 border-b border-line pb-3">
+      <h2 className="text-sm font-semibold text-ink-strong">{title}</h2>
+      <p className="mt-1 text-xs text-ink-muted">{description}</p>
+    </div>
+    {children}
+  </section>;
+}
+
 export default function RegisterIncident() {
   const { user } = useAuth();
   const requestId = useRef("");
@@ -38,7 +48,11 @@ export default function RegisterIncident() {
   const channels = useQuery({ queryKey: ["incident-channels"], queryFn: incidentApi.channels });
   const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<RefItem[]>("/reference/branches")).data });
   const [categoryId, setCategoryId] = useState("");
+  const [categorySearch, setCategorySearch] = useState("");
   const [selectedTypeId, setSelectedTypeId] = useState("");
+  const [selectedTypeSearch, setSelectedTypeSearch] = useState("");
+  const [branchId, setBranchId] = useState("");
+  const [branchSearch, setBranchSearch] = useState("");
   const types = useQuery({
     queryKey: ["incident-types", categoryId],
     queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
@@ -53,6 +67,7 @@ export default function RegisterIncident() {
   });
   const [loss, setLoss] = useState("0.00");
   const [recovered, setRecovered] = useState("0.00");
+  const [amountInvolved, setAmountInvolved] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
 
   const save = useMutation({
@@ -69,7 +84,9 @@ export default function RegisterIncident() {
         external_reference: data.get("external_reference") || null,
         severity: data.get("severity"),
         brief_description: data.get("brief_description"),
+        detailed_description: data.get("detailed_description") || null,
         control_gap_identified: data.get("control_gap_identified") || null,
+        amount_involved: data.get("amount_involved") || "0.00",
         financial_loss: data.get("financial_loss"),
         amount_recovered: data.get("amount_recovered"),
         currency: data.get("currency"),
@@ -98,50 +115,90 @@ export default function RegisterIncident() {
       <PageHeader title="Register incident" description="Enter the incident details. The Incident ID and registered user are assigned automatically." />
       {serverError && <div role="alert" className="mb-4"><ErrorState message={serverError} /></div>}
       <form
-        className="space-y-6 rounded-lg border border-line bg-white p-5"
+        className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!categoryId) { setServerError("Choose a fraud incident type from the approved list."); return; }
+          if (selectedTypeSearch && !selectedTypeId) { setServerError("Choose a fraud subtype from the approved list or clear the optional field."); return; }
+          if (branchSearch && !branchId) { setServerError("Choose a responsible branch from the approved list or clear the optional field."); return; }
           setServerError(null);
           save.mutate(event.currentTarget);
         }}
       >
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {field("Incident Registry ID", "incident-id", <div id="incident-id" className={`${inputClass} bg-surface-alt text-ink-muted`} aria-live="polite">{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "No approved code configured" : "Select a fraud type to preview")}</div>)}
-          {field("Detection date", "detected", <input id="detected" name="date_detected" type="date" required defaultValue={todayLocal()} className={inputClass} />, true)}
-          {field("Channel", "channel", <>
-            <input id="channel" name="channel" list="incident-channel-options" maxLength={100} className={inputClass} />
-            <datalist id="incident-channel-options">{channels.data?.map((channel) => <option key={channel} value={channel} />)}</datalist>
-          </>, true)}
-          {field("Fraud incident type / category", "category", <select id="category" name="fraud_category_id" required value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setSelectedTypeId(""); }} className={inputClass}>
-            <option value="">Select incident type</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>, true)}
-          {field("Fraud subtype (optional)", "fraud-type", <select id="fraud-type" name="fraud_type_id" value={selectedTypeId} disabled={!categoryId || types.isLoading} onChange={(event) => setSelectedTypeId(event.target.value)} className={inputClass}>
-            <option value="">{types.isLoading ? "Loading subtypes" : types.data?.length ? "Select subtype (optional)" : "No subtypes configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>)}
-          {categoryId && !selectedIncidentType?.can_register && <p className="text-xs text-warning sm:col-span-2">This fraud type has no approved Incident ID code. Ask a reference administrator to configure one before registering an incident under it.</p>}
-          {idPreview.data?.configured && <p className="text-xs text-ink-muted sm:col-span-2">Preview only. The official ID is allocated when the incident is saved; the sequence is not reserved by changing this selection.</p>}
-          {field("Severity", "severity", <select id="severity" name="severity" required className={inputClass} defaultValue="">
-            <option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}
-          </select>, true)}
-          {field("Incident status", "status", <select id="status" name="status" className={inputClass} defaultValue="Draft">
-            {initialStatuses.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
-          </select>)}
-          {field("Registered by", "registered-by", <input id="registered-by" disabled value={user?.full_name ?? ""} className={`${inputClass} bg-surface-alt`} />)}
-          {field("Responsible branch (optional)", "responsible-branch", <select id="responsible-branch" name="branch_id" defaultValue="" className={inputClass}><option value="">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
-          {field("EFM Alert ID (Clari5)", "external-reference", <><input id="external-reference" name="external_reference" maxLength={100} className={inputClass} aria-describedby="efm-alert-help" /><p id="efm-alert-help" className="mt-1 text-xs text-ink-muted">Enter the alert reference generated by Clari5, if available.</p></>)}
-          {field("Currency", "currency", <input id="currency" name="currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" defaultValue="ETB" className={inputClass} aria-describedby="currency-help" />)}
-        </section>
+        <FormSection title="A. Incident identification" description="Choose the approved incident type. The generated reference is a preview until the incident is saved.">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {field("Incident Registry ID", "incident-id", <div id="incident-id" className={`${inputClass} bg-surface-alt text-ink-muted`} aria-live="polite">{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "No approved code configured" : "Select a fraud type to preview")}</div>)}
+            {field("Fraud incident type", "category", <>
+              <input id="category" list="incident-category-options" required value={categorySearch} onChange={(event) => {
+                const text = event.target.value;
+                const match = categories.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
+                setCategorySearch(text); setCategoryId(match?.id ?? ""); setSelectedTypeSearch(""); setSelectedTypeId("");
+              }} className={inputClass} placeholder="Search approved incident types" />
+              <datalist id="incident-category-options">{categories.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              <input type="hidden" name="fraud_category_id" value={categoryId} />
+            </>, true)}
+            {field("Fraud subtype (optional)", "fraud-type", <>
+              <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={!categoryId || types.isLoading} onChange={(event) => {
+                const text = event.target.value;
+                const match = types.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
+                setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? "");
+              }} className={inputClass} placeholder={types.isLoading ? "Loading subtypes" : "Search optional subtypes"} />
+              <datalist id="incident-subtype-options">{types.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              <input type="hidden" name="fraud_type_id" value={selectedTypeId} />
+            </>)}
+            {field("EFM Alert ID (Clari5) (optional)", "external-reference", <><input id="external-reference" name="external_reference" maxLength={100} className={inputClass} aria-describedby="efm-alert-help" /><p id="efm-alert-help" className="mt-1 text-xs text-ink-muted">Enter the alert reference generated by Clari5, if available.</p></>)}
+            {field("Reporting channel", "channel", <>
+              <input id="channel" name="channel" list="incident-channel-options" maxLength={100} className={inputClass} />
+              <datalist id="incident-channel-options">{channels.data?.map((channel) => <option key={channel} value={channel} />)}</datalist>
+            </>)}
+            {field("Responsible branch (optional)", "responsible-branch", <>
+              <input id="responsible-branch" list="incident-branch-options" value={branchSearch} onChange={(event) => {
+                const text = event.target.value;
+                const match = branches.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
+                setBranchSearch(text); setBranchId(match?.id ?? "");
+              }} className={inputClass} placeholder="Search branch or leave not specified" />
+              <datalist id="incident-branch-options">{branches.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              <input type="hidden" name="branch_id" value={branchId} />
+              {!branchSearch && <span className="mt-1 block text-xs text-ink-muted">Not specified</span>}
+            </>)}
+            {categoryId && !selectedIncidentType?.can_register && <p className="text-sm text-warning sm:col-span-2">This type has no approved Incident ID code. Ask a reference administrator to configure one.</p>}
+            {idPreview.data?.configured && <p className="text-xs text-ink-muted sm:col-span-2">Preview only; the official ID is allocated when saved. Changing the selected type does not reserve a sequence number.</p>}
+          </div>
+        </FormSection>
 
-        {field("Incident brief description", "brief", <textarea id="brief" name="brief_description" required maxLength={500} rows={3} className={inputClass} />, true)}
+        <FormSection title="B. Incident information" description="Record a concise summary and the known detection details.">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {field("Detection date", "detected", <input id="detected" name="date_detected" type="date" required defaultValue={todayLocal()} className={inputClass} />, true)}
+            {field("Severity", "severity", <select id="severity" name="severity" required className={inputClass} defaultValue=""><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>, true)}
+            {field("Incident status", "status", <select id="status" name="status" className={inputClass} defaultValue="Draft">{initialStatuses.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select>)}
+            {field("Incident summary", "brief", <textarea id="brief" name="brief_description" required maxLength={500} rows={3} className={inputClass} aria-describedby="summary-help" />, true)}
+            <p id="summary-help" className="text-xs text-ink-muted sm:col-span-2 lg:col-span-3">Use a short description that helps colleagues recognize the historical record.</p>
+            {field("Registered by", "registered-by", <input id="registered-by" disabled value={user?.full_name ?? ""} className={`${inputClass} bg-surface-alt`} />)}
+          </div>
+          <details className="mt-4 rounded-md border border-line px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink-strong">Additional incident description (optional)</summary>
+            <div className="mt-3">{field("Incident details", "detailed-description", <textarea id="detailed-description" name="detailed_description" maxLength={50000} rows={4} className={inputClass} />)}</div>
+          </details>
+        </FormSection>
 
-        <section className="grid gap-4 sm:grid-cols-3">
-          {field("Financial loss", "loss", <input id="loss" name="financial_loss" type="number" min="0" step="0.01" required value={loss} onChange={(event) => setLoss(event.target.value)} className={inputClass} />)}
-          {field("Amount recovered", "recovered", <input id="recovered" name="amount_recovered" type="number" min="0" step="0.01" required value={recovered} onChange={(event) => setRecovered(event.target.value)} className={inputClass} />)}
-          {field("Net loss", "net-loss", <output id="net-loss" className={`${inputClass} block bg-surface-alt`} aria-live="polite">{netLossText(loss || "0", recovered || "0")}</output>)}
-        </section>
-        <p id="currency-help" className="-mt-3 text-xs text-ink-muted">Amounts are recorded and reported in the selected currency.</p>
+        <FormSection title="C. Financial information" description="Enter amounts in one original currency. Net loss is calculated automatically.">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {field("Currency", "currency", <input id="currency" name="currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" defaultValue="ETB" className={inputClass} aria-describedby="currency-help" />, true)}
+            {field("Amount involved (optional)", "amount-involved", <input id="amount-involved" name="amount_involved" type="number" min="0" step="0.01" value={amountInvolved} onChange={(event) => setAmountInvolved(event.target.value)} className={inputClass} />)}
+            {field("Financial loss", "loss", <input id="loss" name="financial_loss" type="number" min="0" step="0.01" required value={loss} onChange={(event) => setLoss(event.target.value)} className={inputClass} />, true)}
+            {field("Amount recovered", "recovered", <input id="recovered" name="amount_recovered" type="number" min="0" step="0.01" required value={recovered} onChange={(event) => setRecovered(event.target.value)} className={inputClass} />, true)}
+            {field("Net loss", "net-loss", <output id="net-loss" className={`${inputClass} block bg-surface-alt`} aria-live="polite">{netLossText(loss || "0", recovered || "0")}</output>)}
+          </div>
+          <p id="currency-help" className="mt-2 text-xs text-ink-muted">Amounts are saved and reported separately for each currency.</p>
+        </FormSection>
 
-        {field("Control gap identified (optional)", "control-gap", <textarea id="control-gap" name="control_gap_identified" maxLength={10000} rows={3} className={inputClass} />)}
+        <FormSection title="D. Control information" description="Add control observations when available; these fields can be updated later by authorized users.">
+          {field("Control gap identified (optional)", "control-gap", <textarea id="control-gap" name="control_gap_identified" maxLength={10000} rows={3} className={inputClass} />)}
+        </FormSection>
+
+        <FormSection title="E. Related historical records" description="After saving, Incident Details lets you search and link existing people, organizations, victims, and indicators. Linking is optional; EFM-FIR will not create profiles automatically.">
+          <p className="text-sm text-ink-muted">Save the incident first to receive its permanent reference. You can then link related records from the incident page.</p>
+        </FormSection>
 
         {types.error && <div role="alert"><ErrorState message={errorMessage(types.error)} onRetry={() => void types.refetch()} /></div>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -9,8 +10,10 @@ interface PageData { items: Entry[]; total: number; page: number; page_size: num
 const PAGE_SIZE = 50;
 
 export default function AuditTrail() {
-  const [draft, setDraft] = useState("");
-  const [search, setSearch] = useState("");
+  const [searchParams] = useSearchParams();
+  const initialSearch = searchParams.get("search") ?? "";
+  const [draft, setDraft] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch);
   const [page, setPage] = useState(1);
   const query = useQuery({
     queryKey: ["audit", search, page],

@@ -85,6 +85,7 @@ export interface IncidentDetail extends IncidentListItem {
   date_reported: string | null;
   detailed_description: string | null;
   control_gap_identified: string | null;
+  amount_involved: string;
   detection_method: string | null;
   incident_location: string | null;
   external_reference: string | null;

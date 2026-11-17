@@ -284,13 +284,16 @@ class IndicatorLink(BaseModel):
 
 class IndicatorSearchResult(BaseModel):
     found: bool
+    indicator_id: uuid.UUID | None = None
     indicator_type: str
     value: str | None
     incident_count: int
     incident_refs: list[str]
+    incident_links: list[dict[str, str]] = Field(default_factory=list)
     first_observed_date: date | None
     last_observed_date: date | None
     entities: list[dict[str, str]]
     victims: list[str]
+    victim_profiles: list[dict[str, str]] = Field(default_factory=list)
     related_indicators: list[IndicatorLink]
     financial_exposure_by_currency: list[dict[str, str]]

@@ -282,11 +282,17 @@ def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, d
     assert set(masked.json()["incident_refs"]) == {"EFM-IND-UAT-001", "EFM-IND-UAT-002"}
     assert {row["currency"] for row in masked.json()["financial_exposure_by_currency"]} == {"ETB", "USD"}
     assert masked.json()["incident_count"] == 2
+    indicator_id = created.json()["id"]
+    profile = client.get(f"/api/indicators/{indicator_id}", headers=actors["headers"]["officer"])
+    assert profile.status_code == 200
+    assert profile.json()["value"] == "[restricted]"
+    assert {item["incident_ref"] for item in profile.json()["incident_links"]} == {"EFM-IND-UAT-001", "EFM-IND-UAT-002"}
 
     revealed = client.post("/api/indicators/search", headers=actors["headers"]["supervisor"], json=search_body)
     assert revealed.status_code == 200
     assert revealed.json()["value"] == body["value"]
     assert client.post("/api/indicators/search", headers=actors["headers"]["readonly"], json=search_body).status_code == 403
     assert client.post("/api/indicators/search", headers=actors["headers"]["admin"], json=search_body).status_code == 403
+    assert client.get(f"/api/indicators/{indicator_id}", headers=actors["headers"]["admin"]).status_code == 403
     assert db.scalar(select(HistoricalIndicator).where(HistoricalIndicator.lookup_hmac.is_not(None))) is not None
     assert db.scalar(select(AuditLog).where(AuditLog.action == "INDICATOR_SEARCHED")) is not None

@@ -9,7 +9,7 @@ from app.models import AppUser, Branch, FinancialImpact, FraudSubtype, FraudType
 from app.schemas.dashboard import CountPoint, CurrencyTotals, DashboardCharts, DashboardSummary, MonthlyFinancialPoint, RecentIncident, RecentIncidentPage
 
 
-def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, branch_unassigned: bool = False, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None) -> list:
+def _conditions(start: date | None = None, end: date | None = None, fraud_type_id: uuid.UUID | None = None, status_id: uuid.UUID | None = None, channel: str | None = None, severity: str | None = None, branch_id: uuid.UUID | None = None, branch_unassigned: bool = False, subtype_id: uuid.UUID | None = None, incident_ids: list[uuid.UUID] | None = None, currency: str | None = None) -> list:
     conds = []
     detected = func.coalesce(Incident.date_detected, Incident.incident_date)
     if start:
@@ -30,6 +30,8 @@ def _conditions(start: date | None = None, end: date | None = None, fraud_type_i
         conds.append(Incident.branch_id.is_(None))
     if subtype_id:
         conds.append(Incident.fraud_subtype_id == subtype_id)
+    if currency:
+        conds.append(Incident.id.in_(select(FinancialImpact.incident_id).where(FinancialImpact.currency == currency.upper())))
     if incident_ids is not None:
         conds.append(Incident.id.in_(incident_ids))
     return conds

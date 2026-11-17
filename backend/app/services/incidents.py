@@ -117,7 +117,7 @@ def _detail(
     row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
     if row is None:
         raise _not_found()
-    incident, _category, _fraud_type, _incident_status, _registered, _financial, assigned, responsible_branch = row
+    incident, _category, _fraud_type, _incident_status, _registered, financial, assigned, responsible_branch = row
     item = _item(row)
     item_fields = item.model_dump()
     # Keep this projection authoritative so both the detail scopes preserve the
@@ -135,6 +135,7 @@ def _detail(
             date_reported=incident.date_reported,
             detailed_description=None,
             control_gap_identified=None,
+            amount_involved=_amount(financial.total_exposure if financial else Decimal("0.00")),
             detection_method=None,
             incident_location=None,
             external_reference=None,
@@ -337,6 +338,7 @@ def _detail(
         date_reported=incident.date_reported,
         detailed_description=incident.detailed_description,
         control_gap_identified=incident.control_gap_identified,
+        amount_involved=_amount(financial.total_exposure if financial else Decimal("0.00")),
         detection_method=incident.detection_method,
         incident_location=incident.incident_location,
         external_reference=incident.external_reference,
@@ -430,6 +432,7 @@ def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> I
         branch_id=data.branch_id,
         status_id=initial_status.id,
         brief_description=data.brief_description.strip(),
+        detailed_description=(data.detailed_description or "").strip() or None,
         severity=data.severity,
         control_gap_identified=(data.control_gap_identified or "").strip() or None,
         fraud_channel=(data.channel or "").strip() or None,
@@ -442,6 +445,7 @@ def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> I
     financial = FinancialImpact(
         incident_id=incident.id,
         currency=data.currency.upper(),
+        total_exposure=data.amount_involved,
         actual_loss=data.financial_loss,
         recovered_amount=data.amount_recovered,
     )
@@ -493,6 +497,7 @@ def list_incidents(
     severity: str | None,
     status_id: uuid.UUID | None,
     channel: str | None = None,
+    currency: str | None = None,
     branch_id: uuid.UUID | None = None,
     branch_unassigned: bool = False,
     page: int,
@@ -519,6 +524,8 @@ def list_incidents(
         conds.append(Incident.status_id == status_id)
     if channel:
         conds.append(Incident.fraud_channel == channel)
+    if currency:
+        conds.append(Incident.id.in_(select(FinancialImpact.incident_id).where(FinancialImpact.currency == currency.upper())))
     if branch_id:
         conds.append(Incident.branch_id == branch_id)
     elif branch_unassigned:
@@ -583,8 +590,8 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     recovered = provided.get("amount_recovered", financial.recovered_amount if financial else Decimal("0.00"))
     if recovered > financial_loss:
         raise HTTPException(422, "Amount recovered cannot exceed financial loss")
-    if "currency" in provided and not {"financial_loss", "amount_recovered"}.issubset(provided):
-        raise HTTPException(422, "Changing currency requires both financial_loss and amount_recovered in the new currency")
+    if "currency" in provided and not {"amount_involved", "financial_loss", "amount_recovered"}.issubset(provided):
+        raise HTTPException(422, "Changing currency requires amount_involved, financial_loss, and amount_recovered in the new currency")
     if provided.get("branch_id"):
         branch = db.get(Branch, provided["branch_id"])
         if branch is None or not branch.is_active:
@@ -598,6 +605,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
         "fraud_type_id": "fraud_subtype_id",
         "severity": "severity",
         "brief_description": "brief_description",
+        "detailed_description": "detailed_description",
         "control_gap_identified": "control_gap_identified",
         "branch_id": "branch_id",
         "external_reference": "external_reference",
@@ -605,9 +613,9 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     for api_field, model_field in value_mapping.items():
         if api_field in provided:
             value = provided[api_field]
-            if api_field in ("channel", "brief_description", "external_reference") and value is not None:
+            if api_field in ("channel", "brief_description", "detailed_description", "external_reference") and value is not None:
                 value = value.strip()
-            if api_field in ("channel", "external_reference"):
+            if api_field in ("channel", "detailed_description", "external_reference"):
                 value = value or None
             if api_field == "control_gap_identified":
                 value = (value or "").strip() or None
@@ -624,6 +632,9 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     if "financial_loss" in provided:
         financial.actual_loss = provided["financial_loss"]
         audit_fields.append("financial_loss")
+    if "amount_involved" in provided:
+        financial.total_exposure = provided["amount_involved"]
+        audit_fields.append("amount_involved")
     if "amount_recovered" in provided:
         financial.recovered_amount = provided["amount_recovered"]
         audit_fields.append("amount_recovered")

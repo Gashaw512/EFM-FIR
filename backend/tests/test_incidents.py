@@ -67,6 +67,7 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert incident["severity"] == "High" and incident["control_gap_identified"] is None
     assert incident["financial_loss"] == "1000.50"
     assert incident["amount_recovered"] == "50.25" and incident["net_loss"] == "950.25"
+    assert incident["amount_involved"] == "0.00"
     assert incident["currency"] == "ETB" and incident["status"] == "Submitted"
     assert incident["registered_by"] == actors["users"]["officer"].full_name
     assert incident["is_confirmed_fraud"] is False
@@ -228,6 +229,7 @@ def test_incident_details_keep_branch_history_and_masked_relationships(client, a
     db.commit()
 
     assigned = _create(client, officer, category, subtype, branch_id=str(branch.id),
+                       amount_involved="2500.75", detailed_description="Synthetic historical narrative",
                        external_reference="CLARI5-SYNTH-DETAIL-01")
     entity = client.post("/api/entities", headers=officer, json={
         "entity_type": "Individual", "full_name": "Synthetic Details Entity",
@@ -251,6 +253,8 @@ def test_incident_details_keep_branch_history_and_masked_relationships(client, a
     body = detail.json()
     assert body["responsible_branch"] == branch.name
     assert body["external_reference"] == "CLARI5-SYNTH-DETAIL-01"
+    assert body["amount_involved"] == "2500.75"
+    assert body["detailed_description"] == "Synthetic historical narrative"
     assert body["status_history"] and body["status_history"][0]["to_status"] == "Submitted"
     assert len(body["associated_entities"]) == 1
     assert len(body["associated_victims"]) == 1 and body["associated_victims"][0]["full_name"] == "[restricted]"
@@ -264,6 +268,7 @@ def test_incident_details_keep_branch_history_and_masked_relationships(client, a
     assert empty_body["responsible_branch"] is None and empty_body["branch_id"] is None
     assert empty_body["external_reference"] is None and empty_body["channel"] is None
     assert empty_body["control_gap_identified"] is None and empty_body["detailed_description"] is None
+    assert empty_body["amount_involved"] == "0.00"
     assert empty_body["associated_victims"] == [] and empty_body["associated_entities"] == []
     assert empty_body["associated_indicators"] == [] and empty_body["status_history"]
 
@@ -279,13 +284,22 @@ def test_incident_updates_status_confirmation_and_audit_permissions(client, acto
     currency_only = client.patch(f"/api/incidents/{incident_id}", json={"currency": "USD"},
                                  headers=actors["headers"]["supervisor"])
     assert currency_only.status_code == 422
-    updated = client.patch(
+    partial_currency_change = client.patch(
         f"/api/incidents/{incident_id}",
         json={"financial_loss": "800.00", "amount_recovered": "200.00", "currency": "USD"},
         headers=actors["headers"]["supervisor"],
     )
+    assert partial_currency_change.status_code == 422
+    updated = client.patch(
+        f"/api/incidents/{incident_id}",
+        json={"financial_loss": "800.00", "amount_recovered": "200.00", "amount_involved": "900.00",
+              "detailed_description": "Synthetic update narrative", "currency": "USD"},
+        headers=actors["headers"]["supervisor"],
+    )
     assert updated.status_code == 200, updated.text
     assert updated.json()["net_loss"] == "600.00" and updated.json()["currency"] == "USD"
+    assert updated.json()["amount_involved"] == "900.00"
+    assert updated.json()["detailed_description"] == "Synthetic update narrative"
     assert updated.json()["control_gap_identified"] == "Dual control was not applied"
 
     review_status = db.scalar(select(IncidentStatus).where(IncidentStatus.name == "Under Review"))

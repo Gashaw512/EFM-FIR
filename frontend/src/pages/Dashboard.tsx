@@ -225,9 +225,9 @@ export default function Dashboard() {
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Kpi label="Registered incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
-            <Kpi label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
+            <Kpi label="Submitted incidents" value={s.submitted_incidents.toLocaleString()} />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
-            <Kpi label="Linked victims" value={s.total_linked_victims.toLocaleString()} />
+            <Kpi label="Affected branches" value={s.affected_branches.toLocaleString()} />
           </div>
           <p className="mt-2 text-xs text-ink-muted">Confirmed incidents are those marked confirmed by an incident reviewer.</p>
 
@@ -240,6 +240,7 @@ export default function Dashboard() {
               <CompactMetric label="Closed" value={s.closed_incidents.toLocaleString()} />
               <CompactMetric label="Rejected" value={s.rejected_incidents.toLocaleString()} />
               <CompactMetric label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
+              <CompactMetric label="Linked victims" value={s.total_linked_victims.toLocaleString()} />
               <CompactMetric label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
               <CompactMetric label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
               <CompactMetric label="Open incidents" value={s.open_incidents.toLocaleString()} />

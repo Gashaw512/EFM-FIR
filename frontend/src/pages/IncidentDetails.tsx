@@ -18,17 +18,17 @@ const ALLOWED_NEXT_STATUS: Record<string, string[]> = {
 };
 type EditValues = {
   date_detected: string; channel: string; fraud_category_id: string; fraud_type_id: string; severity: string;
-  branch_id: string; external_reference: string; brief_description: string; control_gap_identified: string;
-  financial_loss: string; amount_recovered: string; currency: string;
+  branch_id: string; external_reference: string; brief_description: string; detailed_description: string; control_gap_identified: string;
+  amount_involved: string; financial_loss: string; amount_recovered: string; currency: string;
 };
 
 function initialEdit(item: IncidentDetail): EditValues {
   return {
     date_detected: item.date_detected, channel: item.channel ?? "", fraud_category_id: item.fraud_category_id, fraud_type_id: item.fraud_type_id ?? "",
     branch_id: item.branch_id ?? "", external_reference: item.external_reference ?? "",
-    severity: item.severity ?? "", brief_description: item.brief_description,
+    severity: item.severity ?? "", brief_description: item.brief_description, detailed_description: item.detailed_description ?? "",
     control_gap_identified: item.control_gap_identified ?? "", financial_loss: item.financial_loss,
-    amount_recovered: item.amount_recovered, currency: item.currency,
+    amount_involved: item.amount_involved, amount_recovered: item.amount_recovered, currency: item.currency,
   };
 }
 
@@ -77,7 +77,8 @@ export default function IncidentDetails() {
       date_detected: values.date_detected, channel: values.channel, fraud_category_id: values.fraud_category_id,
       fraud_type_id: values.fraud_type_id, severity: values.severity, brief_description: values.brief_description,
       branch_id: values.branch_id || null, external_reference: values.external_reference || null,
-      control_gap_identified: values.control_gap_identified || null, financial_loss: values.financial_loss,
+      detailed_description: values.detailed_description || null, control_gap_identified: values.control_gap_identified || null,
+      amount_involved: values.amount_involved || "0.00", financial_loss: values.financial_loss,
       amount_recovered: values.amount_recovered, currency: values.currency,
     }),
     onSuccess: () => { setEditing(false); setError(null); invalidate(); },
@@ -161,9 +162,19 @@ export default function IncidentDetails() {
   return (
     <div className="max-w-5xl">
       <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history"}
-        actions={<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link>} />
+        actions={<div className="flex gap-2">{can("audit.view") && <Link to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`} className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">View audit history</Link>}<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link></div>} />
       {error && <div className="mb-4"><ErrorState message={error} /></div>}
-      <section className="rounded-lg border border-line bg-white">
+      <nav aria-label="Incident details sections" className="mb-4 flex flex-wrap gap-2 rounded-lg border border-line bg-white p-3 text-sm">
+        <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#incident-information">Incident information</a>
+        <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#financial-information">Financial information</a>
+        {fullView && (can("victim.view") || can("victim.search")) && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#victims">Victims</a>}
+        {fullView && can("entity.view") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#people-organizations">People and organizations</a>}
+        {fullView && can("indicator.search") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#indicators">Identifiers and indicators</a>}
+        {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#related-incidents">Related incidents</a>}
+        {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#status-history">Status history</a>}
+        {can("audit.view") && <Link className="rounded px-3 py-2 text-brand hover:bg-surface-alt" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Audit history</Link>}
+      </nav>
+      <section id="incident-information" className="scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div className="flex items-center gap-3"><StatusBadge status={incident.status} />
             <span className={`rounded px-2 py-1 text-xs font-semibold ${incident.is_confirmed_fraud ? "bg-success/10 text-success" : "bg-surface-alt text-ink-muted"}`}>
@@ -188,7 +199,9 @@ export default function IncidentDetails() {
               {editField("Currency", "currency", <input id="edit-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.currency} onChange={setValue("currency")} className={inputClass} />)}
             </div>
             {editField("Brief description", "brief_description", <textarea id="edit-brief_description" required maxLength={500} rows={3} value={form.brief_description} onChange={setValue("brief_description")} className={inputClass} />, true)}
+            {editField("Additional incident details (optional)", "detailed_description", <textarea id="edit-detailed_description" maxLength={50000} rows={4} value={form.detailed_description} onChange={setValue("detailed_description")} className={inputClass} />)}
             <div className="grid gap-4 sm:grid-cols-2">
+              {editField("Amount involved (optional)", "amount_involved", <input id="edit-amount_involved" type="number" min="0" step="0.01" value={form.amount_involved} onChange={setValue("amount_involved")} className={inputClass} />)}
               {editField("Financial loss", "financial_loss", <input id="edit-financial_loss" type="number" min="0" step="0.01" required value={form.financial_loss} onChange={setValue("financial_loss")} className={inputClass} />)}
               {editField("Amount recovered", "amount_recovered", <input id="edit-amount_recovered" type="number" min="0" step="0.01" required value={form.amount_recovered} onChange={setValue("amount_recovered")} className={inputClass} />)}
             </div>
@@ -208,9 +221,6 @@ export default function IncidentDetails() {
             <Detail label="Registered by" value={incident.registered_by} />
             {fullView && incident.historical_excel_registrar && <Detail label="Original Excel registered by" value={incident.historical_excel_registrar} />}
             <Detail label="Assigned officer" value={incident.assigned_officer} />
-            <Detail label="Financial loss" value={`${incident.currency} ${moneyText(incident.financial_loss)}`} />
-            <Detail label="Amount recovered" value={`${incident.currency} ${moneyText(incident.amount_recovered)}`} />
-            <Detail label="Net loss" value={`${incident.currency} ${moneyText(incident.net_loss)}`} />
             <div className="sm:col-span-2 lg:col-span-3"><Detail label="Brief description" value={incident.brief_description} /></div>
             {fullView && <>
               <div className="sm:col-span-2 lg:col-span-3"><Detail label="Control gap identified" value={incident.control_gap_identified} /></div>
@@ -227,7 +237,18 @@ export default function IncidentDetails() {
         )}
       </section>
 
-      {fullView && can("entity.view") && <section className="mt-5 rounded-lg border border-line bg-white">
+      <section id="financial-information" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white p-5">
+        <h2 className="mb-4 text-sm font-semibold text-ink-strong">Financial information</h2>
+        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Currency" value={incident.currency} />
+          <Detail label="Amount involved" value={`${incident.currency} ${moneyText(incident.amount_involved)}`} />
+          <Detail label="Financial loss" value={`${incident.currency} ${moneyText(incident.financial_loss)}`} />
+          <Detail label="Amount recovered" value={`${incident.currency} ${moneyText(incident.amount_recovered)}`} />
+          <Detail label="Net loss" value={`${incident.currency} ${moneyText(incident.net_loss)}`} />
+        </dl>
+      </section>
+
+      {fullView && can("entity.view") && <section id="people-organizations" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated people and organizations</h2>
           <p className="mt-1 text-xs text-ink-muted">Linked profiles can appear in more than one incident. A reported association is not a finding of wrongdoing.</p>
@@ -259,7 +280,7 @@ export default function IncidentDetails() {
         </div>}
       </section>}
 
-      {fullView && (can("victim.view") || can("victim.search")) && <section className="mt-5 rounded-lg border border-line bg-white">
+      {fullView && (can("victim.view") || can("victim.search")) && <section id="victims" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated victims</h2>
           <p className="mt-1 text-xs text-ink-muted">Victim links are optional. Personal details are shown only when your access permits; association records do not duplicate incident financial figures.</p>
@@ -291,13 +312,13 @@ export default function IncidentDetails() {
         </div>}
       </section>}
 
-      {fullView && can("indicator.search") && <section className="mt-5 rounded-lg border border-line bg-white">
+      {fullView && can("indicator.search") && <section id="indicators" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated identifiers and indicators</h2>
           <p className="mt-1 text-xs text-ink-muted">Reusable account, contact, device, and transaction references. These are historical links, not fraud findings.</p>
         </div>
         {incident.associated_indicators.length ? <ul className="divide-y divide-line px-5">{incident.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-          <span className="font-medium">{indicator.indicator_type}</span><span className="text-ink-muted">{indicator.value}</span>
+          <span><Link className="font-medium text-brand underline" to={`/indicators/${indicator.indicator_id}`}>{indicator.indicator_type}</Link>{indicator.role && <span className="ml-2 text-xs text-ink-muted">{indicator.role}</span>}</span><span className="text-ink-muted">{indicator.value}</span>
         </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No indicators are linked to this incident.</p>}
         {can("indicator.create") && <div className="border-t border-line p-5">
           <h3 className="text-sm font-semibold text-ink-strong">Find or add an indicator</h3>
@@ -325,7 +346,7 @@ export default function IncidentDetails() {
         </div>}
       </section>}
 
-      {fullView && (can("entity.view") || can("indicator.search")) && <section className="mt-5 rounded-lg border border-line bg-white">
+      {fullView && (can("entity.view") || can("indicator.search") || can("victim.view") || can("victim.search")) && <section id="related-incidents" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Related historical incidents</h2>
         {incident.related_historical_incidents.length ? <ul className="divide-y divide-line px-5">{incident.related_historical_incidents.map((related) => <li key={related.incident_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
           <Link className="font-medium text-ink-strong hover:underline" to={`/incidents/${related.incident_id}`}>{related.incident_ref}</Link><span className="text-ink-muted">{related.relationship}</span>
@@ -354,7 +375,7 @@ export default function IncidentDetails() {
         </section>
       )}
 
-      {fullView && <section className="mt-5 overflow-hidden rounded-lg border border-line bg-white">
+      {fullView && <section id="status-history" className="mt-5 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Status history</h2>
         {incident.status_history.length ? <ol className="divide-y divide-line">{incident.status_history.map((entry, index) => <li key={`${entry.changed_at}-${index}`} className="grid gap-1 px-5 py-4 sm:grid-cols-[1fr_auto]">
           <div className="text-sm text-ink"><span className="font-medium">{entry.from_status ?? "Created"}</span> → <span className="font-medium">{entry.to_status}</span>{entry.reason && <p className="mt-1 text-xs text-ink-muted">{entry.reason}</p>}</div>

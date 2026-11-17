@@ -2,6 +2,15 @@
 
 ## Test environment and evidence
 
+### Current business-usability increment (2026-11-17)
+
+- Registration and incident detail now present incident identification, information, financial, control, and optional related-record steps in business terms. Detailed narrative and amount involved use existing incident/financial columns; no migration was added.
+- Reports now expose the existing API filters for dates, category/type, branch (including not specified), status, severity, and channel. The grouped branch report is available. Incident CSV includes amount involved from `FinancialImpact.total_exposure` alongside existing approved fields.
+- Dashboard primary KPIs now foreground registered, submitted, confirmed, and affected-branch counts; secondary status/follow-up counts remain available in a collapsed section.
+- Incident detail provides a permission-gated link to matching audit history. No roles or permissions were changed.
+- Python compilation passed; `npm run build` passed, including `tsc -b`. Backend tests were **not run** because `TEST_DATABASE_URL` is unset. The test fixture destructively recreates `public`; its fallback target was not independently verified safe. No database connection or migration command was run in this increment. Browser UAT was not run.
+- The current code changes therefore require isolated PostgreSQL regression execution before UAT sign-off.
+
 - Latest completed backend automated suite: **70 passed** on a newly created isolated PostgreSQL test database; pytest rebuilt only that test database's `public` schema. A rerun after the latest UI-only change stalled before test output and was interrupted, so it is not counted as a pass.
 - Migration test: **pass** from revision 0004 to 0005 on a separate isolated local database. It preserved a synthetic incident and existing tables and verified new tables, foreign keys, indexes, and the 0005 revision.
 - Synthetic demonstration seed: **pass**, 8 incidents, 3 entities, 3 victims, and 3 indicators loaded into an isolated database with `UAT` names; a second run made no changes, and encrypted entity/victim/indicator values decrypted with the local UAT keys.
@@ -29,7 +38,7 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | IND-01 | Register/search exact repeated indicator | Matching incident history and exposure are grouped by currency; unauthorized reveal/search is denied | Indicator tests passed for exact search, masking, reveal, two currencies, and denied roles | PASS (automated) |
 | DASH-01 | Dashboard filters and financial aggregation | Database-backed counts respond to filters; currencies remain separate | Existing dashboard/filter/multi-currency tests passed | PASS (automated) |
 | RPT-01 | CSV report export | Permission-checked, filtered, injection-safe output and export audit | Existing CSV export tests passed | PASS (automated) |
-| RPT-02 | Report on historical entity/indicator associations | Authorized association/history summary can be filtered and exported | Current reports cover incident registers and grouped incident summaries; entity/indicator reports are not implemented | NOT IMPLEMENTED |
+| RPT-02 | Report on historical victim/entity/indicator associations and cross-incident links | Authorized association/history summary can be filtered and exported | Endpoints and synthetic regression coverage added; execution awaits a confirmed isolated `TEST_DATABASE_URL` | NOT RUN |
 | REF-01 | Maintain approved reference values | Authorized administrator can maintain approved categories, types, channels, and branches; workflow statuses remain controlled | Category/type/branch creation and channel configuration are available; status/severity values are fixed; correction/deactivation workflows are incomplete | PARTIAL |
 | AUD-01 | Review protected-data access and actions in audit trail | Sensitive searches/views and changes have actor/action/reference audit events | Existing audit assertions plus entity/indicator audit assertions passed | PASS (automated) |
 | RBAC-01 | Exercise role endpoint matrix, including Administrator | Backend denies disallowed reads/changes; administrator has only oversight scope | Expanded endpoint matrix and role-catalog tests passed | PASS (automated) |
@@ -42,6 +51,14 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | ID-04 | Export the authorized incident register | Original Excel fields, generated ID, control gap, currency, optional branch and alert reference are present; export is audited | Implemented; existing/new tests not rerun for this increment | NOT RUN |
 | REF-02 | Configure/deactivate/reactivate a fraud type code and reference values | Unique codes; audit event; no hard deletion; used codes cannot change after IDs exist | Implemented with API coverage for new-type code setup; not executed in this increment | NOT RUN |
 | DASH-02 | Filter dashboard to records with no responsible branch | KPIs/charts remain filter-consistent; branch chart explicitly groups Not specified; currencies remain separate | Source implements the filter and grouping; this increment's test execution pending | NOT RUN |
+| UX-01 | Register an incident and continue to its historical links | Required incident data is clear; optional amount/narrative can be saved; user is directed to explicitly link existing people, victims, and indicators from details | Frontend build passed; backend regression tests and browser walkthrough not run | NOT RUN |
+| RPT-03 | Filter an incident export and branch summary by current selections | Export rows and grouped report use the same selected reference/date filters; unassigned branches remain explicit | Frontend build passed; API tests added/updated but not run in this increment | NOT RUN |
+| FIN-01 | Update exposure and loss values, including currency | Amount involved, loss, and recovery remain associated with one currency; a currency change requires all three amounts to be supplied | Validation and synthetic tests added; tests not run in this increment | NOT RUN |
+| SEARCH-01 | Search incidents, people/organizations, victims, and indicators from one registry search panel | Results are record-type labeled, link to permitted details, and sensitive identifiers use exact protected matching | TypeScript/build passed; permission API and browser scenarios not run in this increment | NOT RUN |
+| HIST-01 | Export victim, entity, and indicator history | Only authorized association fields are exported; victim PII is omitted and indicator values are masked; export is audited | Synthetic API regression tests added; tests not run in this increment | NOT RUN |
+| HIST-02 | Export shared victims, entities, and indicators across incident pairs | Shared records and incident references are shown as recorded associations, without implying wrongdoing; module read permissions are required | Synthetic API regression tests added; tests not run in this increment | NOT RUN |
+| RPT-04 | Apply date/type/branch/status/severity/channel/currency filters to history reports | Selected dimensions filter association rows consistently; unassigned branch and currencies remain explicit | Filter parameters and API implementation added; tests not run in this increment | NOT RUN |
+| DATE-01 | Confirm occurrence/detection/registration date definitions | Business owner approves semantics before migration or historical mapping | Recommendation recorded in `DATE_MODEL_RECOMMENDATION.md`; no migration or backfill | PENDING BUSINESS DECISION |
 
 ## UAT execution sign-off
 

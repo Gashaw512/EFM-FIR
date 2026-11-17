@@ -19,7 +19,9 @@ class IncidentCreate(BaseModel):
     external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity
     brief_description: str = Field(min_length=1, max_length=500)
+    detailed_description: str | None = Field(default=None, max_length=50000)
     control_gap_identified: str | None = Field(default=None, max_length=10000)
+    amount_involved: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
     financial_loss: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
     amount_recovered: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
@@ -46,7 +48,9 @@ class IncidentUpdate(BaseModel):
     external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity | None = None
     brief_description: str | None = Field(default=None, min_length=1, max_length=500)
+    detailed_description: str | None = Field(default=None, max_length=50000)
     control_gap_identified: str | None = Field(default=None, max_length=10000)
+    amount_involved: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     financial_loss: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     amount_recovered: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
@@ -156,6 +160,7 @@ class IncidentDetail(IncidentListItem):
     date_reported: date | None
     detailed_description: str | None
     control_gap_identified: str | None
+    amount_involved: str
     detection_method: str | None
     incident_location: str | None
     external_reference: str | None

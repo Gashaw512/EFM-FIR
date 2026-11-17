@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -33,3 +35,13 @@ def search_indicator(body: IndicatorSearch,
                                 reveal=INDICATOR_REVEAL in ctx.permissions,
                                 include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
                                 actor_id=ctx.user.id)
+
+
+@router.get("/{indicator_id}", response_model=IndicatorSearchResult)
+def indicator_detail(indicator_id: uuid.UUID,
+                     ctx: AuthContext = Depends(require_permission(INDICATOR_SEARCH)),
+                     db: Session = Depends(get_db)):
+    return svc.get_indicator(db, indicator_id,
+        reveal=INDICATOR_REVEAL in ctx.permissions,
+        include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
+        actor_id=ctx.user.id)

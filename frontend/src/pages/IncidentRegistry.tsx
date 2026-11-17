@@ -1,7 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileUp, Plus, Search } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -23,9 +23,11 @@ interface ImportPreview {
 
 export default function IncidentRegistry() {
   const { can } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSearch = searchParams.get("search") ?? "";
   const queryClient = useQueryClient();
-  const [searchDraft, setSearchDraft] = useState("");
-  const [search, setSearch] = useState("");
+  const [searchDraft, setSearchDraft] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -73,6 +75,7 @@ export default function IncidentRegistry() {
   const reset = () => {
     setSearch(""); setSearchDraft(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId("");
     setSeverity(""); setStatusId(""); setChannel(""); setBranchId(""); setPage(1);
+    setSearchParams({});
   };
   const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error;
 
@@ -117,6 +120,8 @@ export default function IncidentRegistry() {
         actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
       />
 
+      <HistoricalSearchPanel can={can} />
+
       {can("incident.create") && <details className="mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel records</summary>
         <div className="space-y-4 border-t border-line p-4">
@@ -140,7 +145,7 @@ export default function IncidentRegistry() {
         </div>
       </details>}
 
-      <form onSubmit={(event) => { event.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form onSubmit={(event) => { event.preventDefault(); const value = searchDraft.trim(); setSearch(value); setPage(1); setSearchParams(value ? { search: value } : {}); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">
           <label htmlFor="search" className="mb-1 block text-xs font-medium text-ink-muted">Search</label>
           <Search size={16} aria-hidden className="absolute left-3 top-9 text-ink-muted" />
@@ -184,4 +189,70 @@ export default function IncidentRegistry() {
       )}
     </div>
   );
+}
+
+type SearchPermission = (permission: string) => boolean;
+type SearchResult =
+  | { kind: "incident"; items: { id: string; incident_ref: string; brief_description: string; status: string }[] }
+  | { kind: "entity"; items: { id: string; entity_ref: string; entity_type: string; full_name: string | null; association_status: string; incident_count: number }[] }
+  | { kind: "victim"; items: { id: string; victim_ref: string; full_name: string | null }[] }
+  | { kind: "indicator"; found: boolean; indicator_type: string; value: string | null; incident_refs: string[]; incident_links: { id: string; incident_ref: string }[]; incident_count: number };
+
+function HistoricalSearchPanel({ can }: { can: SearchPermission }) {
+  const [kind, setKind] = useState("incident");
+  const [value, setValue] = useState("");
+  const [indicatorType, setIndicatorType] = useState("Bank Account");
+  const search = useMutation({
+    mutationFn: async (): Promise<SearchResult> => {
+      if (kind === "incident") {
+        const result = (await api.get<{ items: Extract<SearchResult, { kind: "incident" }>['items'] }>("/incidents", { params: { search: value.trim(), page: 1, page_size: 10 } })).data;
+        return { kind, items: result.items };
+      }
+      if (kind === "entity") {
+        const response = can("entity.sensitive.view")
+          ? await api.post<{ items: Extract<SearchResult, { kind: "entity" }>['items'] }>("/entities/search", { value: value.trim() }, { params: { page: 1, page_size: 10 } })
+          : await api.get<{ items: Extract<SearchResult, { kind: "entity" }>['items'] }>("/entities", { params: { search: value.trim(), page: 1, page_size: 10 } });
+        return { kind, items: response.data.items };
+      }
+      if (kind === "victim") {
+        const response = can("victim.search")
+          ? await api.post<{ items: Extract<SearchResult, { kind: "victim" }>['items'] }>("/victims/search", { value: value.trim() }, { params: { page: 1, page_size: 10 } })
+          : await api.get<{ items: Extract<SearchResult, { kind: "victim" }>['items'] }>("/victims", { params: { search: value.trim(), page: 1, page_size: 10 } });
+        return { kind, items: response.data.items };
+      }
+      const response = await api.post<Extract<SearchResult, { kind: "indicator" }>>("/indicators/search", { indicator_type: indicatorType, value: value.trim() });
+      return response.data;
+    },
+  });
+  const placeholder = kind === "incident" ? "Incident ID, Clari5 alert reference, or description"
+    : kind === "entity" ? can("entity.sensitive.view") ? "Exact name, alias, or identifier" : "Entity reference"
+      : kind === "victim" ? can("victim.search") ? "Exact customer, account, phone, or email reference" : "Victim reference"
+        : "Exact recorded indicator value";
+
+  return <section className="mb-5 rounded-lg border border-line bg-white p-4">
+    <div className="mb-3">
+      <h2 className="text-sm font-semibold text-ink-strong">Search historical records</h2>
+      <p className="mt-1 text-xs text-ink-muted">Choose a record type. Sensitive identifiers use exact protected matching and are never searched as partial text.</p>
+    </div>
+    <form onSubmit={(event) => { event.preventDefault(); if (value.trim()) search.mutate(); }} className="grid gap-3 sm:grid-cols-[minmax(10rem,1fr)_minmax(15rem,2fr)_auto]">
+      <label className="text-sm">Record type<select className={`${inputClass} mt-1`} value={kind} onChange={(event) => { search.reset(); setKind(event.target.value); }}>
+        <option value="incident">Incident</option>
+        {can("entity.view") && <option value="entity">People and organizations</option>}
+        {(can("victim.view") || can("victim.search")) && <option value="victim">Victim</option>}
+        {can("indicator.search") && <option value="indicator">Identifier or indicator</option>}
+      </select></label>
+      {kind === "indicator" ? <>
+        <label className="text-sm">Indicator type<select className={`${inputClass} mt-1`} value={indicatorType} onChange={(event) => setIndicatorType(event.target.value)}>{["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"].map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="text-sm sm:col-span-2">Exact value<input autoComplete="off" required className={`${inputClass} mt-1`} value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} /></label>
+      </> : <label className="text-sm">Search value<input autoComplete="off" required className={`${inputClass} mt-1`} value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} /></label>}
+      <button type="submit" className="self-end rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50" disabled={!value.trim() || search.isPending}>{search.isPending ? "Searching" : "Search"}</button>
+    </form>
+    {search.error && <div className="mt-3"><ErrorState message={errorMessage(search.error)} /></div>}
+    {search.data && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3" aria-live="polite">
+      {search.data.kind === "incident" && (search.data.items.length ? <ul className="divide-y divide-line">{search.data.items.map((item) => <li key={item.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><span className="ml-2 text-ink-muted">{item.status} · {item.brief_description}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No matching incidents.</p>)}
+      {search.data.kind === "entity" && (search.data.items.length ? <ul className="divide-y divide-line">{search.data.items.map((item) => <li key={item.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/entities/${item.id}`}>{item.entity_ref}</Link><span className="ml-2 text-ink-muted">{item.full_name ?? "Name restricted"} · {item.entity_type} · {item.incident_count} linked incidents · {item.association_status} association</span></li>)}</ul> : <p className="text-sm text-ink-muted">No matching people or organizations.</p>)}
+      {search.data.kind === "victim" && (search.data.items.length ? <ul className="divide-y divide-line">{search.data.items.map((item) => <li key={item.id} className="py-2 text-sm"><Link className="font-medium text-brand underline" to={`/victims/${item.id}`}>{item.victim_ref}</Link><span className="ml-2 text-ink-muted">{item.full_name ?? "Personal details restricted"}</span></li>)}</ul> : <p className="text-sm text-ink-muted">No matching victim record.</p>)}
+      {search.data.kind === "indicator" && (search.data.found ? <div className="text-sm"><p><strong>{search.data.indicator_type}</strong> · {search.data.value ?? "Value restricted"} · {search.data.incident_count} recorded incident(s)</p><ul className="mt-2 flex flex-wrap gap-3">{search.data.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link></li>)}</ul><p className="mt-2 text-xs text-ink-muted">Recorded association only; it does not establish wrongdoing.</p></div> : <p className="text-sm text-ink-muted">No matching historical indicator.</p>)}
+    </div>}
+  </section>;
 }

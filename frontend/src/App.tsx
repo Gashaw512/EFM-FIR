@@ -47,6 +47,7 @@ export default function App() {
           </Route>
           <Route element={<ProtectedRoute permission="indicator.search" />}>
             <Route path="indicators" element={<IndicatorSearch />} />
+            <Route path="indicators/:indicatorId" element={<IndicatorSearch />} />
           </Route>
           <Route path="incidents" element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view"]} />}>
             <Route index element={<IncidentRegistry />} />

@@ -56,3 +56,35 @@ Earlier isolated verification exercised migration 0004 to 0005 and recorded pres
 - Verification for this increment: Python compilation passed; TypeScript check passed; `git diff --check` passed with only Git line-ending notices. Production build remains unverified because Vite/esbuild failed to spawn (`EPERM`). Browser UAT remains pending. No migration or database operation was performed.
 
 No permission grants were expanded and no schema changes were made.
+
+## Business usability refinement (2026-11-17)
+
+- Incident registration is organized into identification, incident information, financial information, control information, and related historical records. Related profiles remain optional and are linked explicitly after the incident is saved; registration does not auto-create profiles.
+- The existing `Incident.detailed_description` and `FinancialImpact.total_exposure` fields are now captured, editable, shown in details, and included in the incident CSV. Currency changes require explicit replacement values for exposure, loss, and recovery. No migrations or permission changes were made.
+- Reports now expose existing date, fraud type/subtype, responsible branch (including unassigned), status, severity, and channel filters and include a branch grouped summary. Dashboard primary metrics were simplified to four management counts, with secondary counts under an expandable section.
+- Authorized incident readers with `audit.view` can jump to audit entries filtered to the incident reference.
+- Verification in this increment: `python -m compileall -q app tests` passed; `npm run build` passed (TypeScript and Vite production build); `git diff --check` passed with line-ending notices. Backend tests were not run because `TEST_DATABASE_URL` is not configured, and the test fixture destructively rebuilds its target schema. No database or migration operations were run. Browser testing was not run.
+
+### Business gaps requiring follow-up
+
+1. The current non-null `incidents.incident_date` is set equal to detection date on create. A distinct optional occurrence date cannot be represented reliably without a forward schema change or an explicitly approved interpretation; keep this unresolved pending records-owner decision.
+2. Entity, victim, and indicator historical association reports are not implemented. Current reports cover incident and grouped incident summaries only.
+3. Reference values use native dropdowns rather than searchable selects. Searchable controls and browser usability should be validated with actual approved reference-list sizes before adding a UI dependency.
+4. Unsaved sensitive incident data is not persisted across navigation. Avoid browser storage persistence unless the bank approves its handling and session-clearing rules.
+5. Current tests cover the new financial/detail/report paths but remain unexecuted until an isolated PostgreSQL test target is configured and verified.
+
+## Historical information retrieval increment (2026-11-17)
+
+- Incident Details now has section navigation for incident information, currency-specific financial information, linked victims, people/organizations, indicators, related incidents, status history, and permission-gated audit history. Existing server-side redaction remains the source of truth.
+- Incident Registry now includes a unified search panel that dispatches to existing APIs by record type. Incident ID/alert/description uses incident search; entity identifiers/names use protected exact search only for roles already granted sensitive entity search; victim search uses protected exact identifiers where permitted, otherwise victim references; indicators use type-specific exact matching. Results link to profile or incident pages. Victim name search is not supported by the current protected search index.
+- Added audited CSV history exports for victim associations, entity associations, indicator associations, and shared records across incidents. Exports require the existing report and export permissions plus the relevant existing module read permissions. They omit victim PII, omit entity identifiers/notes, mask indicator values, and cap each relationship result at 20,000 rows with a 413 response if filters are too broad. No permissions were added.
+- Added currency filtering to incident listings and report exports. Currency filtering uses existing financial impact rows and never combines currencies.
+- Added [DATE_MODEL_RECOMMENDATION.md](DATE_MODEL_RECOMMENDATION.md). It proposes additive occurrence date range/precision fields but no schema change was created or applied; the current required `incident_date` remains unchanged.
+- Backend compilation and frontend production build passed after this increment. Regression tests were added for historical exports, protected values, shared-record reporting, permissions, and currency filters, but were not run because `TEST_DATABASE_URL` is not configured. Browser UAT was not run. No database or migration commands were run.
+
+### Remaining workflow gaps
+
+- Victim name search requires a protected HMAC index and a reviewed data migration/backfill. Do not scan/decrypt all victim names at request time.
+- Entity and indicator unlinking endpoints are not present. Victim unlinking is already permission-checked and audited. Do not add entity/indicator unlink behavior until association-history retention and the existing permission grant are approved.
+- Reference controls remain native dropdowns/type-ahead; a custom searchable selector has not been added. Test actual reference-list size with officers before adding complexity.
+- Historical relationship exports and unified search need isolated PostgreSQL API tests and role-based browser UAT before business use.

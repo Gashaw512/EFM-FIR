@@ -88,7 +88,8 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
                      details=f"No-match exact lookup; type={kind}")
         db.commit()
         return IndicatorSearchResult(found=False, indicator_type=kind,
-            value=None, incident_count=0, incident_refs=[],
+            indicator_id=None, value=None, incident_count=0, incident_refs=[],
+            incident_links=[], victim_profiles=[],
             first_observed_date=None, last_observed_date=None, entities=[], victims=[], related_indicators=[],
             financial_exposure_by_currency=[])
 
@@ -108,7 +109,7 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
         .where(FinancialImpact.incident_id.in_(incident_ids)).group_by(FinancialImpact.currency)
         .order_by(FinancialImpact.currency)).all() if incident_ids else []
     entities = db.scalars(select(Entity).where(Entity.id.in_(entity_ids)).order_by(Entity.entity_ref)).all() if entity_ids else []
-    victims = db.scalars(select(Victim.victim_ref).where(Victim.id.in_(victim_ids)).order_by(Victim.victim_ref)).all() if include_victims and victim_ids else []
+    victim_profiles = db.execute(select(Victim.id, Victim.victim_ref).where(Victim.id.in_(victim_ids)).order_by(Victim.victim_ref)).all() if include_victims and victim_ids else []
     related_ids = set()
     if incident_ids:
         related_ids.update(db.scalars(select(IncidentIndicator.indicator_id).where(IncidentIndicator.incident_id.in_(incident_ids))))
@@ -129,12 +130,26 @@ def search_indicator(db: Session, kind: str, value: str, *, reveal: bool, includ
                            "Telephone Number": victim_rows[0].phone_encrypted,
                            "Email Address": victim_rows[0].email_encrypted}.get(kind)
     raw = decrypt_field(encrypted_value) if reveal and encrypted_value else None
-    return IndicatorSearchResult(found=True, indicator_type=kind,
+    return IndicatorSearchResult(found=True, indicator_id=indicator.id if indicator else None, indicator_type=kind,
         value=raw if reveal else "[restricted]", incident_count=len(incidents),
         incident_refs=[row[1] for row in incidents], first_observed_date=min(dates) if dates else (indicator.first_observed_date if indicator else None),
+        incident_links=[{"id": str(row[0]), "incident_ref": row[1]} for row in incidents],
         last_observed_date=max(dates) if dates else (indicator.last_observed_date if indicator else None),
-        entities=[{"entity_ref": entity.entity_ref, "entity_type": entity.entity_type} for entity in entities],
-        victims=list(victims),
+        entities=[{"id": str(entity.id), "entity_ref": entity.entity_ref, "entity_type": entity.entity_type} for entity in entities],
+        victims=[ref for _, ref in victim_profiles],
+        victim_profiles=[{"id": str(victim_id), "victim_ref": ref} for victim_id, ref in victim_profiles],
         related_indicators=[{"id": x.id, "indicator_type": x.indicator_type,
              "value": decrypt_field(x.value_encrypted) if reveal else "[restricted]"} for x in related],
         financial_exposure_by_currency=[{"currency": currency, "total_exposure": format(amount or 0, ".2f")} for currency, amount in financial])
+
+
+def get_indicator(db: Session, indicator_id: uuid.UUID, *, reveal: bool, include_victims: bool, actor_id: uuid.UUID):
+    indicator = db.get(HistoricalIndicator, indicator_id)
+    if indicator is None:
+        raise HTTPException(404, "Historical indicator not found")
+    # The decrypted value is used only for the existing exact HMAC lookup and is not logged or returned unless reveal is authorized.
+    value = decrypt_field(indicator.value_encrypted)
+    if value is None:
+        raise HTTPException(404, "Historical indicator not found")
+    return search_indicator(db, indicator.indicator_type, value, reveal=reveal,
+                            include_victims=include_victims, actor_id=actor_id)
