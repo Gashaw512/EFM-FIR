@@ -98,3 +98,11 @@ No permission grants were expanded and no schema changes were made.
 - Added [ASSOCIATION_UNLINK_POLICY_RECOMMENDATION.md](ASSOCIATION_UNLINK_POLICY_RECOMMENDATION.md). Entity and indicator link removal remains unavailable pending management approval of role authority and inactive-link history. No permission grant was added.
 - Re-reviewed [DATE_MODEL_RECOMMENDATION.md](DATE_MODEL_RECOMMENDATION.md). Keep its proposed meanings and additive occurrence-date model pending the records owner's approval; no historical dates were reinterpreted.
 - Verification for this increment: Python compilation, TypeScript check, and Vite production build passed. Backend tests were not run because the isolated PostgreSQL target is not configured in the environment; browser UAT was not run. No database or migration operation was performed.
+
+## Phase 4 business usability and management intelligence (2026-11-17)
+
+- Added report generation timestamps to CSV response headers and surfaced the timestamp in download filenames and completion feedback. The API timestamp header is exposed to the configured frontend origin through CORS.
+- Added a dashboard route into the shared-record historical report so managers can move from repeat-association context to its authorized export without hunting through report options.
+- Added `IMPLEMENTATION_CHECKLIST.md` as the current module-by-module completion and follow-up register. README/UAT/deployment docs distinguish code present from work verified and business approval still required.
+- No database was accessed, no migration was applied or changed, and no role/permission grant was changed.
+- Verification for this increment: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules and emitted production chunks). `git diff --check` passed with only LF/CRLF notices. Backend tests were intentionally not run because this request explicitly prohibited database access; browser UAT was not run because no browser automation is configured. No operational or test database was connected.

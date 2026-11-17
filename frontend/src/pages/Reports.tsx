@@ -1,6 +1,7 @@
 import { Download } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -8,12 +9,21 @@ import { useAuth } from "../lib/auth";
 
 interface Ref { id: string; name: string }
 const EMPTY_FILTERS = { from: "", to: "", categoryId: "", subtypeId: "", branchId: "", statusId: "", severity: "", channel: "", currency: "" };
+const HISTORY_REPORTS = ["victim", "entity", "indicator", "cross_incident"] as const;
+
+function reportTimestamp(value?: string) {
+  const parsed = value ? new Date(value) : new Date();
+  const valid = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  return { date: valid, file: valid.toISOString().replace(/:/g, "-").replace(/\.\d{3}Z$/, "Z") };
+}
 
 export default function Reports() {
   const { can } = useAuth();
+  const [searchParams] = useSearchParams();
+  const requestedHistory = searchParams.get("history");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [report, setReport] = useState("fraud_category");
-  const [historyReport, setHistoryReport] = useState("victim");
+  const [historyReport, setHistoryReport] = useState(() => HISTORY_REPORTS.includes(requestedHistory as (typeof HISTORY_REPORTS)[number]) ? requestedHistory! : "victim");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,13 +57,14 @@ export default function Reports() {
     else if (filters.branchId) params.branch_id = filters.branchId;
     try {
       const response = await api.get<Blob>(summary ? "/reports/summary.csv" : "/reports/incidents.csv", { params, responseType: "blob" });
+      const generated = reportTimestamp(response.headers["x-report-generated-at"] as string | undefined);
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = url;
-      link.download = kind ? `efm-${kind}-report.csv` : "efm-incident-register.csv";
+      link.download = `${kind ? `efm-${kind}-report` : "efm-incident-register"}_${generated.file}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setSuccess(`${kind ? "Report" : "Incident register"} export prepared. The activity is recorded in the audit trail.`);
+      setSuccess(`${kind ? "Report" : "Incident register"} generated ${generated.date.toLocaleString(undefined, { timeZone: "UTC" })} UTC and prepared for download. The activity is recorded in the audit trail.`);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
 
@@ -74,13 +85,14 @@ export default function Reports() {
     else if (filters.branchId) params.branch_id = filters.branchId;
     try {
       const response = await api.get<Blob>("/reports/history.csv", { params, responseType: "blob" });
+      const generated = reportTimestamp(response.headers["x-report-generated-at"] as string | undefined);
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `efm-${historyReport}-history.csv`;
+      link.download = `efm-${historyReport}-history_${generated.file}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setSuccess("Historical relationship export prepared. Personal fields are excluded and indicator values are masked.");
+      setSuccess(`Historical relationship export generated ${generated.date.toLocaleString(undefined, { timeZone: "UTC" })} UTC. Personal fields are excluded and indicator values are masked.`);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
 

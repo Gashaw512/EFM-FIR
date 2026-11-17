@@ -2,7 +2,7 @@
 import csv
 import io
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -26,6 +26,13 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 ReportKind = Literal["fraud_category", "fraud_type", "branch", "severity", "status", "financial", "monthly_trend", "monthly_financial", "monthly_recovery"]
 MAX_HISTORY_EXPORT_ROWS = 20000
+
+
+def _csv_response(content: str, filename: str) -> Response:
+    generated_at = datetime.now(UTC).isoformat()
+    return Response(content="\ufeff" + content, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename={filename}",
+                             "Cache-Control": "no-store", "X-Report-Generated-At": generated_at})
 
 
 def _safe_cell(value: object) -> str:
@@ -136,8 +143,7 @@ def incident_register_csv(
     record_audit(db, user_id=ctx.user.id, action="INCIDENT_REGISTER_EXPORTED", record_type="incident_report",
                  details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id,channel,branch_id)) + int(branch_unassigned)}")
     db.commit()
-    return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=efm-incident-register.csv", "Cache-Control": "no-store"})
+    return _csv_response(output.getvalue(), "efm-incident-register.csv")
 
 
 @router.get("/summary.csv")
@@ -188,8 +194,7 @@ def summary_csv(
     record_audit(db, user_id=ctx.user.id, action="INCIDENT_SUMMARY_EXPORTED", record_type="incident_report",
                  record_ref=group_by, details=f"CSV grouped report; group_by={group_by}")
     db.commit()
-    return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f"attachment; filename=efm-{group_by}-report.csv", "Cache-Control": "no-store"})
+    return _csv_response(output.getvalue(), f"efm-{group_by}-report.csv")
 
 
 @router.get("/history.csv")
@@ -345,5 +350,4 @@ def historical_relationship_csv(
     record_audit(db, user_id=ctx.user.id, action="HISTORICAL_RELATIONSHIP_EXPORTED", record_type="historical_report",
                  record_ref=report, details="Historical associations export; personal fields omitted and indicators masked")
     db.commit()
-    return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f"attachment; filename=efm-{report}-history.csv", "Cache-Control": "no-store"})
+    return _csv_response(output.getvalue(), f"efm-{report}-history.csv")

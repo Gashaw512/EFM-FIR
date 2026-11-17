@@ -1,5 +1,7 @@
 # EFM-FIR Deployment Readiness
 
+> **Current repository-state clarification (2026-11-17):** Later source includes migration revision 0006 (`0006_type_coded_incident_references.py`) after 0005. The configured database's current revision was intentionally not queried in this Phase 4 increment. Repository migration head and an application's deployed revision are different facts; verify the actual target read-only through the approved change process before any deployment. Do not infer the target revision from the older statements below.
+
 **Status: Not approved for production deployment.** This document describes the existing application and deployment controls still needed. No deployment was performed, and the development server must not be exposed to the bank network.
 
 ## Architecture
@@ -131,3 +133,13 @@ npm run dev -- --host 127.0.0.1
 ```
 
 For bank deployment, replace these local commands with the reviewed internal release pipeline, approved reverse proxy, secret injection, and monitoring procedures. No deployment is authorized by this document.
+
+## Phase 4 functional status clarification
+
+- Incident, victim, people/organization, indicator, and cross-incident history CSV endpoints are present in source, subject to role permissions and redaction. The reports page applies shared filters and now presents a UTC generated-at value from the export response. Database-backed endpoint tests and file inspection were not performed in this phase.
+- Historical Intelligence is a dedicated discovery page. Exact-match restrictions for protected indicators and existing permission gates remain. Its usability, relevance, and role-specific results require named-account browser UAT.
+- The dashboard contains database-backed filtered summaries, currency-separated financial measures and trend/grouping sections; a dashboard action links to the shared-record history report. Production reconciliation against approved data is pending.
+- Reference CRUD is available for selected existing reference types, but workflow statuses and severity remain controlled. Confirm the permitted values and code ownership with EFM management before deployment.
+- The automated backend baseline previously reported 70 passing tests; this is historical evidence, not a current Phase 4 test result. Python compilation, TypeScript check, and production build passed in Phase 4; no database was accessed. Current unverified scenarios are recorded in `PHASE_STATUS.md`, `UAT_TEST_PLAN.md`, and `IMPLEMENTATION_CHECKLIST.md`.
+
+Older paragraphs in this document describe earlier project snapshots. Where they conflict with this dated clarification or the current source, verify the exact deployed revision and repeat checks under change control; do not treat historical test counts or migration reads as current deployment evidence.

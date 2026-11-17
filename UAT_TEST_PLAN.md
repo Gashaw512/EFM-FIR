@@ -1,5 +1,19 @@
 # EFM-FIR UAT Test Plan
 
+## Phase 4 current verification boundary (2026-11-17)
+
+The current Phase 4 code increment adds a report generation timestamp to CSV response headers and download presentation, and links the dashboard repeat-association entry to the shared-record report. Python compilation, TypeScript check, and Vite production build passed; database-backed tests and browser walkthrough were not run. No database was accessed in this phase. Browser walkthrough is not configured; scenarios below remain UAT work unless individually marked otherwise. Never use the configured operational database for test setup.
+
+| ID | Scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| P4-01 | Export each authorized incident/history report | CSV contains the selected report; response has a UTC generation timestamp; filename and success notice use that timestamp; export remains permission-gated and audited | Source updated; regression assertions added; API test not executed this phase | NOT RUN |
+| P4-02 | Open dashboard repeated-association action | Opens Reports & Analytics with shared historical-record report selected; filters remain available | Source updated; browser walkthrough not run | NOT RUN |
+| P4-03 | Officer workflow: register, search, open details, navigate linked records | Authorized records appear with neutral association language, and links return to original records | Existing code paths inspected; role-based interactive walkthrough pending | NOT RUN |
+| P4-04 | Manager dashboard and report review | Filtered incident counts reconcile; currencies remain separate; report scope and generation time are clear | Database intentionally not accessed; management reconciliation pending | NOT RUN |
+| P4-05 | Restricted role direct API attempts and profile masking | Backend denies unauthorized actions and omits restricted values regardless of hidden UI controls | No permission changes; API/browser verification not run this phase | NOT RUN |
+
+Business decisions still open: occurrence date semantics, victim-name search, entity/indicator unlink authority and history, reviewer/owner boundaries, and legacy import mapping. See `IMPLEMENTATION_CHECKLIST.md` and `DATE_MODEL_RECOMMENDATION.md`.
+
 ## Test environment and evidence
 
 ### Current business-usability increment (2026-11-17)

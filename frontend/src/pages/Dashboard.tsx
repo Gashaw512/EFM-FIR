@@ -153,7 +153,7 @@ export default function Dashboard() {
   return (
     <div>
       <PageHeader title="Dashboard" description="Management overview of registered incidents and recorded financial outcomes."
-        actions={<div className="flex flex-wrap gap-2">{can("incident.create") && <Link to="/incidents/new" className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong">Register incident</Link>}<Link to="/intelligence" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Search history</Link>{can("report.view") && <Link to="/reports" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Open reports</Link>}</div>} />
+        actions={<div className="flex flex-wrap gap-2">{can("incident.create") && <Link to="/incidents/new" className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong">Register incident</Link>}<Link to="/intelligence" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Search history</Link>{can("report.view") && <><Link to="/reports?history=cross_incident" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Repeated associations</Link><Link to="/reports" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Open reports</Link></>}</div>} />
 
       <details className="group mb-5 rounded-lg border border-line bg-white">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-strong">

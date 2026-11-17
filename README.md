@@ -30,7 +30,7 @@ These are current grants, not a substitute for bank-approved job-role mapping. S
 
 Automated backend tests require a dedicated PostgreSQL test database. The suite drops and recreates that database's `public` schema; never point it at a development, UAT, or production database containing records. See [DATABASE_SETUP.md](DATABASE_SETUP.md) and [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md).
 
-The latest previously completed backend run passed 70 tests on an isolated PostgreSQL database. The focused victim-link tests added in the current work increment have not run because the isolated PostgreSQL test endpoint was unreachable. TypeScript checking passes; the latest production bundle build could not be completed because Vite/esbuild subprocess creation was blocked. This is not a production build sign-off. See [PHASE_STATUS.md](PHASE_STATUS.md) and [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md) for the current verification boundary.
+The previously reported backend baseline was 70 passing tests on an isolated PostgreSQL database. That is not a result for the current Phase 4 increment. Current verification is recorded in [PHASE_STATUS.md](PHASE_STATUS.md); backend integration tests require an explicitly verified isolated PostgreSQL test target, and this phase does not access any database. A successful frontend build is not production sign-off. See [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md) for scenarios that still require role-based business acceptance.
 
 ## Deployment
 

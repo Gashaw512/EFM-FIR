@@ -4,23 +4,23 @@ This checklist tracks source-verified improvements for the existing incident-cen
 
 ## Baseline and evidence
 
-- [x] Inventory FastAPI routes, services, schemas, permissions, models, frontend pages/routes, tests, migrations, and project documentation.
+- [x] Inspect relevant API routes, services, schemas, permissions, models, frontend pages/routes, tests, migrations, and project documentation.
 - [x] Compare current source with `PHASE_STATUS.md`, `UAT_TEST_PLAN.md`, `README.md`, `TECHNICAL_AUDIT.md`, `DEVELOPMENT_ROADMAP.md`, and deployment documents.
-- [x] Record that the latest completed documented backend run is 70 passing; the later rerun stalled, browser UAT is not run, and production build is not verified.
-- [ ] Verify current migration revision read-only against the specifically approved target database before deployment; no application DB query is authorized by this checklist.
-- [x] Mark stale audit/roadmap text as historical and reconcile the current test baseline in README, deployment, UAT, and status documents.
+- [x] Record the previously reported 70-test backend baseline as historical, not current Phase 4 evidence.
+- [ ] Verify the migration revision read-only against the specifically approved target before deployment; no database access was authorized in this phase.
+- [x] Clarify current verification and pending decisions in README, deployment, UAT, and status documents.
 
 ## Phase A — Incident-centered victim relationships
 
 - [x] Reuse existing victim, incident-victim, audit, search, encryption, and permission structures; no migration planned.
 - [x] Show linked victims on Incident Details only to users with existing victim view/search permission; retain masking.
-- [x] Search existing victims using the existing protected exact-match API and allow an explicit link.
-- [x] Allow explicit victim creation from an incident and persist the new profile/link together where possible.
-- [x] Allow incorrect link removal only for existing victim-edit permission and audit the action.
+- [x] Search existing victims using the existing protected exact-match API and allow explicit linking.
+- [x] Allow explicit victim creation from an incident and persist the profile/link together where possible.
+- [x] Allow incorrect victim-link removal only for existing victim-edit permission and audit the action.
 - [x] Show incident-specific link/unlink history without exposing sensitive values.
 - [x] Add synthetic API tests for links, duplicate links, unlink authorization, history, masking, and restricted roles.
-- [x] Run Python compilation; the full backend suite is blocked until the isolated PostgreSQL endpoint is available and verified.
-- [x] Run frontend TypeScript check; production build is blocked by sandbox `spawn EPERM`; browser UAT remains pending.
+- [x] Run Python compilation; backend suite remains dependent on a separately verified isolated PostgreSQL target.
+- [x] Run frontend TypeScript check; production build and browser UAT status are recorded in Phase Status.
 
 ## Phase B — Role and workflow controls (business policy required)
 
@@ -33,23 +33,41 @@ This checklist tracks source-verified improvements for the existing incident-cen
 
 - [ ] Records owner approves legacy workbook headers, status mappings, missing severity handling, currency rules, and duplicate policy.
 - [ ] Exercise import preview/commit on a sanitized workbook in an isolated database; assess large-preview/error-download usability.
-- [ ] Add supported report filters to the UI and agree which historical victim/entity/indicator reports are required.
+- [x] Add supported report filters to the UI and existing historical victim/entity/indicator/cross-incident reports.
 - [ ] Approve audited reference correction/deactivation behavior that preserves historical interpretation.
 
 ## Phase D — Security and production acceptance
 
 - [ ] Resolve key custody, recovery, and rotation; assess legacy plaintext; define database-backed audit integrity controls.
 - [ ] Resolve login abuse protection, session hardening, password-reset session revocation, TLS/headers, and safe logging.
-- [ ] Complete role-based browser UAT, successful production build, backup/restore rehearsal, and release-specific migration review.
+- [ ] Complete role-based browser UAT, backup/restore rehearsal, and release-specific migration review.
 - [ ] Obtain security, privacy, architecture, records, business, and operations sign-off before live data.
 
-## Current implementation increment
+## Phase E — Type-coded incident references and management dashboard
 
-- Status: Phase A code complete; verification remains blocked on isolated test database availability and successful production build.
-- Schema/migrations: none planned for the initial victim-detail increment.
-- Business decisions: Phase B remains explicitly unapproved and will not be guessed.
+- [x] Add a new forward-only migration 0006 for nullable fraud-type codes, per-type sequence counters, and retry-safe incident registration request keys. Migrations 0001–0005 remain unchanged.
+- [x] Allocate `WEG-{CODE}-{sequence}` atomically in the incident transaction; retain existing/imported IDs and leave failed/uncommitted allocations reusable because they were not issued.
+- [x] Add read-only ID preview and administrator-managed code configuration; reject duplicate codes and code changes after sequence allocation or incident use.
+- [x] Keep the Clari5 EFM Alert ID manual/optional and Responsible Branch optional; search/filter unassigned branch records and include them in dashboard branch breakdowns.
+- [x] Extend authorized register CSV to the original Excel fields and append currency, responsible branch, and optional EFM Alert ID.
+- [x] Add synthetic tests for concurrency, retry behavior, sequence 1000, new types, role restrictions, optional fields, and existing reference administration.
+- [ ] Run new backend tests and migration 0005→0006 against isolated PostgreSQL; never substitute the configured application database.
+- [x] Frontend TypeScript and production build pass in the current Phase 4 increment; named-account browser UAT remains pending.
+- [ ] Records owner must approve codes for existing fraud types that were not explicitly assigned a code. Do not infer abbreviations.
+- [ ] Confirm dashboard financial formatting and responsive rendering with business users.
 
-## Existing role/action baseline (source: `backend/app/core/permissions.py`)
+## Phase F — Connected historical workspace and Phase 4 usability
+
+- [x] Move unified historical search to a dedicated role-gated Historical Intelligence page; preserve existing exact-match and masking controls.
+- [x] Connect dashboard repeat-association shortcut to the shared-record history report.
+- [x] Add UTC report generation timestamps to CSV responses, filenames, and user feedback; expose the response header through CORS.
+- [x] Maintain currency-separated monthly recovery reporting and direct/indirect relationship descriptions.
+- [x] Add a module-level checklist and reconcile documentation about implemented versus verified behavior.
+- [ ] Complete role-based search/profile/report walkthrough and reconcile dashboard outputs against approved source records.
+- [ ] Complete browser UAT; no browser automation is configured.
+- [ ] Run database-backed report/RBAC regression suite against an explicitly verified isolated PostgreSQL test database. Database access was prohibited for this phase.
+
+## Current role/action baseline (source: `backend/app/core/permissions.py`)
 
 | Action | Officer | Supervisor | Manager | System Administrator | Read-only |
 |---|---|---|---|---|---|
@@ -64,21 +82,11 @@ This checklist tracks source-verified improvements for the existing incident-cen
 | Edit/unlink victim | No | Yes | No | No | No |
 | View reports / export records | No / No | Yes / No | Yes / Yes | No / No | Yes / No |
 
-This records current grants; it does not endorse the shared reviewer authority. Manager/supervisor action boundaries, record ownership, and lifecycle rules still require business approval before changing permissions.
+This describes current grants; it does not endorse shared reviewer authority. Manager/supervisor action boundaries, record ownership, and lifecycle rules require business approval before changes.
 
-## Phase E — Type-coded incident references and management dashboard
+## Phase 4 verification boundary
 
-- [x] Add a new forward-only migration 0006 for nullable fraud-type codes, per-type sequence counters, and retry-safe incident registration request keys. Migrations 0001–0005 remain unchanged.
-- [x] Allocate `WEG-{CODE}-{sequence}` atomically in the incident transaction; retain existing/imported IDs and leave failed/uncommitted allocations reusable because they were never issued.
-- [x] Add read-only ID preview and administrator-managed code configuration; reject duplicate codes and code changes after sequence allocation or incident use.
-- [x] Keep the Clari5 EFM Alert ID manual/optional and the Responsible Branch optional; search/filter unassigned branch records and include them in dashboard branch breakdowns.
-- [x] Extend authorized register CSV to the original Excel fields and append currency, responsible branch, and optional EFM Alert ID.
-- [x] Add synthetic tests for concurrency, retry behavior, sequence 1000, new types, role restrictions, optional fields, and existing reference administration.
-- [ ] Run new backend tests and migration 0005→0006 against the isolated PostgreSQL test database. The isolated service is not available in this environment; do not substitute the configured application database.
-- [ ] Run frontend TypeScript and production build checks for this increment; complete browser UAT when the runtime is available.
-- [ ] Records owner must approve codes for existing fraud types that were not explicitly assigned a code in business feedback. Do not infer abbreviations.
-- [ ] Confirm dashboard financial formatting and responsive rendering in supported browsers.
-
-### Phase E verification boundary
-
-Source changes are implemented but not database-tested or release-verified. No migration was applied to any database. The only codes populated by the seed script for a fresh reference set are `SC`, `GC`, and `UD`, which are the explicit business examples; the other five existing types remain blocked for new entry until a records administrator enters approved codes.
+- Source and documentation refinements are complete for this increment. Python compilation, `npx tsc -b`, and `npm run build` passed; Vite transformed 2,310 modules.
+- Backend integration tests and browser UAT were not run. This phase explicitly prohibited database access; no operational or test database was connected.
+- No schema, migration, permission, or application-data change was made in this phase.
+- See `UAT_TEST_PLAN.md` and `DEPLOYMENT_READINESS.md` for pending verification and production blockers.

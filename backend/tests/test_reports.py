@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import select
 
@@ -32,6 +32,7 @@ def test_csv_export_is_permission_checked_filtered_safe_and_audited(client, acto
     response = client.get("/api/reports/incidents.csv", params={"date_from": "2026-06-01", "date_to": "2026-06-30"},
                           headers=actors["headers"]["manager"])
     assert response.status_code == 200
+    assert datetime.fromisoformat(response.headers["x-report-generated-at"].replace("Z", "+00:00")).tzinfo is not None
     assert "CSV-1" in response.text and "CSV-2" not in response.text
     assert "'=HYPERLINK" in response.text
     assert "transaction_reference" not in response.text and "evidence" not in response.text
@@ -107,6 +108,7 @@ def test_historical_relationship_reports_are_permission_checked_masked_and_linke
     assert denied.status_code == 403
     victim_csv = client.get("/api/reports/history.csv", params={"report": "victim"}, headers=headers)
     assert victim_csv.status_code == 200 and "SYN-VIC-HISTORY" in victim_csv.text
+    assert "x-report-generated-at" in victim_csv.headers
     assert "Synthetic Private Victim" not in victim_csv.text and "HISTORY-1" in victim_csv.text and "HISTORY-2" in victim_csv.text
     entity_csv = client.get("/api/reports/history.csv", params={"report": "entity"}, headers=headers)
     assert entity_csv.status_code == 200 and "SYN-ENT-HISTORY" in entity_csv.text and "Suspected" in entity_csv.text
