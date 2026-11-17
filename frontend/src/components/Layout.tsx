@@ -1,4 +1,4 @@
-import { ChevronsLeft, ChevronsRight, LogOut, Menu, X } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, LogOut, Menu, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -17,13 +17,13 @@ export default function Layout() {
   const crumb = current?.label ?? (pathname.startsWith("/status") ? "System Status" : "Page");
 
   const nav = (compact: boolean) => (
-    <nav className="flex-1 space-y-1 p-3" aria-label="Primary">
-      {items.map(({ label, path, icon: Icon }) => (
+    <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Primary">
+      {items.map(({ label, description, path, icon: Icon }) => (
         <NavLink
           key={path}
           to={path}
           end={path === "/"}
-          title={compact ? label : undefined}
+          title={compact ? `${label}: ${description}` : undefined}
           onClick={() => setMobileOpen(false)}
           className={({ isActive }) =>
             `flex items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
@@ -32,10 +32,29 @@ export default function Layout() {
           }
         >
           <Icon size={18} aria-hidden className="shrink-0" />
-          {!compact && <span>{label}</span>}
+          {compact ? <span className="sr-only">{label}: {description}</span> : <span className="min-w-0">{label}</span>}
         </NavLink>
       ))}
     </nav>
+  );
+
+  const sidebarControls = (compact: boolean, mobile = false) => (
+    <div className="border-b border-white/10">
+      <button
+        type="button"
+        onClick={() => mobile ? setMobileOpen(false) : setCollapsed((value) => !value)}
+        aria-label={mobile ? "Close navigation" : compact ? "Expand navigation" : "Collapse navigation"}
+        title={mobile ? undefined : compact ? "Expand navigation" : "Collapse navigation"}
+        className={`flex w-full items-center gap-2 px-4 py-3 text-xs text-white/75 hover:bg-white/5 hover:text-white ${compact ? "justify-center px-2" : ""}`}
+      >
+        {mobile ? <X size={16} aria-hidden /> : compact ? <ChevronsRight size={16} aria-hidden /> : <ChevronsLeft size={16} aria-hidden />}
+        {!compact && (mobile ? "Close navigation" : "Collapse")}
+      </button>
+      <div className={`flex items-center gap-2 px-4 pb-3 text-[10px] text-white/60 ${compact ? "justify-center px-2" : ""}`} title="Confidential - Internal Use Only">
+        <ShieldCheck size={14} aria-hidden className="shrink-0" />
+        {compact ? <span className="sr-only">Confidential - Internal Use Only</span> : <span>Confidential - Internal Use Only</span>}
+      </div>
+    </div>
   );
 
   const brand = (compact: boolean) => (
@@ -49,36 +68,25 @@ export default function Layout() {
   );
 
   return (
-    <div className="flex min-h-screen">
-      <aside className={`hidden shrink-0 flex-col bg-ink-strong text-white md:flex ${collapsed ? "w-16" : "w-64"}`}>
+    <div className="h-dvh overflow-hidden">
+      <aside className={`fixed inset-y-0 left-0 z-30 hidden h-dvh shrink-0 flex-col overflow-hidden bg-ink-strong text-white md:flex ${collapsed ? "w-16" : "w-64"}`}>
+        {sidebarControls(collapsed)}
         {brand(collapsed)}
         {nav(collapsed)}
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-          className="flex items-center gap-2 border-t border-white/10 px-5 py-3 text-xs text-white/70 hover:text-white"
-        >
-          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
-          {!collapsed && "Collapse"}
-        </button>
-        {!collapsed && <div className="border-t border-white/10 px-5 py-3 text-xs text-white/60">Confidential - Internal Use Only</div>}
       </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
           <div className="absolute inset-0 bg-ink-strong/50" onClick={() => setMobileOpen(false)} />
-          <aside className="relative flex h-full w-64 flex-col bg-ink-strong text-white">
-            <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="absolute right-3 top-4 text-white/80">
-              <X size={20} />
-            </button>
+          <aside className="relative flex h-dvh w-64 flex-col overflow-hidden bg-ink-strong text-white">
+            {sidebarControls(false, true)}
             {brand(false)}
             {nav(false)}
           </aside>
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`ml-0 flex h-dvh min-w-0 flex-col overflow-hidden ${collapsed ? "md:ml-16" : "md:ml-64"}`}>
         <header className="flex h-14 items-center justify-between gap-3 border-b border-line bg-white px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button type="button" aria-label="Open navigation" onClick={() => setMobileOpen(true)} className="text-ink md:hidden">
@@ -105,7 +113,7 @@ export default function Layout() {
             </button>
           </div>
         </header>
-        <main className="flex-1 p-4 md:p-6">
+        <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           <Outlet />
         </main>
       </div>

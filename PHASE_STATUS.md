@@ -145,5 +145,24 @@ No permission grants were expanded and no schema changes were made.
 - Clarified filter labels, formatted monthly chart/table labels as month and year, and made chart empty states reflect the active filters. Reference-data request failures now reach the dashboard error state and retry action.
 - Recent incident IDs now open details. Existing supported chart drill-downs remain filter-aware. Work queues use clearer EFM-FIR wording and state that due-date entries do not indicate completed follow-up.
 - Verification: Python compilation, TypeScript check, production build (2,310 modules), and `git diff --check` passed. Backend pytest, live API/dashboard reconciliation, and browser UAT remain unverified because `TEST_DATABASE_URL` is unset and no browser runner is configured. No database or permission changes were made.
+
+## Phase 6.1 navigation and module usability (2026-11-17)
+
+- Added short descriptions to each existing sidebar entry so users can distinguish incident registration, reusable profile directories, historical search, reporting, reference maintenance, audit, administration, and system health.
+- Kept People & Organizations and Victim Registry separate, and clarified Historical Intelligence as cross-record search. Sidebar paths and role-based visibility rules are unchanged; descriptions reflect implemented pages and do not present Clari5 detection/alert management as EFM-FIR functionality.
+- Collapsed sidebar entries retain descriptive tooltips and accessible names. Expanded/mobile navigation is vertically scrollable to accommodate descriptions.
+- Verification: TypeScript check and production build passed (2,310 modules); `git diff --check` passed with line-ending notices. Route/role behavior was source-inspected; interactive browser verification remains pending.
+
+## Sidebar compactness follow-up (2026-11-17)
+
+- Removed visible explanatory lines from expanded and mobile sidebar items; each now shows only its existing icon and module name.
+- Kept descriptions in navigation metadata for collapsed-sidebar tooltips and accessible names. Labels, destinations, icons, role predicates, and navigation behavior are unchanged.
+- Verification: TypeScript, production build, and diff checks passed. Browser confirmation remains pending.
+
+## Fixed sidebar layout (2026-11-17)
+
+- The desktop sidebar is fixed to the viewport. The main content pane has its own vertical scroll area, so long pages do not move the sidebar or header.
+- The collapse/expand control and confidentiality notice are positioned above the logo/navigation. The mobile drawer has a top close control followed by the notice. The sidebar menu can scroll internally only when its available height requires it.
+- Existing links, role predicates, labels, icons, and collapsed state are preserved. TypeScript and production build checks passed; desktop/mobile visual UAT remains pending.
 - No new endpoint, permission, schema, migration, or data change was introduced. Browser and database reconciliation remain pending.
 - Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with line-ending notices. Backend tests and browser UAT were not run. `TEST_DATABASE_URL` is unset, and no database was accessed.

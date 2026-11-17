@@ -136,3 +136,27 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Link recent incident references to details and clarify existing queue semantics without adding workflow states.
 - [x] Re-run Python compilation, TypeScript check, production build, and diff check.
 - [ ] Run dashboard API aggregation/filter tests and browser walkthrough with a verified isolated test database and synthetic records.
+
+## Phase 6.1 navigation clarity (2026-11-17)
+
+- [x] Match sidebar entries to implemented routes and inspect existing permission visibility.
+- [x] Add concise business-purpose descriptions while preserving existing paths, labels, and visibility rules.
+- [x] Clarify distinct purpose of People & Organizations, Victim Registry, and Historical Intelligence without merging modules.
+- [x] Verify TypeScript, production build, and diff whitespace.
+- [ ] Confirm expanded/collapsed/mobile navigation and role-specific menu visibility in browser UAT.
+
+## Sidebar compactness follow-up (2026-11-17)
+
+- [x] Remove visible descriptions from expanded and mobile sidebar links while retaining icon and module name.
+- [x] Preserve collapsed-sidebar tooltip text and screen-reader names.
+- [x] Preserve routes, icons, labels, and permission-based visibility.
+- [x] Run TypeScript check, production build, and diff check.
+- [ ] Verify expanded/collapsed/mobile layouts in browser UAT.
+
+## Fixed sidebar layout (2026-11-17)
+
+- [x] Pin desktop sidebar to the viewport and keep the main pane as the independent scroll area.
+- [x] Move collapse/expand and confidentiality controls to the top; provide equivalent top close/privacy controls in the mobile drawer.
+- [x] Preserve menu destinations, visibility rules, collapsed behavior, and accessibility labels/tooltips.
+- [x] Run TypeScript, production build, and diff checks.
+- [ ] Verify long pages and no overlap in desktop/mobile expanded/collapsed UAT.
