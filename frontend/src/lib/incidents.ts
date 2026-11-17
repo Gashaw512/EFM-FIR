@@ -15,6 +15,7 @@ export interface RefItem {
 export interface IncidentListItem {
   id: string;
   incident_ref: string;
+  registered_by_user_id: string;
   date_detected: string;
   channel: string | null;
   fraud_category: string;

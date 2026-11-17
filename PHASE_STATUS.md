@@ -122,3 +122,11 @@ No permission grants were expanded and no schema changes were made.
 - Reference deactivation and reporting-channel removal require confirmation. Success is announced, and unsaved create values are retained when an API save fails.
 - Added Phase 5.2 synthetic browser acceptance scenarios to `UAT_TEST_PLAN.md`. No backend API, permission, database schema, migration, or application data was changed.
 - Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with only line-ending notices. Backend pytest was not run because `TEST_DATABASE_URL` is unset and its fixture rebuilds the target schema. Browser UAT remains pending; there is no frontend automated test runner. No database was accessed.
+
+## Phase 5.3 workflow integration (2026-11-17)
+
+- Incident list/detail API projections now include `registered_by_user_id`. The Incident Details page uses this stable identity to show draft submission only to the registering account instead of comparing mutable/display names. The backend submit endpoint still enforces registrant ownership and `incident.create` permission.
+- Added regression assertions for the returned registrar ID. No permissions, database schema, migration, or records changed.
+- Source review confirmed dashboard filters are applied in the shared database query builder; financial and monthly trends group by currency; report filters map detection-date, type/subtype, status, channel, severity, branch and currency; history exports require report/export plus relevant module read permissions and mask/omit sensitive fields. These are code-path observations, **not executed report or dashboard reconciliation**.
+- Profile/incident links are present in both directions where current response models expose associations. No browser walkthrough was performed.
+- Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules). Backend pytest was not run because `TEST_DATABASE_URL` is unset; no database was accessed. Browser UAT and actual dashboard/report reconciliation were not run. See Phase 5.3 cases in `UAT_TEST_PLAN.md`.

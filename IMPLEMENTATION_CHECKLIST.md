@@ -74,6 +74,14 @@ This checklist tracks source-verified improvements for the existing incident-cen
 - [x] Standardize display formatting for date-only values in incident registry, details, dashboard, intelligence and entity/indicator profile summaries.
 - [x] Reference deactivation/channel removal now asks for confirmation; successful saves are acknowledged and failed creates retain typed values.
 - [x] Remove the duplicate affected-branch metric from the expanded dashboard status section.
+
+## Phase H — Phase 5.3 business workflow integration
+
+- [x] Return registrar user ID in the incident API projection and use stable ID comparison for draft-submit action visibility; backend remains the source of authorization.
+- [x] Add API regression assertions that a created incident returns the authenticated registering user's ID.
+- [x] Inspect export, dashboard, profile navigation, and reference query paths; record validation boundaries in Phase Status/UAT.
+- [ ] Run lifecycle, report, dashboard, reference, and RBAC API workflows against a verified isolated PostgreSQL target.
+- [ ] Complete named-role browser walkthrough and reconcile dashboards/exports to the synthetic UAT dataset.
 - [x] Prepare synthetic officer/supervisor/manager/administrator/read-only UAT scenarios without inserting test data into any database.
 - [x] Prepare concise decision requests for occurrence dates, victim-name search, entity/indicator unlinking, record ownership/reviewer authority, and legacy import rules.
 - [x] Record source-inspected business workflow and usability gaps by existing module in `PHASE_5_BUSINESS_REVIEW.md`.

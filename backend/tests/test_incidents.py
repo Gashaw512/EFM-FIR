@@ -62,6 +62,7 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
 
     incident = _create(client, headers, category, subtype)
     assert incident["incident_ref"].startswith(f"WEG-{category.code}-")
+    assert incident["registered_by_user_id"] == str(actors["users"]["officer"].id)
     assert incident["date_detected"] == "2026-10-12"
     assert incident["fraud_category"] == category.name and incident["fraud_type"] == subtype.name
     assert incident["severity"] == "High" and incident["control_gap_identified"] is None
@@ -375,6 +376,7 @@ def test_incident_lifecycle_end_to_end(client, actors, db):
     supervisor = actors["headers"]["supervisor"]
     saved = _create(client, officer, category, subtype, action="save", financial_loss="0.00", amount_recovered="0.00")
     assert saved["incident_ref"] and saved["registered_by"] == actors["users"]["officer"].full_name
+    assert saved["registered_by_user_id"] == str(actors["users"]["officer"].id)
     assert client.post(f"/api/incidents/{saved['id']}/submit", headers=officer).json()["status"] == "Submitted"
 
     def status(name: str):

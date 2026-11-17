@@ -90,6 +90,7 @@ class IncidentConfirmationChange(BaseModel):
 class IncidentListItem(BaseModel):
     id: uuid.UUID
     incident_ref: str
+    registered_by_user_id: uuid.UUID
     date_detected: date
     channel: str | None
     fraud_category: str

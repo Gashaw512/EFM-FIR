@@ -189,7 +189,7 @@ export default function IncidentDetails() {
             </span>
           </div>
           <div className="flex gap-2">
-            {can("incident.create") && incident.status === "Draft" && incident.registered_by === user?.full_name && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
+            {can("incident.create") && incident.status === "Draft" && incident.registered_by_user_id === user?.id && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
             {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
           </div>
         </div>

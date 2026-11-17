@@ -36,6 +36,17 @@ These scenarios are prepared for named UAT accounts and an approved isolated UAT
 
 Business decisions required before the dependent scenarios can pass: `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md` items 1–5.
 
+### Phase 5.3 end-to-end workflow validation
+
+| ID | Scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| P5.3-LIFE-01 | Officer creates synthetic draft, reopens and edits it, then submits; reviewer advances through only an approved existing transition; officer searches by generated ID | ID remains unchanged; authenticated registrar user ID is returned; only that user sees the Submit action; backend rejects another user; status and audit histories show actor, time and reason | API response now includes registrar user ID and UI compares IDs; Python/TS/build verification pending; DB workflow not executed | NOT RUN |
+| P5.3-REL-01 | From Incident Details open each linked victim/entity/indicator and a related incident; from each profile return to incident | Links open the original authorized record; masking remains role-specific; direct/indirect association source is clear and neutral | Source routes inspected; browser walkthrough not run | NOT RUN |
+| P5.3-RPT-01 | Generate incident, grouped financial, monthly recovery, and historical association exports with and without filters | Export rows match detection-date/reference/status/channel/severity/branch/currency filters; numeric totals match approved source records per currency; CSV fields are masked and generated time is UTC | Query/frontend parameter mappings inspected; no DB-backed execution or CSV file reconciliation performed | NOT RUN |
+| P5.3-DASH-01 | Reconcile summary, status/type/branch charts, currency totals, recovery trend, and repeated associations to the same approved synthetic incident set | Each incident is counted once per applicable grouping; no currencies are combined; repeated association counts match recorded links | Query definitions inspected; database intentionally not accessed; reconciliation not performed | NOT RUN |
+| P5.3-REF-01 | Deactivate and rename a reference used by a historical incident; register using active references | Existing incident retains its foreign-key relationship and historical ID; inactive value is excluded from new registration but remains displayed in history; type code uniqueness remains enforced | Source behavior inspected; API/database scenario not executed | NOT RUN |
+| P5.3-RBAC-01 | Attempt submit, review, export and sensitive profile access using officer, supervisor, manager, administrator and read-only users | Backend permission denial applies to direct requests; export data and profile fields remain scoped; no permissions are expanded | Existing API permissions inspected; full endpoint matrix not run in this increment | NOT RUN |
+
 ### Phase 5.2 workflow refinements
 
 Verification note: Python compilation, TypeScript checking, and the production build passed. Backend tests and browser tests were not run. `TEST_DATABASE_URL` is unset; no database was accessed. The frontend has no automated test script.

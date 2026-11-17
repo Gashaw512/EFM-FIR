@@ -7,6 +7,7 @@ EFM-FIR is the Enterprise Fraud Management Division's internal registry for manu
 The application includes incident registration and review, historical Excel/CSV import, searchable incident records, entity and victim profiles, indicator search, dashboards, CSV reports, user and reference-data administration, and audit history.
 
 Phase 5 business acceptance scenarios and decisions awaiting EFM/records-owner approval are tracked in [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md) and [BUSINESS_DECISIONS_FOR_ACCEPTANCE.md](BUSINESS_DECISIONS_FOR_ACCEPTANCE.md). Source usability changes are not business acceptance or production authorization.
+The Phase 5.3 registrar-identity correction is source/build verified; backend lifecycle tests and dashboard/report reconciliation still require authorized isolated-database and named-role UAT execution.
 The source-based module workflow review is in [PHASE_5_BUSINESS_REVIEW.md](PHASE_5_BUSINESS_REVIEW.md).
 
 **Production deployment is not approved.** Before live use, complete role/workflow decisions, security review, deployment controls, recovery planning, and business acceptance listed in [DEPLOYMENT_READINESS.md](DEPLOYMENT_READINESS.md). Use synthetic records until the bank authorizes live use.

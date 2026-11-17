@@ -87,6 +87,7 @@ def _item(row) -> IncidentListItem:
     return IncidentListItem(
         id=incident.id,
         incident_ref=incident.incident_ref,
+        registered_by_user_id=incident.registered_by_id,
         date_detected=incident.date_detected or incident.incident_date,
         channel=incident.fraud_channel,
         fraud_category=category,
