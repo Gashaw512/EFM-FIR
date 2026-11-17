@@ -21,6 +21,7 @@ class ImportColumn(BaseModel):
 class ImportField(BaseModel):
     name: str
     label: str
+    description: str
 
 
 class ImportRowPreview(BaseModel):
@@ -49,10 +50,12 @@ class IncidentImportPreview(BaseModel):
     valid_rows: int
     invalid_rows: int
     currency_override: str | None
+    preview_fingerprint: str
     ignored_columns: list[str]
     columns: list[ImportColumn] = Field(default_factory=list)
     available_fields: list[ImportField] = Field(default_factory=list)
     rows: list[ImportRowPreview]
+    result_rows: list[ImportRowPreview] = Field(default_factory=list)
     issues: list[ImportIssue]
 
 

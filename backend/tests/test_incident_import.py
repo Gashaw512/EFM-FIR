@@ -2,6 +2,7 @@ import csv
 import io
 import json
 from datetime import date
+from decimal import Decimal
 
 from openpyxl import Workbook
 from sqlalchemy import func, select
@@ -29,10 +30,19 @@ def _csv_row(*, incident_id="LEGACY-2020-001", net_loss="75.00", status="Closed"
 
 
 def _upload(client, path, headers, content, *, extra=None):
+    payload = dict(extra) if extra is not None else {"currency_override": "ETB"}
+    if path == "/api/incidents/import" and "preview_fingerprint" not in payload:
+        preview_data = {key: value for key, value in payload.items() if key in {"currency_override", "column_mapping"}}
+        preview = client.post(
+            "/api/incidents/import/preview", headers=headers, data=preview_data,
+            files={"file": ("legacy.csv", content, "text/csv")},
+        )
+        if preview.status_code == 200:
+            payload["preview_fingerprint"] = preview.json()["preview_fingerprint"]
     return client.post(
         path,
         headers=headers,
-        data=extra if extra is not None else {"currency_override": "ETB"},
+        data=payload,
         files={"file": ("legacy.csv", content, "text/csv")},
     )
 
@@ -76,6 +86,10 @@ def test_historical_import_preserves_reference_and_registrar_without_confirming_
 
     detail = client.get(f"/api/incidents/{incident.id}", headers=headers)
     assert detail.status_code == 200
+    assert detail.json()["imported_from_excel"] is True
+    assert detail.json()["import_batch_id"]
+    assert detail.json()["import_source_row"] == 2
+    assert detail.json()["import_missing_fields"]
     assert detail.json()["historical_excel_registrar"] == "Historical Synthetic Registrar"
     assert detail.json()["registered_by"] == actors["users"]["officer"].full_name
     assert detail.json()["net_loss"] == "75.00"
@@ -132,7 +146,7 @@ def test_xlsx_import_accepts_excel_dates_and_validates_saved_net_loss(client, ac
 def test_import_detects_common_alternative_column_names(client, actors):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["Incident Reference", "Date Reported", "Reporting Channel", "Fraud Category", "Summary", "Loss Amount", "Recovered Amount", "Currency Code"])
+    writer.writerow(["Incident Reference", "Date of Detection", "Reporting Channel", "Fraud Category", "Summary", "Loss Amount", "Recovered Amount", "Currency Code"])
     writer.writerow(["ALT-HEADER-001", "2020-04-15", "Branch", "Card Linkage Change", "SYNTHETIC alternative headers", "100", "25", "ETB"])
     response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], output.getvalue().encode(), extra={})
     assert response.status_code == 200, response.text
@@ -143,7 +157,7 @@ def test_import_detects_common_alternative_column_names(client, actors):
     assert {column["header"]: column["mapped_field"] for column in body["columns"]}["Loss Amount"] == "financial_loss"
 
 
-def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_source_data(client, actors):
+def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_source_data(client, actors, db):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow(["Old Ref", "When Detected", "Classification", "Narrative", "Loss ETB", "Officer Notes"])
@@ -157,6 +171,8 @@ def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_sou
     assert body["rows"][0]["incident_id"] == "MANUAL-MAP-001"
     assert "Officer Notes" in body["ignored_columns"]
     assert body["rows"][0]["outcome"] == "incomplete"
+    assert body["rows"][0]["source_values"]["financial_loss"] == "100"
+    assert body["result_rows"][0]["source_values"] == {}
 
     duplicate_mapping = {**mapping, "1": "incident_ref"}
     duplicate_response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content, extra={
@@ -165,11 +181,23 @@ def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_sou
     assert duplicate_response.status_code == 422
     assert "Map only one source column" in duplicate_response.json()["detail"]
 
+    mismatched_preview = _upload(client, "/api/incidents/import", actors["headers"]["officer"], content, extra={
+        **form, "accept_ignored_columns": "true", "preview_fingerprint": "0" * 64,
+    })
+    assert mismatched_preview.status_code == 409
+    assert "Preview it again" in mismatched_preview.json()["detail"]
+
     rejected_commit = _upload(client, "/api/incidents/import", actors["headers"]["officer"], content, extra={**form, "accept_ignored_columns": "false"})
     assert rejected_commit.status_code == 422
     accepted_commit = _upload(client, "/api/incidents/import", actors["headers"]["officer"], content, extra={**form, "accept_ignored_columns": "true"})
     assert accepted_commit.status_code == 201, accepted_commit.text
     assert accepted_commit.json()["incident_ids"] == ["MANUAL-MAP-001"]
+    assert accepted_commit.json()["rows"][0]["source_values"] == {}
+    incident = db.scalar(select(Incident).where(Incident.incident_ref == "MANUAL-MAP-001"))
+    assert incident is not None
+    assert incident.date_detected == date(2020, 4, 15)
+    assert incident.brief_description == "SYNTHETIC manually mapped"
+    assert db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id)).actual_loss == Decimal("100.00")
 
 
 def test_import_reports_ambiguous_duplicate_header_suggestions_for_manual_resolution(client, actors):
@@ -228,6 +256,9 @@ def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_
     assert incident.fraud_type_id is None and incident.status_id is None
     assert incident.brief_description is None and incident.branch_id is None and incident.external_reference is None
     assert db.scalar(select(func.count(IncidentStatusHistory.id)).where(IncidentStatusHistory.incident_id == incident.id)) == 0
+    incomplete_list = client.get("/api/incidents?incomplete_imports=true", headers=headers)
+    assert incomplete_list.status_code == 200
+    assert incomplete_list.json()["total"] == 1
     detail = client.get(f"/api/incidents/{incident.id}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["imported_from_excel"] is True
@@ -239,7 +270,8 @@ def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_
     assert len(imported_event.new_value["source_file_sha256"]) == 64
     assert imported_event.new_value["batch_id"]
     assert imported_event.new_value["outcome"] == "incomplete"
-    assert imported_event.new_value["source_column_mapping"]
+    batch_event = db.scalar(select(AuditLog).where(AuditLog.action == "INCIDENT_IMPORT_COMPLETED"))
+    assert batch_event.new_value["source_column_mapping"]
 
     submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
     assert submitted.status_code == 422
@@ -270,6 +302,9 @@ def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_
     assert assigned.status_code == 200, assigned.text
     submitted = client.post(f"/api/incidents/{incident.id}/submit", headers=headers)
     assert submitted.status_code == 200, submitted.text
+    complete_list = client.get("/api/incidents?incomplete_imports=true", headers=headers)
+    assert complete_list.status_code == 200
+    assert complete_list.json()["total"] == 0
 
 
 def test_duplicate_source_record_is_rejected_without_overwriting_existing_record(client, actors, db):

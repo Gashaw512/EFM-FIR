@@ -220,6 +220,9 @@ def test_incident_registry_filters_pagination_sorting_and_details(client, actors
     assert detail["incident_date"] == date(2026, 10, 10).isoformat()
     assert detail["status_history"][0]["from_status"] is None
     assert detail["registered_by"] == actors["users"]["officer"].full_name
+    assert detail["imported_from_excel"] is False
+    assert detail["import_batch_id"] is None and detail["import_source_row"] is None
+    assert detail["import_missing_fields"] == [] and detail["import_outcome"] is None
 
 
 def test_incident_details_keep_branch_history_and_masked_relationships(client, actors, db):
@@ -272,6 +275,9 @@ def test_incident_details_keep_branch_history_and_masked_relationships(client, a
     assert empty_body["amount_involved"] == "0.00"
     assert empty_body["associated_victims"] == [] and empty_body["associated_entities"] == []
     assert empty_body["associated_indicators"] == [] and empty_body["status_history"]
+    assert empty_body["imported_from_excel"] is False
+    assert empty_body["import_batch_id"] is None and empty_body["import_source_row"] is None
+    assert empty_body["import_missing_fields"] == [] and empty_body["import_outcome"] is None
 
 
 def test_incident_updates_status_confirmation_and_audit_permissions(client, actors, db):

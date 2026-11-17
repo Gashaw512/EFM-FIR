@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import re
 import uuid
 import zipfile
@@ -24,6 +25,8 @@ from app.schemas.incident_import import ImportColumn, ImportField, ImportIssue, 
 MAX_IMPORT_ROWS = 5000
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_PREVIEW_ROWS = 25
+MAX_IMPORT_COLUMNS = 100
+MAX_HEADER_LENGTH = 200
 SEVERITIES = {"low": "Low", "medium": "Medium", "high": "High", "critical": "Critical"}
 CENT = Decimal("0.01")
 _EXCEL_FIELDS = {
@@ -44,7 +47,6 @@ _HEADER_NAMES = {
     "detectiondate": "date_detected",
     "datedetected": "date_detected",
     "dateofdetection": "date_detected",
-    "datereported": "date_detected",
     "channel": "channel",
     "reportingchannel": "channel",
     "detectionchannel": "channel",
@@ -94,6 +96,24 @@ _FIELD_LABELS = {
     "status": "Incident Status", "historical_registrar": "Incident Registered By", "currency": "Currency",
     "branch": "Responsible Branch", "external_reference": "EFM Alert ID (Clari5)",
 }
+_FIELD_DESCRIPTIONS = {
+    "incident_ref": "Existing incident reference from the source register. Leave unmapped if the source has no ID; EFM-FIR can allocate one only from an approved type code.",
+    "date_detected": "Date the incident was detected. A blank date remains unknown.",
+    "channel": "How the incident was reported or detected, using the source wording.",
+    "category": "Fraud category. The value must match an existing EFM-FIR reference.",
+    "fraud_type": "Fraud type under the selected category. The value must match an existing EFM-FIR reference.",
+    "severity": "Severity using the approved Low, Medium, High, or Critical values.",
+    "brief_description": "Short incident summary. Missing text stays blank for authorized completion.",
+    "financial_loss": "Recorded financial loss. Do not map unrelated amount columns here.",
+    "amount_recovered": "Amount recovered. Recovery cannot exceed recorded loss without an approved adjustment.",
+    "net_loss": "Checked against loss minus recovery; EFM-FIR calculates net loss from those amounts.",
+    "control_gap": "Control gap information recorded in the source register.",
+    "status": "Source incident status. Incomplete rows do not receive an EFM-FIR workflow status automatically.",
+    "historical_registrar": "Name recorded as the historical registrar in the source workbook; your signed-in account is separately recorded as importer.",
+    "currency": "Three-letter currency code for the financial values in that row. No currencies are combined.",
+    "branch": "Responsible branch, if identified in the source. A blank remains unspecified.",
+    "external_reference": "Optional Clari5 EFM Alert ID copied from the source; EFM-FIR does not generate it.",
+}
 
 
 class ImportFileError(ValueError):
@@ -106,6 +126,7 @@ class ImportAnalysis:
     importable_rows: list[dict[str, Any]]
     row_results: list[ImportRowPreview]
     content_hash: str
+    source_column_mapping: list[dict[str, Any]]
 
 
 def _key(value: Any) -> str:
@@ -211,10 +232,14 @@ def analyze_import(
         raise ImportFileError("The uploaded file has no header row.")
 
     headers = matrix[0]
+    if len(headers) > MAX_IMPORT_COLUMNS:
+        raise ImportFileError(f"The workbook has more than {MAX_IMPORT_COLUMNS} columns; remove unrelated columns or split the workbook.")
     suggested_by_index: dict[int, str] = {}
     raw_columns: list[dict[str, Any]] = []
     for index, header in enumerate(headers):
         header_text = _text(header) or f"(Blank column {index + 1})"
+        if len(header_text) > MAX_HEADER_LENGTH:
+            raise ImportFileError(f"Column heading {index + 1} exceeds {MAX_HEADER_LENGTH} characters.")
         suggested = _HEADER_NAMES.get(_key(header))
         if suggested:
             suggested_by_index[index] = suggested
@@ -399,7 +424,6 @@ def analyze_import(
         normalized["missing_fields"] = sorted(set(missing_fields))
         normalized["unresolved_fields"] = sorted(unresolved_fields)
         normalized["source_fields"] = sorted(indexes)
-        normalized["source_column_mapping"] = audit_mapping
         normalized["content_hash"] = digest
         normalized["row_key"] = uuid.uuid5(uuid.NAMESPACE_URL, f"efm-fir-import:{digest}:{row_number}")
         prior_import = db.scalar(select(Incident).where(Incident.registration_request_id == normalized["row_key"]))
@@ -434,15 +458,33 @@ def analyze_import(
     rejected = total - len(importable_rows)
     incomplete = sum(1 for row in importable_rows if row["unresolved_fields"])
     complete = len(importable_rows) - incomplete
+    reference_snapshot = [{
+        "source_row": row["source_row"],
+        "category_id": str(row["category"].id) if row["category"] else None,
+        "category_code": row["category"].code if row["category"] else None,
+        "subtype_id": str(row["subtype"].id) if row["subtype"] else None,
+        "status_id": str(row["status"].id) if row["status"] else None,
+        "branch_id": str(row["branch"].id) if row["branch"] else None,
+        "outcome": row["outcome"],
+    } for row in importable_rows]
+    fingerprint_payload = {
+        "content_hash": digest, "currency_override": override,
+        "column_mapping": audit_mapping, "reference_snapshot": reference_snapshot,
+        "row_results": [row.model_dump(mode="json") for row in row_results],
+    }
+    preview_fingerprint = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return ImportAnalysis(
         preview=IncidentImportPreview(
             total_rows=total, complete_rows=complete, incomplete_rows=incomplete, rejected_rows=rejected,
             valid_rows=len(importable_rows), invalid_rows=rejected,
-            currency_override=override, ignored_columns=ignored_columns, columns=columns,
-            available_fields=[ImportField(name=name, label=label) for name, label in _FIELD_LABELS.items()],
-            rows=sample_rows, issues=issues[:500],
+            currency_override=override, preview_fingerprint=preview_fingerprint, ignored_columns=ignored_columns, columns=columns,
+            available_fields=[ImportField(name=name, label=label, description=_FIELD_DESCRIPTIONS[name]) for name, label in _FIELD_LABELS.items()],
+            rows=sample_rows,
+            result_rows=[ImportRowPreview(**row.model_dump(exclude={"source_values"})) for row in row_results],
+            issues=issues[:500],
         ),
         importable_rows=importable_rows,
         row_results=row_results,
         content_hash=digest,
+        source_column_mapping=audit_mapping,
     )

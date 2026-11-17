@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy import Select, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -138,12 +138,11 @@ def _detail(
     if row is None:
         raise _not_found()
     incident, _category, _fraud_type, _incident_status, _registered, financial, assigned, responsible_branch = row
-    item = _item(row)
-    item_fields = item.model_dump()
-    # Keep this projection authoritative so both the detail scopes preserve the
-    # nullable branch name returned by the joined incident query.
-    item_fields["responsible_branch"] = responsible_branch
     if oversight:
+        item_fields = _item(row).model_dump()
+        # Keep this projection authoritative so both detail scopes preserve the
+        # nullable branch name returned by the joined incident query.
+        item_fields["responsible_branch"] = responsible_branch
         return IncidentDetail(
             **item_fields,
             view_scope="oversight",
@@ -354,6 +353,10 @@ def _detail(
         .order_by(AuditLog.occurred_at.desc()).limit(1)
     )
     import_data = import_event.new_value or {} if import_event else {}
+    item_fields = _item(row, import_data).model_dump()
+    # Keep this projection authoritative so full-scope details preserve the
+    # nullable branch name returned by the joined incident query.
+    item_fields["responsible_branch"] = responsible_branch
     return IncidentDetail(
         **item_fields,
         view_scope="full",
@@ -385,12 +388,6 @@ def _detail(
             )
             for old, new, actor, at, reason in status_history_rows
         ],
-        imported_from_excel=bool(import_event),
-        import_batch_id=import_data.get("batch_id"),
-        import_source_row=import_data.get("source_row"),
-        import_missing_fields=import_data.get("missing_fields", []),
-        import_outcome=item.import_outcome,
-        imported_source_status=import_data.get("source_status"),
         associated_victims=associated_victims,
         victim_association_history=victim_association_history,
         associated_entities=associated_entities,
@@ -533,6 +530,7 @@ def list_incidents(
     currency: str | None = None,
     branch_id: uuid.UUID | None = None,
     branch_unassigned: bool = False,
+    incomplete_imports: bool = False,
     page: int,
     page_size: int,
     sort_by: str,
@@ -563,6 +561,23 @@ def list_incidents(
         conds.append(Incident.branch_id == branch_id)
     elif branch_unassigned:
         conds.append(Incident.branch_id.is_(None))
+    if incomplete_imports:
+        imported = exists(select(AuditLog.id).where(
+            AuditLog.action == "INCIDENT_IMPORTED", AuditLog.record_type == "incident",
+            AuditLog.record_ref == Incident.incident_ref,
+        ))
+        complete_financial = exists(select(FinancialImpact.id).where(
+            FinancialImpact.incident_id == Incident.id,
+            FinancialImpact.currency.is_not(None),
+            FinancialImpact.actual_loss.is_not(None),
+            FinancialImpact.recovered_amount.is_not(None),
+        ))
+        conds.extend((
+            imported,
+            or_(Incident.date_detected.is_(None), Incident.fraud_type_id.is_(None), Incident.status_id.is_(None),
+                Incident.severity.is_(None), Incident.brief_description.is_(None), func.trim(Incident.brief_description) == "",
+                ~complete_financial),
+        ))
 
     count_stmt = select(func.count(Incident.id))
     for condition in conds:

@@ -1,5 +1,6 @@
 import uuid
 import json
+import hmac
 from datetime import date
 from typing import Literal
 
@@ -62,6 +63,7 @@ def list_incidents(
     currency: str | None = Query(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$"),
     branch_id: uuid.UUID | None = None,
     branch_unassigned: bool = False,
+    incomplete_imports: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort_by: Literal["date_detected", "incident_ref", "severity", "financial_loss", "status", "created_at"] = "date_detected",
@@ -86,6 +88,7 @@ def list_incidents(
         currency=currency,
         branch_id=branch_id,
         branch_unassigned=branch_unassigned,
+        incomplete_imports=incomplete_imports,
         page=page,
         page_size=page_size,
         sort_by=sort_by,
@@ -137,11 +140,16 @@ async def import_historical_incidents(
     currency_override: str | None = Form(default=None, max_length=3),
     accept_ignored_columns: bool = Form(default=False),
     column_mapping: str | None = Form(default=None, max_length=10000),
+    preview_fingerprint: str | None = Form(default=None, min_length=64, max_length=64),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportResult:
     analysis = await _analyze_upload(db, file, currency_override, column_mapping)
     preview = analysis.preview
+    if preview_fingerprint is None:
+        raise HTTPException(422, "Preview this workbook and mapping before importing.")
+    if not hmac.compare_digest(preview_fingerprint, preview.preview_fingerprint):
+        raise HTTPException(409, "The workbook, mapping, or reference validation changed after preview. Preview it again before importing.")
     if preview.ignored_columns and not accept_ignored_columns:
         raise HTTPException(422, "The workbook contains extra columns. Confirm in the preview that they may be ignored.")
 
@@ -194,7 +202,6 @@ async def import_historical_incidents(
                     "source": "historical_excel_import", "batch_id": str(import_id),
                     "source_row": row["source_row"], "source_file_sha256": row["content_hash"],
                     "source_fields": row["source_fields"],
-                    "source_column_mapping": row["source_column_mapping"],
                     "missing_fields": row["missing_fields"],
                     "source_status": row["status"].name if row["status"] else None,
                     "outcome": row["outcome"],
@@ -215,6 +222,7 @@ async def import_historical_incidents(
                 "imported_count": len(imported_ids), "complete_count": complete_count,
                 "incomplete_count": incomplete_count, "rejected_count": preview.rejected_rows,
                 "source": "historical_excel_import", "source_file_sha256": analysis.content_hash,
+                "source_column_mapping": analysis.source_column_mapping,
             },
         )
         db.commit()

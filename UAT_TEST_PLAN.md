@@ -161,11 +161,23 @@ UX verification for these scenarios: `npx tsc -b`, `npm run build` (Vite transfo
 
 | IMPORT-NULL-03 | Open an imported incomplete incident, complete missing fields using an authorized account, then inspect list, details, reports, dashboard and audit | Missing source values remain NULL until supplied; display label does not become stored fact; corrections are distinguishable from Excel source data and audited; unknown amounts are excluded from numeric sums and currencies remain separate; submission validation remains enforced | API/UI/report support and regression coverage implemented; migration 0007 is not applied; runtime/browser verification pending. | NOT RUN |
 
-| IMPORT-MAP-01 | Preview a synthetic workbook using common alternate headings such as Incident Reference, Date Reported, Summary, Loss Amount, and Currency Code | High-confidence columns are mapped to the matching incident fields; preview shows the selected mapping and row validation before import | Implemented with API regression test; test not run because isolated PostgreSQL was unavailable. | NOT RUN |
+| IMPORT-MAP-01 | Preview a synthetic workbook using common alternate headings such as Incident Reference, Date of Detection, Summary, Loss Amount, and Currency Code | High-confidence columns are mapped to the matching incident fields; preview shows source values, selected mapping, typed/validated values, and row results before import | Implemented with API regression test; test not run because isolated PostgreSQL was unavailable. | NOT RUN |
 
 | IMPORT-MAP-02 | Map unfamiliar source headings manually, leave fields unmapped, and review unknown populated columns | Manual mapping is applied to preview and commit; missing source columns remain incomplete rather than failing the workbook; populated unmapped columns are named and require explicit exclusion confirmation | Implemented with API regression test; browser/API runtime verification pending isolated PostgreSQL. | NOT RUN |
 
 | IMPORT-MAP-03 | Upload a workbook with two headings that both suggest Incident ID, then resolve the mapping | Both columns are reported as ambiguous and neither is silently selected; user can choose the correct source column; duplicate target mappings are rejected | Implemented with API regression test; browser/API runtime verification pending isolated PostgreSQL. | NOT RUN |
+
+| IMPORT-MAP-04 | Save a mapping template, navigate away/reload, then reuse it as the same authorized user | The per-user browser template is available again and contains only header-to-field choices; a different user does not see that user's templates | Implemented client-side; browser verification pending. Templates are browser-local, not shared across devices. | NOT RUN |
+
+| IMPORT-RESULT-01 | Download preview and post-import result CSVs containing successful, incomplete, and rejected rows | Each row includes source row number, incident ID when available, outcome, missing fields, and rejection reasons; file opens safely in spreadsheet software; no raw source cell values are included | Implemented client-side with CSV escaping and formula-injection protection; browser download not executed. | NOT RUN |
+
+| IMPORT-FOLLOWUP-01 | Filter to incomplete imported incidents, open one, complete required fields, obtain the existing authorized Draft transition, and submit | Filter returns only currently incomplete imported incidents; the incident remains incomplete until required fields/workflow status are complete; existing permissions and submit validation remain effective | Backend filter and regression assertions implemented; database-backed test and browser workflow not run. | NOT RUN |
+
+| IMPORT-SAFETY-01 | Preview a workbook, then change its file, column mapping, currency override, or a mapped reference before attempting commit | Commit rejects a missing or mismatched preview fingerprint and requires a new preview; no incident is written by the rejected attempt | Fingerprint validation and API regression assertion implemented; database-backed test not run. | NOT RUN |
+
+| INC-DETAIL-IMPORT-01 | Open complete and incomplete Excel-imported incidents | Detail returns HTTP 200; imported marker, batch, source row, missing fields, and historical registrar remain accurate where present | Regression assertions added; isolated PostgreSQL unavailable, so API execution not run. | NOT RUN |
+
+| INC-DETAIL-MANUAL-01 | Open manually registered incidents with populated and absent optional branch, Clari5 reference, channel, and control gap | Detail returns HTTP 200; import marker is false; import provenance is empty; optional NULLs, masking, and history remain correct | Regression assertions added; isolated PostgreSQL unavailable, so API execution not run. | NOT RUN |
 
 ## UAT execution sign-off
 

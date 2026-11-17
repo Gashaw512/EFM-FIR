@@ -188,11 +188,21 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [ ] Run migration and database-backed tests after verifying the isolated PostgreSQL endpoint. It timed out at `localhost:54329`; no application database was accessed.
 - [ ] Complete browser UAT for preview, partial import summary, editing, and role restrictions.
 
-## Excel import column mapping
+## Excel import column mapping and completion
 
 - [x] Detect common header alternatives and return confidence/ambiguity, populated-row counts, and every source column for review.
 - [x] Support explicit per-column mapping to incident fields; absent fields remain unmapped and are handled by existing incomplete-import rules.
 - [x] Require explicit confirmation before populated unmapped columns are excluded; reject duplicate destination mappings and revalidate after mapping changes.
-- [x] Add session-only reusable mapping templates based on header names, without storing workbook row values in browser storage.
-- [x] Add synthetic API regression cases for aliases, manual mapping, ambiguous columns, and exclusion confirmation.
+- [x] Add reusable per-user browser mapping templates based on headers; store no workbook row values and keep backend import authorization authoritative.
+- [x] Require a preview fingerprint at commit; bind it to file content, currency override, selected mappings, validated rows, and reference resolutions.
+- [x] Add downloadable preview and post-import row-result CSVs with formula-injection protection, including row numbers, outcome, missing fields, and reasons.
+- [x] Add a backend-filtered registry view for incomplete imported incidents so authorized users can locate, open, edit, and continue them through existing workflow controls.
+- [x] Add synthetic API regression cases for aliases, mapped preview values, preview/commit consistency, duplicate mapping/import protection, partial rows, exclusion confirmation, audit provenance, and incomplete-record filtering/editing.
 - [ ] Execute mapping/import API scenarios against the verified isolated PostgreSQL database and complete browser UAT.
+
+## Incident detail import-provenance regression
+
+- [x] Fix full-scope incident detail construction to populate import fields from existing audit provenance exactly once.
+- [x] Preserve imported provenance and the existing oversight redaction behavior.
+- [x] Add regression assertions for imported details, manually registered details, and manual records with missing optional values.
+- [ ] Run detail/import API regressions against the verified isolated PostgreSQL database; the test endpoint is currently unreachable.
