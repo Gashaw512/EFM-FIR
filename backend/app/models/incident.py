@@ -150,7 +150,7 @@ class EvidenceMetadata(UUIDPrimaryKeyMixin, Base):
 
 
 class AuditLog(UUIDPrimaryKeyMixin, Base):
-    """Append-only. Phase 5 migration revokes UPDATE/DELETE for the application DB role."""
+    """Application-written audit event; database-level append-only enforcement is not configured here."""
 
     __tablename__ = "audit_logs"
 

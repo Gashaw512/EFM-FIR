@@ -46,6 +46,23 @@ export interface IncidentIndicatorAssociation {
   role: string | null;
 }
 
+export interface IncidentVictimAssociation {
+  victim_id: string;
+  victim_ref: string;
+  full_name: string | null;
+  customer_reference: string | null;
+  branch: string | null;
+  claim_status: string | null;
+  notification_status: string | null;
+}
+
+export interface IncidentVictimAssociationHistoryItem {
+  victim_ref: string;
+  action: "Linked" | "Unlinked";
+  changed_by: string | null;
+  changed_at: string;
+}
+
 export interface RelatedHistoricalIncident {
   incident_id: string;
   incident_ref: string;
@@ -71,6 +88,8 @@ export interface IncidentDetail extends IncidentListItem {
   created_at: string;
   updated_at: string;
   status_history: StatusHistoryItem[];
+  associated_victims: IncidentVictimAssociation[];
+  victim_association_history: IncidentVictimAssociationHistoryItem[];
   associated_entities: IncidentEntityAssociation[];
   associated_indicators: IncidentIndicatorAssociation[];
   related_historical_incidents: RelatedHistoricalIncident[];

@@ -110,6 +110,9 @@ def create_victim(db: Session, data: VictimCreate, actor_id: uuid.UUID, *, sensi
     values = data.model_dump(exclude_unset=True)
     hashes = _hashes(values)
     _check_duplicate(db, hashes)
+    incident = db.get(Incident, data.incident_id) if data.incident_id else None
+    if data.incident_id and incident is None:
+        raise HTTPException(404, "Incident not found")
     if data.branch_id and db.get(Branch, data.branch_id) is None:
         raise HTTPException(422, "Branch does not exist")
     victim = Victim(victim_ref=f"EFM-VIC-{uuid.uuid4().hex[:12].upper()}",
@@ -118,6 +121,8 @@ def create_victim(db: Session, data: VictimCreate, actor_id: uuid.UUID, *, sensi
     db.add(victim)
     db.flush()
     changed = _sensitive_fields(db, victim, values)
+    if incident is not None:
+        _add_incident_link(db, victim, incident, actor_id)
     record_audit(db, user_id=actor_id, action="VICTIM_CREATED", record_type="victim",
         record_ref=victim.victim_ref, new_value={"protected_fields": changed})
     db.commit()
@@ -201,16 +206,34 @@ def review_victim(db: Session, victim_id: uuid.UUID, data: VictimReview, actor_i
     return _item(db, victim, sensitive=sensitive)
 
 
+def _add_incident_link(db: Session, victim: Victim, incident: Incident, actor_id: uuid.UUID) -> None:
+    if db.get(IncidentVictim, (incident.id, victim.id)):
+        raise HTTPException(409, "Victim is already linked to this incident")
+    financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id))
+    db.add(IncidentVictim(incident_id=incident.id, victim_id=victim.id, currency=financial.currency if financial else None))
+    record_audit(db, user_id=actor_id, action="VICTIM_INCIDENT_ASSOCIATED", record_type="victim",
+        record_ref=victim.victim_ref, new_value={"incident_ref": incident.incident_ref})
+
+
 def link_victim(db: Session, victim_id: uuid.UUID, incident_id: uuid.UUID, actor_id: uuid.UUID, *, sensitive: bool) -> VictimListItem:
     victim = db.get(Victim, victim_id)
     incident = db.get(Incident, incident_id)
     if victim is None or incident is None:
         raise HTTPException(404, "Victim or incident not found")
-    if db.get(IncidentVictim, (incident_id, victim_id)):
-        raise HTTPException(409, "Victim is already linked to this incident")
-    financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident_id))
-    db.add(IncidentVictim(incident_id=incident_id, victim_id=victim_id, currency=financial.currency if financial else None))
-    record_audit(db, user_id=actor_id, action="VICTIM_INCIDENT_ASSOCIATED", record_type="victim",
-        record_ref=victim.victim_ref, new_value={"incident_ref": incident.incident_ref})
+    _add_incident_link(db, victim, incident, actor_id)
     db.commit()
     return _item(db, victim, sensitive=sensitive)
+
+
+def unlink_victim(db: Session, victim_id: uuid.UUID, incident_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+    victim = db.get(Victim, victim_id)
+    incident = db.get(Incident, incident_id)
+    if victim is None or incident is None:
+        raise HTTPException(404, "Victim or incident not found")
+    association = db.get(IncidentVictim, (incident_id, victim_id))
+    if association is None:
+        raise HTTPException(404, "Victim is not linked to this incident")
+    db.delete(association)
+    record_audit(db, user_id=actor_id, action="VICTIM_INCIDENT_UNLINKED", record_type="victim",
+        record_ref=victim.victim_ref, previous_value={"incident_ref": incident.incident_ref})
+    db.commit()

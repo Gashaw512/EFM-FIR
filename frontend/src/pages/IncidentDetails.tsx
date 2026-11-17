@@ -46,6 +46,7 @@ export default function IncidentDetails() {
   const [entitySearchValue, setEntitySearchValue] = useState("");
   const [entitySource, setEntitySource] = useState("");
   const [entityEvidence, setEntityEvidence] = useState("");
+  const [victimSearchValue, setVictimSearchValue] = useState("");
   const [indicatorType, setIndicatorType] = useState("Bank Account");
   const [indicatorValue, setIndicatorValue] = useState("");
   const [indicatorLinkMessage, setIndicatorLinkMessage] = useState("");
@@ -106,6 +107,22 @@ export default function IncidentDetails() {
       role: "Associated with incident", source: entitySource.trim(), evidence_reference: entityEvidence.trim() || null,
     }),
     onSuccess: () => { setError(null); setEntitySource(""); invalidate(); entityLookup.mutate(); },
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const victimLookup = useMutation({
+    mutationFn: async () => (await api.post<{ items: { id: string; victim_ref: string; full_name: string | null; links: { incident_id: string }[] }[] }>(
+      "/victims/search", { value: victimSearchValue.trim() }, { params: { page: 1, page_size: 10 } },
+    )).data,
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const linkVictim = useMutation({
+    mutationFn: async (victimId: string) => api.post(`/victims/${victimId}/incidents/${incidentId}`),
+    onSuccess: () => { setError(null); invalidate(); victimLookup.mutate(); },
+    onError: (reason) => setError(errorMessage(reason)),
+  });
+  const unlinkVictim = useMutation({
+    mutationFn: async (victimId: string) => api.delete(`/victims/${victimId}/incidents/${incidentId}`),
+    onSuccess: () => { setError(null); invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const indicatorLookup = useMutation({
@@ -232,6 +249,38 @@ export default function IncidentDetails() {
           }) : <li className="px-3 py-2 text-sm text-ink-muted">No matching profile found. You can add one and link it if useful, or continue without a profile.</li>}</ul>}
           {entityLookup.data && entityLookup.data.items.length > 0 && !entitySource.trim() && <p className="mt-2 text-xs text-ink-muted">Enter an information source to enable linking. You can leave the profiles unlinked.</p>}
           {can("entity.create") && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/entities?incidentId=${incidentId}`}>Add person or organization</Link>}
+        </div>}
+      </section>}
+
+      {fullView && (can("victim.view") || can("victim.search")) && <section className="mt-5 rounded-lg border border-line bg-white">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="text-sm font-semibold text-ink-strong">Associated victims</h2>
+          <p className="mt-1 text-xs text-ink-muted">Victim links are optional. Personal details are shown only when your access permits; association records do not duplicate incident financial figures.</p>
+        </div>
+        {incident.associated_victims.length ? <ul className="divide-y divide-line px-5">{incident.associated_victims.map((victim) => <li key={victim.victim_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+          <span><Link className="font-medium text-ink-strong hover:underline" to={`/victims/${victim.victim_id}`}>{victim.victim_ref}</Link><span className="text-ink-muted">{victim.full_name ? ` · ${victim.full_name}` : " · Personal details restricted"}{victim.branch ? ` · ${victim.branch}` : ""}</span></span>
+          {can("victim.edit") && <button type="button" className="text-sm text-danger hover:underline" disabled={unlinkVictim.isPending} onClick={() => {
+            if (window.confirm(`Remove ${victim.victim_ref} from this incident? The victim profile will remain in the registry.`)) unlinkVictim.mutate(victim.victim_id);
+          }}>Remove association</button>}
+        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No victims are linked to this incident.</p>}
+        {incident.victim_association_history.length > 0 && <details className="border-t border-line px-5 py-3">
+          <summary className="cursor-pointer text-sm font-medium text-ink">Association history</summary>
+          <ul className="mt-2 space-y-1 text-xs text-ink-muted">{incident.victim_association_history.map((item, index) => <li key={`${item.changed_at}-${index}`}>{item.action}: {item.victim_ref} · {item.changed_by ?? "Unknown user"} · {new Date(item.changed_at).toLocaleString()}</li>)}</ul>
+        </details>}
+        {(can("victim.create") || can("victim.edit")) && <div className="border-t border-line p-5">
+          {can("victim.search") && <>
+            <h3 className="text-sm font-semibold text-ink-strong">Find an existing victim</h3>
+            <p className="mt-1 text-xs text-ink-muted">Search uses protected exact matching. You can skip this step if no victim association is needed.</p>
+            <form onSubmit={(event) => { event.preventDefault(); victimLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+              <input required aria-label="Victim reference search" className={inputClass} value={victimSearchValue} onChange={(event) => setVictimSearchValue(event.target.value)} placeholder="Customer, account, telephone or email reference" />
+              <button className={buttonSecondary} disabled={victimLookup.isPending}>{victimLookup.isPending ? "Searching" : "Find victims"}</button>
+            </form>
+            {victimLookup.data && <ul className="mt-3 divide-y divide-line rounded-md border border-line">{victimLookup.data.items.length ? victimLookup.data.items.map((victim) => {
+              const linked = incident.associated_victims.some((item) => item.victim_id === victim.id);
+              return <li key={victim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"><span>{victim.victim_ref}{victim.full_name ? ` · ${victim.full_name}` : " · Personal details restricted"}</span>{linked ? <span className="text-ink-muted">Already linked</span> : can("victim.create") || can("victim.edit") ? <button type="button" className={buttonSecondary} disabled={linkVictim.isPending} onClick={() => linkVictim.mutate(victim.id)}>Link to incident</button> : null}</li>;
+            }) : <li className="px-3 py-2 text-sm text-ink-muted">No matching victim found.</li>}</ul>}
+          </>}
+          {can("victim.create") && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/victims?incidentId=${incidentId}`}>Add a new victim and link to this incident</Link>}
         </div>}
       </section>}
 

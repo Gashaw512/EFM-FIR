@@ -117,6 +117,23 @@ class IncidentIndicatorAssociation(BaseModel):
     role: str | None
 
 
+class IncidentVictimAssociation(BaseModel):
+    victim_id: uuid.UUID
+    victim_ref: str
+    full_name: str | None
+    customer_reference: str | None
+    branch: str | None
+    claim_status: str | None
+    notification_status: str | None
+
+
+class IncidentVictimAssociationHistoryItem(BaseModel):
+    victim_ref: str
+    action: Literal["Linked", "Unlinked"]
+    changed_by: str | None
+    changed_at: datetime
+
+
 class RelatedHistoricalIncident(BaseModel):
     incident_id: uuid.UUID
     incident_ref: str
@@ -142,6 +159,8 @@ class IncidentDetail(IncidentListItem):
     created_at: datetime
     updated_at: datetime
     status_history: list[StatusHistoryItem]
+    associated_victims: list[IncidentVictimAssociation] = Field(default_factory=list)
+    victim_association_history: list[IncidentVictimAssociationHistoryItem] = Field(default_factory=list)
     associated_entities: list[IncidentEntityAssociation] = Field(default_factory=list)
     associated_indicators: list[IncidentIndicatorAssociation] = Field(default_factory=list)
     related_historical_incidents: list[RelatedHistoricalIncident] = Field(default_factory=list)

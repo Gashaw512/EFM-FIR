@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -18,6 +18,8 @@ const PAGE_SIZE = 20;
 export default function VictimRegistry() {
   const { victimId } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const incidentFromQuery = searchParams.get("incidentId") ?? "";
   const { can } = useAuth();
   const sensitive = can("victim.sensitive.view");
   const qc = useQueryClient();
@@ -33,6 +35,12 @@ export default function VictimRegistry() {
   const [reviewReason, setReviewReason] = useState("");
   const [editReason, setEditReason] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (incidentFromQuery && can("victim.create")) {
+      setSelectedIncident(incidentFromQuery);
+      setShowCreate(true);
+    }
+  }, [incidentFromQuery, can]);
   const list = useQuery({ queryKey: ["victims", search, page, sensitive, can("victim.view"), can("victim.search")],
     enabled: !victimId && (can("victim.view") || (!!search && can("victim.search"))),
     queryFn: async () => search && can("victim.search")
@@ -45,12 +53,12 @@ export default function VictimRegistry() {
   const incidents = useQuery({ queryKey: ["incident-options"], enabled: !!victimId || showCreate,
     queryFn: async () => (await api.get<{ items: IncidentRef[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
   const create = useMutation({ mutationFn: async () => {
-      const body = { ...form, branch_id: form.branch_id || null, customer_reference: form.customer_reference || null,
+      const body = { ...form, incident_id: selectedIncident || null, branch_id: form.branch_id || null, customer_reference: form.customer_reference || null,
         account_reference: form.account_reference || null, telephone_number: form.telephone_number || null,
         email: form.email || null, address: form.address || null, customer_segment: form.customer_segment || null,
         contact_reference: form.contact_reference || null, notes: form.notes || null };
       return (await api.post<Victim>("/victims", body)).data;
-    }, onSuccess: async (data) => { setError(""); setShowCreate(false); setForm(EMPTY); void qc.invalidateQueries({ queryKey: ["victims"] }); navigate(`/victims/${data.id}`); if (selectedIncident) { try { await api.post(`/victims/${data.id}/incidents/${selectedIncident}`); void qc.invalidateQueries({ queryKey: ["victim", data.id] }); } catch (e) { setError(`Victim profile was saved, but the incident could not be associated: ${errorMessage(e)}`); } } setSelectedIncident(""); },
+    }, onSuccess: (data) => { setError(""); setShowCreate(false); setForm(EMPTY); void qc.invalidateQueries({ queryKey: ["victims"] }); void qc.invalidateQueries({ queryKey: ["incident", selectedIncident] }); navigate(incidentFromQuery ? `/incidents/${incidentFromQuery}` : `/victims/${data.id}`); setSelectedIncident(""); },
     onError: (e) => setError(errorMessage(e)) });
   const update = useMutation({ mutationFn: async () => api.patch(`/victims/${victimId}`, { ...form,
       branch_id: form.branch_id || null, customer_reference: form.customer_reference || null,

@@ -143,6 +143,7 @@ class EntitySearch(BaseModel):
 
 class VictimCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=255)
+    incident_id: uuid.UUID | None = None
     customer_reference: str | None = Field(default=None, max_length=100)
     account_reference: str | None = Field(default=None, max_length=100)
     telephone_number: str | None = Field(default=None, max_length=100)

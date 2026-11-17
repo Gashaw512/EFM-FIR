@@ -7,13 +7,15 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from app.core.config import get_settings
 from app.models import (
     AppUser,
+    AuditLog,
+    Branch,
     Entity,
     FinancialImpact,
     FraudSubtype,
@@ -24,9 +26,11 @@ from app.models import (
     IncidentSource,
     IncidentStatus,
     IncidentStatusHistory,
+    IncidentVictim,
     HistoricalIndicator,
     RelatedIncident,
     SystemSetting,
+    Victim,
 )
 from app.schemas.incident import (
     IncidentConfirmationChange,
@@ -37,6 +41,8 @@ from app.schemas.incident import (
     IncidentListItem,
     IncidentPage,
     IncidentStatusChange,
+    IncidentVictimAssociation,
+    IncidentVictimAssociationHistoryItem,
     RelatedHistoricalIncident,
     IncidentUpdate,
     StatusHistoryItem,
@@ -104,6 +110,8 @@ def _detail(
     include_entities: bool = False,
     include_indicators: bool = False,
     reveal_indicators: bool = False,
+    include_victims: bool = False,
+    reveal_victims: bool = False,
 ) -> IncidentDetail:
     row = db.execute(_bundle_query().where(Incident.id == incident_id)).one_or_none()
     if row is None:
@@ -180,6 +188,57 @@ def _detail(
                 role=role,
             ))
 
+    associated_victims = []
+    victim_association_history = []
+    if include_victims:
+        rows = db.execute(
+            select(Victim, Branch.name)
+            .join(IncidentVictim, IncidentVictim.victim_id == Victim.id)
+            .outerjoin(Branch, Branch.id == Victim.branch_id)
+            .where(IncidentVictim.incident_id == incident_id)
+            .order_by(Victim.victim_ref)
+        )
+        for victim, branch_name in rows:
+            if reveal_victims:
+                full_name = decrypt_field(victim.full_name_encrypted)
+                customer_reference = decrypt_field(victim.customer_reference_encrypted) or victim.customer_reference
+            else:
+                full_name = "[restricted]" if victim.full_name_encrypted else None
+                customer_reference = "[restricted]" if (
+                    victim.customer_reference_encrypted or victim.customer_reference_hmac or victim.customer_reference
+                ) else None
+            associated_victims.append(IncidentVictimAssociation(
+                victim_id=victim.id,
+                victim_ref=victim.victim_ref,
+                full_name=full_name,
+                customer_reference=customer_reference,
+                branch=branch_name,
+                claim_status=victim.claim_status,
+                notification_status=victim.notification_status,
+            ))
+
+        association_actions = ("VICTIM_INCIDENT_ASSOCIATED", "VICTIM_INCIDENT_UNLINKED")
+        incident_ref_match = or_(
+            AuditLog.new_value.contains({"incident_ref": incident.incident_ref}),
+            AuditLog.previous_value.contains({"incident_ref": incident.incident_ref}),
+        )
+        history_rows = db.execute(
+            select(AuditLog.record_ref, AuditLog.action, AppUser.full_name, AuditLog.occurred_at)
+            .outerjoin(AppUser, AppUser.id == AuditLog.user_id)
+            .where(AuditLog.record_type == "victim", AuditLog.action.in_(association_actions), incident_ref_match)
+            .order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc())
+            .limit(100)
+        )
+        victim_association_history = [
+            IncidentVictimAssociationHistoryItem(
+                victim_ref=victim_ref or "Unknown victim",
+                action="Linked" if action == "VICTIM_INCIDENT_ASSOCIATED" else "Unlinked",
+                changed_by=actor,
+                changed_at=occurred_at,
+            )
+            for victim_ref, action, actor, occurred_at in history_rows
+        ]
+
     related_by_id: dict[uuid.UUID, tuple[str, set[str]]] = {}
 
     def add_related(other_id: uuid.UUID, other_ref: str, relationship: str) -> None:
@@ -219,7 +278,22 @@ def _detail(
         for other_id, other_ref in rows:
             add_related(other_id, other_ref, "Shared indicator")
 
-    if include_entities or include_indicators:
+    if include_victims:
+        current_link = aliased(IncidentVictim)
+        other_link = aliased(IncidentVictim)
+        rows = db.execute(
+            select(Incident.id, Incident.incident_ref)
+            .select_from(current_link)
+            .join(other_link, other_link.victim_id == current_link.victim_id)
+            .join(Incident, Incident.id == other_link.incident_id)
+            .where(current_link.incident_id == incident_id, other_link.incident_id != incident_id)
+            .distinct()
+            .limit(100)
+        )
+        for other_id, other_ref in rows:
+            add_related(other_id, other_ref, "Shared victim record")
+
+    if include_entities or include_indicators or include_victims:
         related = aliased(Incident)
         direct_rows = db.execute(
             select(related.id, related.incident_ref, RelatedIncident.relationship_type)
@@ -275,6 +349,8 @@ def _detail(
             )
             for old, new, actor, at, reason in history_rows
         ],
+        associated_victims=associated_victims,
+        victim_association_history=victim_association_history,
         associated_entities=associated_entities,
         associated_indicators=associated_indicators,
         related_historical_incidents=related_historical_incidents,
@@ -459,9 +535,12 @@ def get_incident(
     include_entities: bool = False,
     include_indicators: bool = False,
     reveal_indicators: bool = False,
+    include_victims: bool = False,
+    reveal_victims: bool = False,
 ) -> IncidentDetail:
     return _detail(db, incident_id, oversight=oversight, include_entities=include_entities,
-                   include_indicators=include_indicators, reveal_indicators=reveal_indicators)
+                   include_indicators=include_indicators, reveal_indicators=reveal_indicators,
+                   include_victims=include_victims, reveal_victims=reveal_victims)
 
 
 def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, actor_id: uuid.UUID) -> IncidentDetail:

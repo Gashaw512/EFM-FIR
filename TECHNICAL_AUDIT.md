@@ -1,5 +1,7 @@
 # EFM-FIR Technical Assessment
 
+> **Status:** This is a historical baseline assessment, not a description of the current feature set. Since that snapshot, incident, entity, victim, indicator, reporting and import modules have been implemented. Use [PHASE_STATUS.md](PHASE_STATUS.md), [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md), and [IMPLEMENTATION_CHECKLIST.md](IMPLEMENTATION_CHECKLIST.md) for current source-aligned status and verification. The latest prior full backend run recorded 70 passes; tests added in the current victim-in-incident increment remain unexecuted because the isolated test PostgreSQL endpoint is unavailable. Production build and browser UAT are not verified.
+
 **Assessment date:** 6 November 2026  
 **Scope:** Repository inspection of the checked-out baseline (`0c66b39`, “Initial EFM-FIR Phase 2 baseline”). No files containing environment secrets were read. No application tests, migrations, or builds were run as part of this assessment. This is a code review snapshot, not a penetration test or production security approval.
 

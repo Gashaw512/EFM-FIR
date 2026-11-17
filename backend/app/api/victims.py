@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_any_permission, require_permission
 from app.core.permissions import (
+    INCIDENT_VIEW,
     VICTIM_CREATE, VICTIM_EDIT, VICTIM_REVIEW, VICTIM_SEARCH, VICTIM_SENSITIVE_VIEW, VICTIM_VIEW,
 )
 from app.db.session import get_db
@@ -34,6 +35,9 @@ def search_victims(body: VictimSearch,
 
 @router.post("", response_model=VictimListItem, status_code=201)
 def create_victim(body: VictimCreate, ctx: AuthContext = Depends(require_permission(VICTIM_CREATE)), db: Session = Depends(get_db)):
+    if body.incident_id and INCIDENT_VIEW not in ctx.permissions:
+        from fastapi import HTTPException
+        raise HTTPException(403, "You may not associate a victim with an incident you cannot view")
     return svc.create_victim(db, body, ctx.user.id, sensitive=VICTIM_SENSITIVE_VIEW in ctx.permissions)
 
 
@@ -60,3 +64,10 @@ def associate_incident(victim_id: uuid.UUID, incident_id: uuid.UUID,
                        db: Session = Depends(get_db)):
     return svc.link_victim(db, victim_id, incident_id, ctx.user.id,
                            sensitive=VICTIM_SENSITIVE_VIEW in ctx.permissions)
+
+
+@router.delete("/{victim_id}/incidents/{incident_id}", status_code=204)
+def remove_incident_association(victim_id: uuid.UUID, incident_id: uuid.UUID,
+                                ctx: AuthContext = Depends(require_permission(VICTIM_EDIT)),
+                                db: Session = Depends(get_db)):
+    svc.unlink_victim(db, victim_id, incident_id, ctx.user.id)

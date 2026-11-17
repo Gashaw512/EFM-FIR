@@ -2,6 +2,8 @@
 
 This roadmap keeps the current FastAPI/PostgreSQL and React/TypeScript architecture. Work is sequenced around safe data handling and explicit banking decisions. No phase authorizes production use of real customer records by itself.
 
+> **Current status:** The Phase 3–5 incident, entity, victim, indicator, import, dashboard and reporting code is substantially implemented; the original phase descriptions below are planning history and should not be read as a claim that these modules are absent. Current gaps and verification evidence are tracked in [PHASE_STATUS.md](PHASE_STATUS.md), [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md), and [IMPLEMENTATION_CHECKLIST.md](IMPLEMENTATION_CHECKLIST.md). Production readiness remains unverified.
+
 ## Phase 1 — Foundation (repository status: implemented; verify as needed)
 
 - FastAPI, SQLAlchemy 2, PostgreSQL, Alembic, Pydantic, React, TypeScript, Vite, Tailwind, core settings, health checks, and reference models exist.

@@ -16,6 +16,9 @@ from app.core.permissions import (
     INCIDENT_VIEW,
     INDICATOR_REVEAL,
     INDICATOR_SEARCH,
+    VICTIM_SEARCH,
+    VICTIM_SENSITIVE_VIEW,
+    VICTIM_VIEW,
 )
 from app.db.session import get_db
 from app.models import FinancialImpact, Incident, IncidentStatusHistory
@@ -191,6 +194,8 @@ def detail(
         include_entities=ENTITY_VIEW in ctx.permissions,
         include_indicators=INDICATOR_SEARCH in ctx.permissions,
         reveal_indicators=INDICATOR_REVEAL in ctx.permissions,
+        include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
+        reveal_victims=VICTIM_SENSITIVE_VIEW in ctx.permissions,
     )
     if INDICATOR_REVEAL in ctx.permissions and result.associated_indicators:
         record_audit(db, user_id=ctx.user.id, action="INCIDENT_INDICATORS_VIEWED", record_type="incident",

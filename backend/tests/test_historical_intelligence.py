@@ -198,6 +198,68 @@ def test_victim_encryption_duplicate_search_and_incident_finances(client, actors
     assert client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["admin"]).status_code == 403
 
 
+def test_incident_victim_workflow_is_optional_audited_and_permission_scoped(client, actors, db):
+    officer = actors["users"]["officer"]
+    incident = add_incident(db, officer, ref="EFM-VIC-LINK-UAT-301", when=date(2026, 11, 1),
+                             fraud_type="Social Engineering Fraud", status="Submitted", severity="Medium")
+
+    # Incidents do not require victim links, and oversight users receive no victim relationship data.
+    officer_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["officer"])
+    assert officer_detail.status_code == 200
+    assert officer_detail.json()["associated_victims"] == []
+    assert officer_detail.json()["victim_association_history"] == []
+    admin_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["admin"])
+    assert admin_detail.status_code == 200
+    assert admin_detail.json()["associated_victims"] == []
+
+    # An authorized officer can create and associate in one request. Stored PII remains encrypted.
+    created = client.post("/api/victims", headers=actors["headers"]["officer"], json={
+        "full_name": "Synthetic Incident Victim 301", "customer_reference": "SYN-UAT-CUST-301",
+        "incident_id": str(incident.id),
+    })
+    assert created.status_code == 201, created.text
+    victim = created.json()
+    assert victim["full_name"] == "[restricted]"
+    stored = db.get(Victim, UUID(victim["id"]))
+    assert b"Synthetic Incident Victim 301" not in stored.full_name_encrypted
+
+    # Repeated linking is rejected; supervisors can see the profile through the incident with permission.
+    assert client.post(f"/api/victims/{victim['id']}/incidents/{incident.id}",
+                       headers=actors["headers"]["officer"]).status_code == 409
+    supervisor_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["supervisor"])
+    assert supervisor_detail.status_code == 200
+    assert supervisor_detail.json()["associated_victims"][0]["full_name"] == "Synthetic Incident Victim 301"
+    assert supervisor_detail.json()["victim_association_history"][0]["action"] == "Linked"
+
+    # A manager has masked victim viewing; administrator has no victim access; officer cannot unlink.
+    manager_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["manager"])
+    assert manager_detail.json()["associated_victims"][0]["full_name"] == "[restricted]"
+    assert client.delete(f"/api/victims/{victim['id']}/incidents/{incident.id}",
+                         headers=actors["headers"]["officer"]).status_code == 403
+    assert client.delete(f"/api/victims/{victim['id']}/incidents/{incident.id}",
+                         headers=actors["headers"]["manager"]).status_code == 403
+    assert client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["admin"]).status_code == 403
+
+    removed = client.delete(f"/api/victims/{victim['id']}/incidents/{incident.id}",
+                            headers=actors["headers"]["supervisor"])
+    assert removed.status_code == 204
+    final_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["supervisor"])
+    assert final_detail.json()["associated_victims"] == []
+    assert {row["action"] for row in final_detail.json()["victim_association_history"]} == {"Linked", "Unlinked"}
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "VICTIM_INCIDENT_ASSOCIATED")) is not None
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "VICTIM_INCIDENT_UNLINKED")) is not None
+
+
+def test_victim_creation_with_invalid_incident_is_atomic(client, actors, db):
+    before = db.query(Victim).count()
+    response = client.post("/api/victims", headers=actors["headers"]["officer"], json={
+        "full_name": "Synthetic Orphan Victim 302", "customer_reference": "SYN-UAT-CUST-302",
+        "incident_id": "00000000-0000-0000-0000-000000000000",
+    })
+    assert response.status_code == 404
+    assert db.query(Victim).count() == before
+
+
 def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, db):
     officer = actors["users"]["officer"]
     first = add_incident(db, officer, ref="EFM-IND-UAT-001", when=date(2026, 4, 1),
