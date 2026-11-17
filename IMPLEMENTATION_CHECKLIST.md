@@ -182,8 +182,10 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 
 - [x] Inspect workbook parsing, row validation, transaction behavior, import UI/result, incident and financial schema, audit metadata, and normal post-import editing.
 - [x] Identify blank-cell behavior and schema constraints; document required migration impact without creating or applying a migration.
-- [ ] Obtain EFM decision on missing category and system status handling, partial-import policy, and sentinel-vs-NULL handling for optional text fields.
-- [ ] Approve forward-only changes for missing detection dates and financial amounts; make list/detail/dashboard/report amount and date projections preserve unknown values rather than displaying zero or an invented date.
-- [ ] Implement source-field/missing-field provenance and an import summary (imported, attention, rejected) with understandable row reasons.
-- [ ] Add synthetic preview/commit tests for empty cells, invalid values, duplicate imports, partial results, audit/provenance, and post-import editing.
-- [ ] Run tests only against a verified isolated PostgreSQL database and perform end-to-end import UAT.
+- [x] Prepare `IMPORT_DECISION_PAPER.md` with migration scope, API/UI/report impacts, retry/provenance design, and decisions that require management/records-owner confirmation.
+- [ ] Obtain management approval for nullable required description/type/category/status fields and who can complete them; date, amount, branch, alert-reference, and optional-text NULL behavior is the approved planning direction.
+- [ ] Obtain records-owner approval for retaining file digest and source-row provenance in audit metadata, and define handling of supplied net loss when loss/recovery components are absent.
+- [ ] Create a forward-only Alembic 0007 after approval; preserve existing records and values, and do not modify revisions 0001–0006.
+- [ ] Implement complete/incomplete/rejected row outcomes; import storable rows despite other rejected rows; preserve missing amounts/dates/references/text as NULL; display `Imported with no value` only where source-missing provenance supports it; use generated IDs only when an approved type code exists; capture batch/row/importer provenance; support authorized post-import completion.
+- [ ] Add synthetic preview/commit tests for empty cells, invalid values, duplicate/retry imports, partial results, audit/provenance, nullable-aware calculations, permissions, and post-import editing.
+- [ ] Run migration and tests only against a verified isolated PostgreSQL database; complete end-to-end browser UAT.
