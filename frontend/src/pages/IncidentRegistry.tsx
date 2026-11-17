@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
-import { incidentApi, moneyText } from "../lib/incidents";
+import { dateText, incidentApi, moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const PAGE_SIZE = 20;
@@ -172,7 +172,7 @@ export default function IncidentRegistry() {
               </tr></thead>
               <tbody>{incidents.data.items.map((item) => <tr key={item.id} className="border-t border-line hover:bg-surface/70">
                 <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} className="text-ink-strong underline-offset-2 hover:underline">{item.incident_ref}</Link></td>
-                <td className="whitespace-nowrap px-3 py-3">{item.date_detected}</td><td className="px-3 py-3">{item.channel ?? "—"}</td>
+                <td className="whitespace-nowrap px-3 py-3">{dateText(item.date_detected)}</td><td className="px-3 py-3">{item.channel ?? "Not recorded"}</td>
                 <td className="px-3 py-3">{item.fraud_category}</td><td className="px-3 py-3">{item.fraud_type ?? "—"}</td>
                 <td className="px-3 py-3">{item.severity ?? "—"}</td><td className="max-w-xs truncate px-3 py-3" title={item.brief_description}>{item.brief_description}</td><td className="px-3 py-3">{item.responsible_branch ?? "Not specified"}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {moneyText(item.financial_loss)}</td>

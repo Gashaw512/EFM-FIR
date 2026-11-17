@@ -26,6 +26,7 @@ export default function ReferenceData() {
   const [branchDrafts, setBranchDrafts] = useState<Record<string, BranchDraft>>({});
   const [channelsText, setChannelsText] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -36,15 +37,21 @@ export default function ReferenceData() {
   }, [branches.data]);
 
   const invalidate = async (...keys: string[]) => Promise.all(keys.map((key) => qc.invalidateQueries({ queryKey: [key] })));
-  const submit = async (action: () => Promise<unknown>, keys: string[]) => {
-    setError(""); setBusy(true);
-    try { await action(); await invalidate(...keys); }
-    catch (e) { setError(errorMessage(e)); }
+  const submit = async (action: () => Promise<unknown>, keys: string[], message = "Reference data saved."): Promise<boolean> => {
+    setError(""); setSuccess(""); setBusy(true);
+    try { await action(); await invalidate(...keys); setSuccess(message); return true; }
+    catch (e) { setError(errorMessage(e)); return false; }
     finally { setBusy(false); }
   };
-  const createType = () => submit(() => api.post("/reference/fraud-types", { ...newType, code: newType.code.trim().toUpperCase(), description: newType.description || null }), ["ref-types"]).then(() => setNewType({ name: "", code: "", description: "" }));
-  const saveChannels = () => submit(() => api.put("/reference/channels", { values: (channelsText ?? channels.data?.join("\n") ?? "").split("\n") }), ["ref-channels", "incident-channels"]).then(() => setChannelsText(null));
-  const createBranch = () => submit(() => api.post("/reference/branches", { name: newBranch.name, code: newBranch.code || null }), ["ref-branches", "incident-branches"]).then(() => setNewBranch({ name: "", code: "" }));
+  const createType = () => submit(() => api.post("/reference/fraud-types", { ...newType, code: newType.code.trim().toUpperCase(), description: newType.description || null }), ["ref-types"]).then((saved) => { if (saved) setNewType({ name: "", code: "", description: "" }); });
+  const saveChannels = () => {
+    const values = (channelsText ?? channels.data?.join("\n") ?? "").split("\n").map((value) => value.trim()).filter(Boolean);
+    const removed = (channels.data ?? []).filter((value) => !values.some((next) => next.toLocaleLowerCase() === value.toLocaleLowerCase()));
+    if (removed.length && !window.confirm(`Remove ${removed.length} channel${removed.length === 1 ? "" : "s"} from the active selection? Historical incidents keep their recorded channel values.`)) return;
+    return submit(() => api.put("/reference/channels", { values }), ["ref-channels", "incident-channels"], "Reporting channels saved; historical records are unchanged.").then((saved) => { if (saved) setChannelsText(null); });
+  };
+  const createBranch = () => submit(() => api.post("/reference/branches", { name: newBranch.name, code: newBranch.code || null }), ["ref-branches", "incident-branches"]).then((saved) => { if (saved) setNewBranch({ name: "", code: "" }); });
+  const confirmDeactivation = (label: string) => window.confirm(`Deactivate ${label}? It will no longer be offered for new registrations. Existing historical records will remain unchanged.`);
 
   if (categories.isLoading || branches.isLoading || channels.isLoading) return <p className="text-sm text-ink-muted">Loading reference values…</p>;
   const loadError = categories.error ?? branches.error ?? channels.error;
@@ -53,6 +60,7 @@ export default function ReferenceData() {
   return <div className="space-y-5">
     <PageHeader title="Reference Data" description="Maintain approved incident types, branches, and reporting channels. Values in use are deactivated rather than deleted." />
     {error && <ErrorState message={error} />}
+    {success && <p role="status" className="rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success">{success}</p>}
     <div className="grid gap-4 xl:grid-cols-2">
       <Card title="Fraud incident types and ID codes">
         <form onSubmit={(e) => { e.preventDefault(); void createType(); }} className="grid gap-2 sm:grid-cols-2">
@@ -66,7 +74,7 @@ export default function ReferenceData() {
           const subtypes = subtypeQueries[index]?.data ?? [];
           return <section key={item.id} className="rounded-md border border-line p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><div className="font-medium text-ink-strong">{item.name}</div><div className="text-xs text-ink-muted">{item.code ? `ID code: ${item.code}` : "ID code not configured"} · {item.is_active ? "Active" : "Inactive"}</div></div>
-              <button type="button" disabled={busy} className="rounded border px-3 py-1.5 text-xs" onClick={() => void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { is_active: !item.is_active }), ["ref-types"])}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div>
+              <button type="button" disabled={busy} className="rounded border px-3 py-1.5 text-xs" onClick={() => { if (item.is_active && !confirmDeactivation(`incident type “${item.name}”`)) return; void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { is_active: !item.is_active }), ["ref-types"], item.is_active ? "Incident type deactivated; historical records are unchanged." : "Incident type reactivated."); }}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div>
             <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { ...draft, code: draft.code.trim().toUpperCase() || null }), ["ref-types", "incident-categories"]); }} className="grid gap-2 sm:grid-cols-2">
               <input aria-label={`Name for ${item.name}`} className={inputClass} maxLength={150} required value={draft.name} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, name: e.target.value } })} />
               <input aria-label={`ID code for ${item.name}`} className={inputClass} minLength={2} maxLength={10} pattern="[A-Za-z0-9]{2,10}" value={draft.code} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, code: e.target.value.toUpperCase() } })} placeholder="Approved code" />
@@ -74,7 +82,7 @@ export default function ReferenceData() {
               <button className="rounded border px-3 py-2 text-sm sm:col-span-2" disabled={busy}>Save type details</button>
             </form>
             <details className="mt-3 border-t border-line pt-2"><summary className="cursor-pointer text-sm font-medium">Subtypes ({subtypes.length})</summary>
-              <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.post("/reference/fraud-subtypes", { name: newSubtype[item.id], fraud_type_id: item.id }), ["ref-subtypes"] ).then(() => setNewSubtype({ ...newSubtype, [item.id]: "" })); }} className="mt-2 flex gap-2">
+              <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.post("/reference/fraud-subtypes", { name: newSubtype[item.id], fraud_type_id: item.id }), ["ref-subtypes"] ).then((saved) => { if (saved) setNewSubtype({ ...newSubtype, [item.id]: "" }); }); }} className="mt-2 flex gap-2">
                 <input aria-label={`New subtype under ${item.name}`} className={inputClass} maxLength={150} required placeholder="Subtype name" value={newSubtype[item.id] ?? ""} onChange={(e) => setNewSubtype({ ...newSubtype, [item.id]: e.target.value })} />
                 <button className="rounded border px-3 text-sm" disabled={busy}>Add subtype</button>
               </form>
@@ -82,7 +90,7 @@ export default function ReferenceData() {
                 <input className={`${inputClass} min-w-[12rem] flex-1`} maxLength={150} value={subtypeDrafts[subtype.id] ?? subtype.name} onChange={(e) => setSubtypeDrafts({ ...subtypeDrafts, [subtype.id]: e.target.value })} />
                 <span className="text-xs text-ink-muted">{subtype.is_active ? "Active" : "Inactive"}</span>
                 <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/fraud-subtypes/${subtype.id}`, { name: subtypeDrafts[subtype.id] ?? subtype.name }), ["ref-subtypes"])}>Save</button>
-                <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/fraud-subtypes/${subtype.id}`, { is_active: !subtype.is_active }), ["ref-subtypes"])}>{subtype.is_active ? "Deactivate" : "Reactivate"}</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={() => { if (subtype.is_active && !confirmDeactivation(`fraud subtype “${subtype.name}”`)) return; void submit(() => api.patch(`/reference/fraud-subtypes/${subtype.id}`, { is_active: !subtype.is_active }), ["ref-subtypes"], subtype.is_active ? "Fraud subtype deactivated; historical records are unchanged." : "Fraud subtype reactivated."); }}>{subtype.is_active ? "Deactivate" : "Reactivate"}</button>
               </li>)}</ul>
             </details>
           </section>;
@@ -100,7 +108,7 @@ export default function ReferenceData() {
           <input aria-label={`Branch name ${item.name}`} className={inputClass} maxLength={200} value={draft.name} onChange={(e) => setBranchDrafts({ ...branchDrafts, [item.id]: { ...draft, name: e.target.value } })} />
           <input aria-label={`Branch code ${item.name}`} className={inputClass} maxLength={50} value={draft.code} onChange={(e) => setBranchDrafts({ ...branchDrafts, [item.id]: { ...draft, code: e.target.value } })} />
           <button type="button" className="rounded border px-3 py-2 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/branches/${item.id}`, { ...draft, code: draft.code || null }), ["ref-branches", "incident-branches"])}>Save</button>
-          <button type="button" className="rounded border px-3 py-2 text-xs" disabled={busy} onClick={() => void submit(() => api.patch(`/reference/branches/${item.id}`, { is_active: !item.is_active }), ["ref-branches", "incident-branches"])}>{item.is_active ? "Deactivate" : "Reactivate"}</button>
+          <button type="button" className="rounded border px-3 py-2 text-xs" disabled={busy} onClick={() => { if (item.is_active && !confirmDeactivation(`branch “${item.name}”`)) return; void submit(() => api.patch(`/reference/branches/${item.id}`, { is_active: !item.is_active }), ["ref-branches", "incident-branches"], item.is_active ? "Branch deactivated; historical records are unchanged." : "Branch reactivated."); }}>{item.is_active ? "Deactivate" : "Reactivate"}</button>
         </li>; })}</ul>
         {branches.data?.length === 0 && <p className="mt-3 text-sm text-ink-muted">No branches are configured.</p>}
       </Card>

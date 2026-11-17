@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
-import { moneyText } from "../lib/incidents";
+import { dateText, moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const TYPES = ["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"] as const;
@@ -69,7 +69,7 @@ export default function IndicatorSearch() {
         <div><dt className="text-xs text-ink-muted">Type</dt><dd>{result.indicator_type}</dd></div>
         <div><dt className="text-xs text-ink-muted">Value</dt><dd className="break-all">{result.value ?? "Restricted"}</dd></div>
         <div><dt className="text-xs text-ink-muted">Associated incidents</dt><dd>{result.incident_count}</dd></div>
-        <div><dt className="text-xs text-ink-muted">First / last observed</dt><dd>{result.first_observed_date ?? "—"} / {result.last_observed_date ?? "—"}</dd></div>
+        <div><dt className="text-xs text-ink-muted">First / last observed</dt><dd>{dateText(result.first_observed_date)} / {dateText(result.last_observed_date)}</dd></div>
       </dl>
       <h3 className="mt-4 text-sm font-semibold">Related incidents</h3>
       {result.incident_links.length ? <ul className="mt-2 space-y-2 text-sm">{result.incident_links.map((item) => <li key={item.id}><Link className="text-brand underline" to={`/incidents/${item.id}`}>{item.incident_ref}</Link><p className="text-xs text-ink-muted">{item.relationship_sources.join("; ") || "Recorded historical link"}</p></li>)}</ul> : <p className="mt-1 text-sm text-ink-muted">No incidents are linked.</p>}

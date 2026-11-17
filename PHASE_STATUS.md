@@ -114,3 +114,11 @@ No permission grants were expanded and no schema changes were made.
 - Added synthetic end-to-end acceptance scenarios to `UAT_TEST_PLAN.md`, including optional branch/Clari5 fields, relationships, exact indicator search, dashboard reconciliation, reports, reference administration, role restrictions, and audit review.
 - No permission, database schema, migration, or application data changed. No database was accessed.
 - Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with only line-ending notices. Backend tests and browser UAT were not run. The frontend package has no test script; the search-result change is listed as a browser UAT scenario. No database was accessed.
+
+## Phase 5.2 end-to-end workflow refinement (2026-11-17)
+
+- Incident registration now uses explicit Save as draft and Submit incident actions; the selected action directly determines the backend `action`, avoiding the previous ambiguity of a status dropdown paired with separate buttons. The UI displays the correct pending label for the chosen action, clarifies the external Clari5 reference, and surfaces the existing loss/recovery validation inline.
+- Date-only displays use a shared UTC-safe day/month/year formatter across the registry, details, dashboard, Historical Intelligence, and entity/indicator summaries. The dashboard no longer repeats affected branches in both primary and secondary KPI areas.
+- Reference deactivation and reporting-channel removal require confirmation. Success is announced, and unsaved create values are retained when an API save fails.
+- Added Phase 5.2 synthetic browser acceptance scenarios to `UAT_TEST_PLAN.md`. No backend API, permission, database schema, migration, or application data was changed.
+- Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with only line-ending notices. Backend pytest was not run because `TEST_DATABASE_URL` is unset and its fixture rebuilds the target schema. Browser UAT remains pending; there is no frontend automated test runner. No database was accessed.

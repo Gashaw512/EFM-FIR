@@ -70,6 +70,10 @@ This checklist tracks source-verified improvements for the existing incident-cen
 ## Phase G — Operational excellence and business acceptance
 
 - [x] Historical Intelligence clears previous results and resets pagination when search criteria or record type changes, preventing stale results from being mistaken for the new query.
+- [x] Registration uses explicit Save as draft / Submit incident actions, displays their pending state separately, clarifies EFM-generated ID versus manually supplied Clari5 reference, and shows existing backend recovery validation beside the financial fields.
+- [x] Standardize display formatting for date-only values in incident registry, details, dashboard, intelligence and entity/indicator profile summaries.
+- [x] Reference deactivation/channel removal now asks for confirmation; successful saves are acknowledged and failed creates retain typed values.
+- [x] Remove the duplicate affected-branch metric from the expanded dashboard status section.
 - [x] Prepare synthetic officer/supervisor/manager/administrator/read-only UAT scenarios without inserting test data into any database.
 - [x] Prepare concise decision requests for occurrence dates, victim-name search, entity/indicator unlinking, record ownership/reviewer authority, and legacy import rules.
 - [x] Record source-inspected business workflow and usability gaps by existing module in `PHASE_5_BUSINESS_REVIEW.md`.

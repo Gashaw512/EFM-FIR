@@ -36,6 +36,20 @@ These scenarios are prepared for named UAT accounts and an approved isolated UAT
 
 Business decisions required before the dependent scenarios can pass: `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md` items 1–5.
 
+### Phase 5.2 workflow refinements
+
+Verification note: Python compilation, TypeScript checking, and the production build passed. Backend tests and browser tests were not run. `TEST_DATABASE_URL` is unset; no database was accessed. The frontend has no automated test script.
+
+| ID | Scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| P5.2-REG-01 | Enter a synthetic incident, choose Save as draft | Draft is saved; button indicates saving; generated EFM-FIR ID appears on details; registrar is the signed-in account | Source changed; static checks/build pending; not browser tested | NOT RUN |
+| P5.2-REG-02 | Submit a new synthetic incident | Submitted state is selected by the Submit incident action; user sees submitting feedback; no Clari5 request occurs | Source changed; backend workflow/browser not run | NOT RUN |
+| P5.2-FIN-01 | Enter recovery greater than loss | Net loss shows negative amount, inline validation appears, and save/submit are disabled; backend validation remains authoritative | Source changed to mirror existing backend validation; UI not browser tested | NOT RUN |
+| P5.2-REF-01 | Deactivate a type, subtype, branch, or remove a channel from active values; cancel confirmation | Cancellation makes no change; confirmation explains historical records remain; successful change gives clear feedback | Source changed; no authorized reference API call or browser UAT run | NOT RUN |
+| P5.2-REF-02 | Simulate a failed reference create/update | Typed unsaved values remain in the form and a readable API error is shown | Source changed to clear forms only after successful save; failure path not exercised | NOT RUN |
+| P5.2-DATE-01 | Compare dates in registry, details, dashboard, profiles, and intelligence | Date-only fields use a consistent day-month-year display without timezone day shifts; unknown values say Not recorded | Shared UTC date formatter implemented; visual check not run | NOT RUN |
+| P5.2-DASH-01 | Review expanded dashboard metrics | Affected branch count appears once; currency totals remain aligned and separate | Duplicate branch metric removed; data reconciliation and browser check not run | NOT RUN |
+
 ## Test environment and evidence
 
 ### Current business-usability increment (2026-11-17)

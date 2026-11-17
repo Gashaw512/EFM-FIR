@@ -116,6 +116,16 @@ export function moneyText(value: string): string {
   return `${grouped}.${fraction.padEnd(2, "0").slice(0, 2)}`;
 }
 
+const dateFormatter = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+
+export function dateText(value: string | null | undefined): string {
+  if (!value) return "Not recorded";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
+}
+
 export function netLossText(loss: string, recovered: string): string {
   try {
     const cents = (text: string) => {

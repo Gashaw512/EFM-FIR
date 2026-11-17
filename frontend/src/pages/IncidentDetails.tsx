@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { buttonPrimary, buttonSecondary, ErrorState, inputClass, LoadingState, PageHeader, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
-import { incidentApi, moneyText, type IncidentDetail } from "../lib/incidents";
+import { dateText, incidentApi, moneyText, type IncidentDetail } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const SEVERITIES = ["Low", "Medium", "High", "Critical"] as const;
@@ -218,12 +218,12 @@ export default function IncidentDetails() {
           </form>
         ) : (
           <dl className="grid gap-x-6 gap-y-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
-            <Detail label="Detection date" value={incident.date_detected} />
+            <Detail label="Detection date" value={dateText(incident.date_detected)} />
             <Detail label="Channel" value={incident.channel} />
             <Detail label="Fraud category" value={incident.fraud_category} />
             <Detail label="Fraud type" value={incident.fraud_type} />
             <Detail label="Severity" value={incident.severity} />
-            <Detail label="Incident date" value={incident.incident_date} />
+            <Detail label="Incident date" value={dateText(incident.incident_date)} />
             <Detail label="Incident status" value={incident.status} />
             <Detail label="Registered by" value={incident.registered_by} />
             {fullView && incident.historical_excel_registrar && <Detail label="Original Excel registered by" value={incident.historical_excel_registrar} />}

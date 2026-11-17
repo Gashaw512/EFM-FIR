@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
-import { moneyText } from "../lib/incidents";
+import { dateText, moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const CountChart = lazy(() => import("../components/DashboardCountChart"));
@@ -248,7 +248,6 @@ export default function Dashboard() {
               <CompactMetric label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
               <CompactMetric label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
               <CompactMetric label="Open incidents" value={s.open_incidents.toLocaleString()} />
-              <CompactMetric label="Responsible branches represented" value={s.affected_branches.toLocaleString()} />
             </dl>
           </details>
 
@@ -305,7 +304,7 @@ export default function Dashboard() {
               ["Awaiting review", workQueues.data?.awaiting_review ?? []],
               ["Follow-up dates due", workQueues.data?.requiring_follow_up ?? []],
             ] as const).map(([title, items]) => <Card key={title} title={title}>
-              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{item.date_detected} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
+              {items.length === 0 ? <EmptyState title="No incidents" description="No records match this queue and the applied filters." /> : <ul className="divide-y divide-line">{items.map((item) => <li key={item.id} className="py-2"><Link to={`/incidents/${item.id}`} className="font-medium text-ink-strong hover:underline">{item.incident_ref}</Link><div className="mt-0.5 text-xs text-ink-muted">{dateText(item.date_detected)} · {item.fraud_type} · {item.status}</div></li>)}</ul>}
             </Card>)}
           </section>
           <p className="px-4 pb-4 text-xs text-ink-muted">This list is based on follow-up dates due today or earlier. It does not distinguish completed follow-ups.</p>
@@ -329,7 +328,7 @@ export default function Dashboard() {
                     {recent.data?.items.map((r) => (
                       <tr key={r.id} className="border-t border-line">
                         <td className="whitespace-nowrap px-4 py-2 font-medium text-ink-strong">{r.incident_ref}</td>
-                        <td className="whitespace-nowrap px-4 py-2">{r.date_detected}</td>
+                        <td className="whitespace-nowrap px-4 py-2">{dateText(r.date_detected)}</td>
                         <td className="px-4 py-2">{r.fraud_type}</td>
                         <td className="max-w-xs truncate px-4 py-2" title={r.brief_description}>{r.brief_description}</td>
                         <td className="whitespace-nowrap px-4 py-2 text-right">{r.currency ?? ""} {moneyText(r.financial_loss)}</td>
