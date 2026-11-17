@@ -220,6 +220,54 @@ def test_incident_registry_filters_pagination_sorting_and_details(client, actors
     assert detail["registered_by"] == actors["users"]["officer"].full_name
 
 
+def test_incident_details_keep_branch_history_and_masked_relationships(client, actors, db):
+    category, subtype = _reference_pair()
+    officer = actors["headers"]["officer"]
+    branch = Branch(name="Synthetic Details Branch", code="SYN-DETAILS")
+    db.add(branch)
+    db.commit()
+
+    assigned = _create(client, officer, category, subtype, branch_id=str(branch.id),
+                       external_reference="CLARI5-SYNTH-DETAIL-01")
+    entity = client.post("/api/entities", headers=officer, json={
+        "entity_type": "Individual", "full_name": "Synthetic Details Entity",
+        "identification_reference": "SYN-DETAIL-ENTITY-01", "incident_id": assigned["id"],
+        "source": "Synthetic incident report",
+    })
+    assert entity.status_code == 201, entity.text
+    victim = client.post("/api/victims", headers=officer, json={
+        "full_name": "Synthetic Details Victim", "customer_reference": "SYN-DETAIL-VICTIM-01",
+        "incident_id": assigned["id"],
+    })
+    assert victim.status_code == 201, victim.text
+    indicator = client.post("/api/indicators", headers=officer, json={
+        "indicator_type": "Bank Account", "value": "SYNTHETIC-DETAIL-ACCOUNT-01",
+        "incident_ids": [assigned["id"]],
+    })
+    assert indicator.status_code == 201, indicator.text
+
+    detail = client.get(f"/api/incidents/{assigned['id']}", headers=officer)
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["responsible_branch"] == branch.name
+    assert body["external_reference"] == "CLARI5-SYNTH-DETAIL-01"
+    assert body["status_history"] and body["status_history"][0]["to_status"] == "Submitted"
+    assert len(body["associated_entities"]) == 1
+    assert len(body["associated_victims"]) == 1 and body["associated_victims"][0]["full_name"] == "[restricted]"
+    assert len(body["associated_indicators"]) == 1 and body["associated_indicators"][0]["value"] == "[restricted]"
+
+    unassigned = _create(client, officer, category, subtype, branch_id=None, external_reference=None,
+                         channel=None, control_gap_identified=None)
+    empty_detail = client.get(f"/api/incidents/{unassigned['id']}", headers=officer)
+    assert empty_detail.status_code == 200, empty_detail.text
+    empty_body = empty_detail.json()
+    assert empty_body["responsible_branch"] is None and empty_body["branch_id"] is None
+    assert empty_body["external_reference"] is None and empty_body["channel"] is None
+    assert empty_body["control_gap_identified"] is None and empty_body["detailed_description"] is None
+    assert empty_body["associated_victims"] == [] and empty_body["associated_entities"] == []
+    assert empty_body["associated_indicators"] == [] and empty_body["status_history"]
+
+
 def test_incident_updates_status_confirmation_and_audit_permissions(client, actors, db):
     category, subtype = _reference_pair(db)
     incident = _create(client, actors["headers"]["officer"], category, subtype, action="save")

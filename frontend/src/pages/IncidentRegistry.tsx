@@ -144,7 +144,7 @@ export default function IncidentRegistry() {
         <div className="relative lg:col-span-2">
           <label htmlFor="search" className="mb-1 block text-xs font-medium text-ink-muted">Search</label>
           <Search size={16} aria-hidden className="absolute left-3 top-9 text-ink-muted" />
-          <input id="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Incident ID or brief description" className={`${inputClass} pl-9`} />
+          <input id="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Incident ID, EFM Alert ID, or description" className={`${inputClass} pl-9`} />
         </div>
         <div><label htmlFor="from" className="mb-1 block text-xs font-medium text-ink-muted">Detection date from</label><input id="from" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} className={inputClass} /></div>
         <div><label htmlFor="to" className="mb-1 block text-xs font-medium text-ink-muted">Detection date to</label><input id="to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} className={inputClass} /></div>

@@ -61,9 +61,13 @@ def incident_register_csv(
         page += 1
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    control_gaps = dict(db.execute(
-        select(Incident.id, Incident.control_gap_identified).where(Incident.id.in_([row.id for row in rows]))
-    ).all()) if rows else {}
+    export_metadata = {
+        incident_id: (control_gap, external_reference)
+        for incident_id, control_gap, external_reference in db.execute(
+            select(Incident.id, Incident.control_gap_identified, Incident.external_reference)
+            .where(Incident.id.in_([row.id for row in rows]))
+        ).all()
+    } if rows else {}
     writer.writerow(["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity",
                      "Brief Description", "Financial Loss", "Amount Recovered", "Net Loss", "Control Gap Identified",
                      "Currency", "Incident Status", "Incident Registered By", "Responsible Branch", "EFM Alert ID (Clari5)"])
@@ -71,8 +75,9 @@ def incident_register_csv(
         values = [_safe_cell(getattr(row, field)) for field in (
             "incident_ref", "date_detected", "channel", "fraud_category", "fraud_type", "severity",
             "brief_description", "financial_loss", "amount_recovered", "net_loss")]
-        values += [_safe_cell(control_gaps.get(row.id)), _safe_cell(row.currency), _safe_cell(row.status),
-                   _safe_cell(row.registered_by), _safe_cell(row.responsible_branch), _safe_cell(row.external_reference)]
+        control_gap, external_reference = export_metadata.get(row.id, (None, None))
+        values += [_safe_cell(control_gap), _safe_cell(row.currency), _safe_cell(row.status),
+                   _safe_cell(row.registered_by), _safe_cell(row.responsible_branch), _safe_cell(external_reference)]
         writer.writerow(values)
     record_audit(db, user_id=ctx.user.id, action="INCIDENT_REGISTER_EXPORTED", record_type="incident_report",
                  details=f"CSV register export; rows={len(rows)}; filters_applied={sum(x is not None for x in (search,date_from,date_to,category_id,type_id,severity,status_id,channel,branch_id)) + int(branch_unassigned)}")

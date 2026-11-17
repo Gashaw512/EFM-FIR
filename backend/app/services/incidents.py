@@ -119,9 +119,13 @@ def _detail(
         raise _not_found()
     incident, _category, _fraud_type, _incident_status, _registered, _financial, assigned, responsible_branch = row
     item = _item(row)
+    item_fields = item.model_dump()
+    # Keep this projection authoritative so both the detail scopes preserve the
+    # nullable branch name returned by the joined incident query.
+    item_fields["responsible_branch"] = responsible_branch
     if oversight:
         return IncidentDetail(
-            **item.model_dump(),
+            **item_fields,
             view_scope="oversight",
             historical_excel_registrar=None,
             fraud_category_id=incident.fraud_type_id,
@@ -141,12 +145,11 @@ def _detail(
             created_at=incident.created_at,
             updated_at=incident.updated_at,
             status_history=[],
-            responsible_branch=responsible_branch,
         )
 
     from_status = aliased(IncidentStatus)
     to_status = aliased(IncidentStatus)
-    history_rows = db.execute(
+    status_history_rows = db.execute(
         select(
             from_status.name,
             to_status.name,
@@ -225,7 +228,7 @@ def _detail(
             AuditLog.new_value.contains({"incident_ref": incident.incident_ref}),
             AuditLog.previous_value.contains({"incident_ref": incident.incident_ref}),
         )
-        history_rows = db.execute(
+        victim_history_rows = db.execute(
             select(AuditLog.record_ref, AuditLog.action, AppUser.full_name, AuditLog.occurred_at)
             .outerjoin(AppUser, AppUser.id == AuditLog.user_id)
             .where(AuditLog.record_type == "victim", AuditLog.action.in_(association_actions), incident_ref_match)
@@ -239,7 +242,7 @@ def _detail(
                 changed_by=actor,
                 changed_at=occurred_at,
             )
-            for victim_ref, action, actor, occurred_at in history_rows
+            for victim_ref, action, actor, occurred_at in victim_history_rows
         ]
 
     related_by_id: dict[uuid.UUID, tuple[str, set[str]]] = {}
@@ -324,7 +327,7 @@ def _detail(
     ]
 
     return IncidentDetail(
-        **item.model_dump(),
+        **item_fields,
         view_scope="full",
         historical_excel_registrar=incident.reporting_officer,
         fraud_category_id=incident.fraud_type_id,
@@ -351,9 +354,8 @@ def _detail(
                 changed_at=at,
                 reason=reason,
             )
-            for old, new, actor, at, reason in history_rows
+            for old, new, actor, at, reason in status_history_rows
         ],
-        responsible_branch=responsible_branch,
         associated_victims=associated_victims,
         victim_association_history=victim_association_history,
         associated_entities=associated_entities,
