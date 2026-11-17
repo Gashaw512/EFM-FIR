@@ -92,17 +92,20 @@ function clean(f: Filters) {
   return result;
 }
 
-function Kpi({ label, value, tone }: { label: string; value: string; tone?: "accent" }) {
+function Kpi({ label, value, tone, to }: { label: string; value: string; tone?: "accent"; to?: string }) {
+  const content = <>
+    <div className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</div>
+    <div className="mt-2 text-2xl font-semibold text-ink-strong">{value}</div>
+    {to && <div className="mt-2 text-xs font-medium text-brand">View matching incidents</div>}
+  </>;
   return (
-    <div className={`rounded-lg border border-line bg-white p-4 ${tone === "accent" ? "border-l-4 border-l-brand-accent" : ""}`}>
-      <div className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</div>
-      <div className="mt-2 text-2xl font-semibold text-ink-strong">{value}</div>
-    </div>
+    to ? <Link to={to} className={`block rounded-lg border border-line bg-white p-4 hover:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${tone === "accent" ? "border-l-4 border-l-brand-accent" : ""}`}>{content}</Link>
+      : <div className={`rounded-lg border border-line bg-white p-4 ${tone === "accent" ? "border-l-4 border-l-brand-accent" : ""}`}>{content}</div>
   );
 }
 
-function CompactMetric({ label, value }: { label: string; value: string }) {
-  return <div><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 text-lg font-semibold text-ink-strong">{value}</dd></div>;
+function CompactMetric({ label, value, to }: { label: string; value: string; to?: string }) {
+  return <div><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 text-lg font-semibold text-ink-strong">{to ? <Link className="underline decoration-transparent underline-offset-2 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand" to={to}>{value}<span className="sr-only">, view matching incidents</span></Link> : value}</dd></div>;
 }
 
 export default function Dashboard() {
@@ -149,6 +152,23 @@ export default function Dashboard() {
   const s = summary.data;
   const loadError = summary.error ?? charts.error ?? recent.error ?? workQueues.error;
   const activeFilterCount = Object.values(applied).filter(Boolean).length;
+  const incidentRegistryLink = (statusName?: string) => {
+    const statusId = statusName ? statuses.data?.find((item) => item.name === statusName)?.id : undefined;
+    if (statusName && !statusId) return undefined;
+    const params = new URLSearchParams();
+    if (applied.start_date) params.set("date_from", applied.start_date);
+    if (applied.end_date) params.set("date_to", applied.end_date);
+    if (applied.fraud_type_id) params.set("category_id", applied.fraud_type_id);
+    if (applied.subtype_id) params.set("type_id", applied.subtype_id);
+    if (statusId) params.set("status_id", statusId);
+    else if (applied.status_id) params.set("status_id", applied.status_id);
+    if (applied.channel) params.set("channel", applied.channel);
+    if (applied.severity) params.set("severity", applied.severity);
+    if (applied.branch_id === "__unassigned") params.set("branch_unassigned", "true");
+    else if (applied.branch_id) params.set("branch_id", applied.branch_id);
+    const query = params.toString();
+    return query ? `/incidents?${query}` : "/incidents";
+  };
 
   return (
     <div>
@@ -228,8 +248,8 @@ export default function Dashboard() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi label="Registered incidents" value={s.total_incidents.toLocaleString()} tone="accent" />
-            <Kpi label="Submitted incidents" value={s.submitted_incidents.toLocaleString()} />
+            <Kpi label="Registered incidents" value={s.total_incidents.toLocaleString()} tone="accent" to={incidentRegistryLink()} />
+            <Kpi label="Submitted incidents" value={s.submitted_incidents.toLocaleString()} to={incidentRegistryLink("Submitted")} />
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
             <Kpi label="Affected branches" value={s.affected_branches.toLocaleString()} />
           </div>
@@ -239,14 +259,14 @@ export default function Dashboard() {
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Status and follow-up counts</summary>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line p-4 sm:grid-cols-4">
               <CompactMetric label="New / submitted" value={s.new_incidents.toLocaleString()} />
-              <CompactMetric label="Under review" value={s.under_review_incidents.toLocaleString()} />
-              <CompactMetric label="Pending approval" value={s.pending_approval_incidents.toLocaleString()} />
-              <CompactMetric label="Closed" value={s.closed_incidents.toLocaleString()} />
-              <CompactMetric label="Rejected" value={s.rejected_incidents.toLocaleString()} />
+              <CompactMetric label="Under review" value={s.under_review_incidents.toLocaleString()} to={incidentRegistryLink("Under Review")} />
+              <CompactMetric label="Pending approval" value={s.pending_approval_incidents.toLocaleString()} to={incidentRegistryLink("Pending Approval")} />
+              <CompactMetric label="Closed" value={s.closed_incidents.toLocaleString()} to={incidentRegistryLink("Closed")} />
+              <CompactMetric label="Rejected" value={s.rejected_incidents.toLocaleString()} to={incidentRegistryLink("Rejected")} />
               <CompactMetric label="Awaiting review" value={s.awaiting_review_incidents.toLocaleString()} />
               <CompactMetric label="Linked victims" value={s.total_linked_victims.toLocaleString()} />
               <CompactMetric label="High / Critical" value={s.high_critical_incidents.toLocaleString()} />
-              <CompactMetric label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} />
+              <CompactMetric label="Under investigation" value={s.under_investigation_incidents.toLocaleString()} to={incidentRegistryLink("Under Investigation")} />
               <CompactMetric label="Open incidents" value={s.open_incidents.toLocaleString()} />
             </dl>
           </details>

@@ -47,6 +47,12 @@ Business decisions required before the dependent scenarios can pass: `BUSINESS_D
 | P5.3-REF-01 | Deactivate and rename a reference used by a historical incident; register using active references | Existing incident retains its foreign-key relationship and historical ID; inactive value is excluded from new registration but remains displayed in history; type code uniqueness remains enforced | Source behavior inspected; API/database scenario not executed | NOT RUN |
 | P5.3-RBAC-01 | Attempt submit, review, export and sensitive profile access using officer, supervisor, manager, administrator and read-only users | Backend permission denial applies to direct requests; export data and profile fields remain scoped; no permissions are expanded | Existing API permissions inspected; full endpoint matrix not run in this increment | NOT RUN |
 
+### Dashboard drill-down
+
+| ID | Scenario | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| P5.4-DASH-01 | Apply dashboard filters, then open Registered, Submitted, Under Review, Pending Approval, Closed, Rejected, or Under Investigation counts | Incident Registry opens with the corresponding status and the dashboard's date/category/type/channel/severity/branch filters preselected and applied | URL handoff implemented; Python compile, TypeScript and production build passed; browser/data behavior not run | NOT RUN |
+
 ### Phase 5.2 workflow refinements
 
 Verification note: Python compilation, TypeScript checking, and the production build passed. Backend tests and browser tests were not run. `TEST_DATABASE_URL` is unset; no database was accessed. The frontend has no automated test script.

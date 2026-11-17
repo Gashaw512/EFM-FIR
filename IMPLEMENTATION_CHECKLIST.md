@@ -82,6 +82,12 @@ This checklist tracks source-verified improvements for the existing incident-cen
 - [x] Inspect export, dashboard, profile navigation, and reference query paths; record validation boundaries in Phase Status/UAT.
 - [ ] Run lifecycle, report, dashboard, reference, and RBAC API workflows against a verified isolated PostgreSQL target.
 - [ ] Complete named-role browser walkthrough and reconcile dashboards/exports to the synthetic UAT dataset.
+
+## Phase I — Management dashboard drill-down
+
+- [x] Link registered incident and individual status metrics to the existing Incident Registry.
+- [x] Carry active dashboard filters into the registry URL and initialize registry controls from those parameters.
+- [ ] Verify in browser that displayed counts and resulting records reconcile for each status and filter combination.
 - [x] Prepare synthetic officer/supervisor/manager/administrator/read-only UAT scenarios without inserting test data into any database.
 - [x] Prepare concise decision requests for occurrence dates, victim-name search, entity/indicator unlinking, record ownership/reviewer authority, and legacy import rules.
 - [x] Record source-inspected business workflow and usability gaps by existing module in `PHASE_5_BUSINESS_REVIEW.md`.

@@ -130,3 +130,9 @@ No permission grants were expanded and no schema changes were made.
 - Source review confirmed dashboard filters are applied in the shared database query builder; financial and monthly trends group by currency; report filters map detection-date, type/subtype, status, channel, severity, branch and currency; history exports require report/export plus relevant module read permissions and mask/omit sensitive fields. These are code-path observations, **not executed report or dashboard reconciliation**.
 - Profile/incident links are present in both directions where current response models expose associations. No browser walkthrough was performed.
 - Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules). Backend pytest was not run because `TEST_DATABASE_URL` is unset; no database was accessed. Browser UAT and actual dashboard/report reconciliation were not run. See Phase 5.3 cases in `UAT_TEST_PLAN.md`.
+
+## Dashboard drill-down refinement (2026-11-17)
+
+- Registered, submitted, under-review, pending-approval, closed, rejected, and under-investigation dashboard counts now link to the existing Incident Registry. Dashboard date, category/type, channel, severity, branch (including unassigned), and status filters are carried to the registry and initialized in its controls.
+- No new endpoint, permission, schema, migration, or data change was introduced. Browser and database reconciliation remain pending.
+- Verification: `python -m compileall -q app tests` passed; `npx tsc -b` passed; `npm run build` passed (Vite transformed 2,310 modules); `git diff --check` passed with line-ending notices. Backend tests and browser UAT were not run. `TEST_DATABASE_URL` is unset, and no database was accessed.
