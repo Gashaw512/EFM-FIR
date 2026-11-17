@@ -31,6 +31,20 @@ def test_empty_database_returns_zeros_and_empty_lists(client, actors):
     assert r["items"] == [] and r["total"] == 0
 
 
+def test_charts_handle_incident_without_financial_impact(client, actors, db):
+    incident = add_incident(db, actors["users"]["officer"], ref="NO-FINANCIAL-ROW", when=date(2026, 7, 3),
+                            fraud_type="Card Linkage Change", status="Submitted")
+    db.delete(db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id)))
+    db.commit()
+
+    response = client.get("/api/dashboard/charts", headers=actors["headers"]["manager"])
+    assert response.status_code == 200
+    data = response.json()
+    assert data["monthly"] == [{"label": "2026-07", "count": 1}]
+    assert data["monthly_financial_loss_by_currency"] == []
+    assert data["monthly_recovery_by_currency"] == []
+
+
 def test_summary_calculations(client, actors, db):
     _seed(db, actors["users"]["officer"])
     s = client.get("/api/dashboard/summary", headers=actors["headers"]["manager"]).json()
@@ -88,6 +102,71 @@ def test_dashboard_keeps_financial_totals_separate_by_currency(client, actors, d
         {"month": "2026-04", "currency": "ETB", "amount_recovered": "25.00"},
         {"month": "2026-04", "currency": "USD", "amount_recovered": "10.00"},
     ]
+    assert charts.json()["monthly_financial_loss_by_currency"] == [
+        {"month": "2026-04", "currency": "ETB", "financial_loss": "100.00"},
+        {"month": "2026-04", "currency": "USD", "financial_loss": "50.00"},
+    ]
+
+
+def test_monthly_financial_charts_group_by_month_and_currency(client, actors, db):
+    user = actors["users"]["officer"]
+    jan_etb = add_incident(db, user, ref="MONTH-ETB-1", when=date(2026, 1, 12), fraud_type="Card Linkage Change", status="Submitted",
+                           exposure="130", loss="100.10", recovered="20.05")
+    jan_usd = add_incident(db, user, ref="MONTH-USD-1", when=date(2026, 1, 20), fraud_type="Card Linkage Change", status="Submitted",
+                           exposure="90", loss="70.25", recovered="10.00")
+    feb_etb = add_incident(db, user, ref="MONTH-ETB-2", when=date(2026, 2, 2), fraud_type="Social Engineering Fraud", status="Under Review",
+                           exposure="80", loss="50.00", recovered="5.00")
+    for incident, currency in ((jan_usd, "USD"),):
+        db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id)).currency = currency
+    db.commit()
+
+    response = client.get("/api/dashboard/charts", headers=actors["headers"]["manager"])
+    assert response.status_code == 200
+    charts = response.json()
+    assert charts["monthly_financial_loss_by_currency"] == [
+        {"month": "2026-01", "currency": "ETB", "financial_loss": "100.10"},
+        {"month": "2026-01", "currency": "USD", "financial_loss": "70.25"},
+        {"month": "2026-02", "currency": "ETB", "financial_loss": "50.00"},
+    ]
+    assert charts["monthly_recovery_by_currency"] == [
+        {"month": "2026-01", "currency": "ETB", "amount_recovered": "20.05"},
+        {"month": "2026-01", "currency": "USD", "amount_recovered": "10.00"},
+        {"month": "2026-02", "currency": "ETB", "amount_recovered": "5.00"},
+    ]
+
+
+def test_dashboard_filters_are_shared_by_summary_charts_queues_and_recent(client, actors, db):
+    from app.models import Branch
+
+    user = actors["users"]["officer"]
+    matching = add_incident(db, user, ref="FILTER-MATCH", when=date(2026, 6, 10), fraud_type="Card Linkage Change", status="Submitted",
+                            exposure="10", loss="8", recovered="2", severity="High")
+    excluded = add_incident(db, user, ref="FILTER-OTHER", when=date(2026, 6, 11), fraud_type="Card Linkage Change", status="Submitted",
+                            exposure="20", loss="18", recovered="2", severity="Low")
+    matching.fraud_channel = "Synthetic Web Channel"
+    excluded.fraud_channel = "Other Channel"
+    branch = Branch(name="Synthetic Filter Branch", code="SYN-FILTER-BR")
+    db.add(branch)
+    db.flush()
+    matching.branch_id = branch.id
+    db.commit()
+    fraud_type_id = db.scalar(select(FraudType.id).where(FraudType.name == "Card Linkage Change"))
+    status_id = db.scalar(select(IncidentStatus.id).where(IncidentStatus.name == "Submitted"))
+    params = {"start_date": "2026-06-01", "end_date": "2026-06-30", "fraud_type_id": str(fraud_type_id),
+              "status_id": str(status_id), "channel": "Synthetic Web Channel", "severity": "High", "branch_id": str(branch.id)}
+    headers = actors["headers"]["manager"]
+
+    summary_response = client.get("/api/dashboard/summary", params=params, headers=headers)
+    charts_response = client.get("/api/dashboard/charts", params=params, headers=headers)
+    recent_response = client.get("/api/dashboard/recent-incidents", params=params, headers=headers)
+    queues_response = client.get("/api/dashboard/work-queues", params=params, headers=headers)
+    assert [summary_response.status_code, charts_response.status_code, recent_response.status_code, queues_response.status_code] == [200, 200, 200, 200]
+    assert summary_response.json()["total_incidents"] == 1
+    assert charts_response.json()["monthly"] == [{"label": "2026-06", "count": 1}]
+    assert charts_response.json()["by_branch"] == [{"label": "Synthetic Filter Branch", "count": 1}]
+    assert recent_response.json()["total"] == 1 and recent_response.json()["items"][0]["incident_ref"] == "FILTER-MATCH"
+    assert [item["incident_ref"] for item in queues_response.json()["high_critical"]] == ["FILTER-MATCH"]
+    assert queues_response.json()["awaiting_review"][0]["incident_ref"] == "FILTER-MATCH"
 
 
 def test_chart_data(client, actors, db):

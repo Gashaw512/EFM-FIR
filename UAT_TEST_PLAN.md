@@ -130,6 +130,8 @@ The UAT seed uses exact fraud type labels requested for demonstration, approved 
 | DASH-REC-01 | Review recovery trend and export with multiple currencies | Monthly recovery is grouped by month and currency; no cross-currency total is shown; report filters match dashboard filters | API/UI/report implementation and synthetic API assertions added; backend tests not run in this increment | NOT RUN |
 | LINK-POLICY-01 | Remove and later review an incorrect entity or indicator association | Only approved roles may remove; profile remains; removal reason, actor, time, and inactive association remain auditable | Recommendation documented; implementation deferred pending EFM management approval | PENDING BUSINESS DECISION |
 
+| DASH-CHART-01 | Request dashboard charts with multiple months and currencies, then filter all dashboard sections and drill down from chart points | Monthly loss and recovery match source records per month/currency; dashboard sections share filters; selected chart dimension opens matching Incident Registry filters; unassigned branch remains represented | Regression cases added. Not executed: no verified isolated `TEST_DATABASE_URL`; browser walkthrough not run. | NOT RUN |
+
 ## UAT execution sign-off
 
 Before management or business UAT, use named UAT accounts with least-privilege roles, confirm the target database name/revision in the change record, and complete UI-01/UI-02/UAT-01. Record tester, date, browser, test account role, result, and defect reference in the table above. Do not use live customer identifiers or copy synthetic profiles into the operational database.

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -110,6 +110,7 @@ function CompactMetric({ label, value, to }: { label: string; value: string; to?
 
 export default function Dashboard() {
   const { can } = useAuth();
+  const navigate = useNavigate();
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const [page, setPage] = useState(1);
@@ -129,7 +130,6 @@ export default function Dashboard() {
   const recent = useQuery({
     queryKey: ["dash-recent", applied, page],
     queryFn: async () => (await api.get<RecentPage>("/dashboard/recent-incidents", { params: { ...params, page, page_size: PAGE_SIZE } })).data,
-    placeholderData: (prev) => prev,
   });
   const workQueues = useQuery({
     queryKey: ["dash-work-queues", applied],
@@ -152,7 +152,7 @@ export default function Dashboard() {
   const s = summary.data;
   const loadError = summary.error ?? charts.error ?? recent.error ?? workQueues.error;
   const activeFilterCount = Object.values(applied).filter(Boolean).length;
-  const incidentRegistryLink = (statusName?: string) => {
+  const incidentRegistryLink = (statusName?: string, extra: Record<string, string> = {}) => {
     const statusId = statusName ? statuses.data?.find((item) => item.name === statusName)?.id : undefined;
     if (statusName && !statusId) return undefined;
     const params = new URLSearchParams();
@@ -166,8 +166,36 @@ export default function Dashboard() {
     if (applied.severity) params.set("severity", applied.severity);
     if (applied.branch_id === "__unassigned") params.set("branch_unassigned", "true");
     else if (applied.branch_id) params.set("branch_id", applied.branch_id);
+    Object.entries(extra).forEach(([key, value]) => params.set(key, value));
     const query = params.toString();
     return query ? `/incidents?${query}` : "/incidents";
+  };
+  const openIncidentRegistry = (statusName?: string, extra: Record<string, string> = {}) => {
+    const target = incidentRegistryLink(statusName, extra);
+    if (target) navigate(target);
+  };
+  const drillDown = (dimension: "month" | "category" | "severity" | "status" | "channel" | "branch", label: string) => {
+    if (dimension === "month" && /^\d{4}-\d{2}$/.test(label)) {
+      const [year, month] = label.split("-").map(Number);
+      const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      openIncidentRegistry(undefined, { date_from: `${label}-01`, date_to: `${label}-${String(lastDay).padStart(2, "0")}` });
+    } else if (dimension === "category") {
+      const reference = types.data?.find((item) => item.name === label);
+      if (reference) openIncidentRegistry(undefined, { category_id: reference.id });
+    } else if (dimension === "severity") {
+      openIncidentRegistry(undefined, { severity: label });
+    } else if (dimension === "status") {
+      const reference = statuses.data?.find((item) => item.name === label);
+      if (reference) openIncidentRegistry(undefined, { status_id: reference.id });
+    } else if (dimension === "channel") {
+      if (label !== "Not specified") openIncidentRegistry(undefined, { channel: label });
+    } else if (dimension === "branch") {
+      if (label === "Not specified") openIncidentRegistry(undefined, { branch_unassigned: "true" });
+      else {
+        const reference = branches.data?.find((item) => item.name === label);
+        if (reference) openIncidentRegistry(undefined, { branch_id: reference.id });
+      }
+    }
   };
 
   return (
@@ -289,18 +317,18 @@ export default function Dashboard() {
           </section>
 
           <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="mt-5 grid gap-4 lg:grid-cols-2">
-            <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} />
-            <CountChart title="Incidents by fraud category" data={charts.data?.by_fraud_type ?? []} vertical />
-            <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} />
+            <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} onPointClick={(label) => drillDown("month", label)} />
+            <CountChart title="Incidents by fraud category" data={charts.data?.by_fraud_type ?? []} vertical onPointClick={(label) => drillDown("category", label)} />
+            <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} onPointClick={(label) => drillDown("severity", label)} />
           </div></Suspense>
           <details className="mt-4 rounded-lg border border-line bg-white">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Additional breakdowns and trends</summary>
             <div className="space-y-5 border-t border-line p-4">
               <Suspense fallback={<LoadingState label="Loading dashboard charts" />}><div className="grid gap-4 lg:grid-cols-2">
                 <CountChart title="Incidents by fraud type" data={charts.data?.by_fraud_subtype ?? []} vertical />
-                <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} />
-                <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical />
-                <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical />
+                <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} onPointClick={(label) => drillDown("status", label)} />
+                <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical onPointClick={(label) => drillDown("channel", label)} />
+                <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical onPointClick={(label) => drillDown("branch", label)} />
                 <CountChart title="Incidents by source" data={charts.data?.by_source ?? []} vertical />
               </div></Suspense>
               <section className="overflow-hidden rounded-lg border border-line bg-white">
@@ -332,7 +360,7 @@ export default function Dashboard() {
 
           <section className="mt-6 rounded-lg border border-line bg-white">
             <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">Recent incidents</h2>
-            {recent.data && recent.data.items.length === 0 ? (
+            {recent.isLoading ? <LoadingState label="Loading matching incidents" /> : recent.data && recent.data.items.length === 0 ? (
               <EmptyState title="No incidents found" description="No incidents match the current filters, or none have been registered yet." />
             ) : (
               <div className="overflow-x-auto">

@@ -146,8 +146,12 @@ def charts(db: Session, **filters) -> DashboardCharts:
         .group_by(branch_label).order_by(func.count(Incident.id).desc(), branch_label), conds
     )).all()
     month_fin = db.execute(_apply(
-        select(month, FinancialImpact.currency, func.sum(FinancialImpact.actual_loss),
-               func.sum(FinancialImpact.recovered_amount))
+        select(
+            month,
+            FinancialImpact.currency,
+            func.coalesce(func.sum(FinancialImpact.actual_loss), 0),
+            func.coalesce(func.sum(FinancialImpact.recovered_amount), 0),
+        )
         .select_from(Incident).join(FinancialImpact, FinancialImpact.incident_id == Incident.id)
         .group_by(month, FinancialImpact.currency).order_by(month, FinancialImpact.currency), conds
     )).all()
@@ -162,8 +166,14 @@ def charts(db: Session, **filters) -> DashboardCharts:
         by_source=pts(by_source),
         by_channel=pts(by_channel),
         by_branch=pts(by_branch),
-        monthly_financial_loss_by_currency=[MonthlyFinancialPoint(month=m, currency=c, financial_loss=format(v or 0, ".2f")) for m, c, v in month_fin],
-        monthly_recovery_by_currency=[MonthlyRecoveryPoint(month=m, currency=c, amount_recovered=format(recovered or 0, ".2f")) for m, c, _loss, recovered in month_fin],
+        monthly_financial_loss_by_currency=[
+            MonthlyFinancialPoint(month=month_name, currency=currency, financial_loss=format(loss or 0, ".2f"))
+            for month_name, currency, loss, _recovered in month_fin
+        ],
+        monthly_recovery_by_currency=[
+            MonthlyRecoveryPoint(month=month_name, currency=currency, amount_recovered=format(recovered or 0, ".2f"))
+            for month_name, currency, _loss, recovered in month_fin
+        ],
     )
 
 

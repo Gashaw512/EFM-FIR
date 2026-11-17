@@ -120,3 +120,11 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - Backend integration tests and browser UAT were not run. This phase explicitly prohibited database access; no operational or test database was connected.
 - No schema, migration, permission, or application-data change was made in this phase.
 - See `UAT_TEST_PLAN.md` and `DEPLOYMENT_READINESS.md` for pending verification and production blockers.
+
+## Dashboard reliability follow-up (2026-11-17)
+
+- [x] Align monthly financial SQL projection with response mapping; keep month and currency grouping intact.
+- [x] Add regression cases for multi-currency/month loss and recovery, shared API filters, and branch distribution including unassigned records.
+- [x] Add supported chart drill-downs and prevent stale recent-incident rows during filter refresh.
+- [ ] Run backend tests and API requests against the isolated `TEST_DATABASE_URL`; it is not configured in this environment.
+- [ ] Complete browser walkthrough of chart drill-down filter initialization.
