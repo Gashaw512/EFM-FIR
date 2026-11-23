@@ -27,6 +27,23 @@ The current Phase 4 code increment adds a report generation timestamp to CSV res
 
 Business decisions still open: occurrence date semantics, victim-name search, entity/indicator unlink authority and history, reviewer/owner boundaries, and legacy import mapping. See `IMPLEMENTATION_CHECKLIST.md` and `DATE_MODEL_RECOMMENDATION.md`.
 
+## Victim information access and role acceptance
+
+| Scenario | Expected result | Current source/test status |
+|---|---|---|
+| Officer creates a synthetic victim | Creation is allowed; sensitive fields remain masked under current grants; no plaintext storage | Existing test asserts masked response and encrypted storage; database test not run in this increment |
+| Officer exact-searches by approved identifier | Exact HMAC search only; response remains masked; no raw search input in audit | Existing test covers exact search; new per-result audit assertion added, not run |
+| Officer requests a known victim UUID | Current policy permits masked profile through `victim.search`; must not reveal PII. Target object-scope behavior awaits approval | New masked-profile assertion added; test not run |
+| Manager opens victim profile or incident association | Masked identifiers; no sensitive reveal under current role template | Existing tests cover incident association masking; new detail assertion added, not run |
+| Supervisor opens victim profile and linked incident detail | Full sensitive data under current `victim.sensitive.view`; each viewed victim has an audit reference without raw values | Existing tests cover reveal; incident-detail audit assertion added, not run |
+| Read-Only or System Administrator calls victim profile API directly | 403 under current grants | Existing admin-denial test; new read-only denial assertion added, not run |
+| Manager/Officer attempts sensitive reveal or victim mutation outside grants | 403; UI hiding is not relied on | Permission catalog and route dependencies inspected; comprehensive API matrix not run |
+| User with a guessed/out-of-scope victim ID or incident ID | Target policy should deny or mask according to approved resource scope; current APIs are not creator/assignee/branch scoped | Not implemented pending management/IAM scope decision; not run |
+| Sensitive directory listing/search/detail | Audit identifies actor and victim reference; audit must not contain names, account values, phone, or raw query | Record-level audit events added for sensitive list/search and incident-detail reveal; test assertions added, not run |
+| Admin requests emergency reveal; auditor requests unmasking | Denied unless a separately approved, bounded, audited process is implemented | No break-glass or auditor role exists; policy approval pending |
+
+**Execution status:** PostgreSQL-backed tests were not run because the isolated test database has not been re-verified as reachable and safe in this turn. No configured application database was accessed. See current phase status for checks actually executed.
+
 ## Phase 5 business acceptance scenarios — synthetic data only
 
 These scenarios are prepared for named UAT accounts and an approved isolated UAT environment. Actual results are **not run** until executed by EFM users; never seed or alter the configured operational database. Use clearly synthetic names, account/phone values, branches, incidents, and cross-links.

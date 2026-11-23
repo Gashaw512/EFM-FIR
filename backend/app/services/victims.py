@@ -138,6 +138,12 @@ def list_victims(db: Session, *, search: str | None, page: int, page_size: int, 
     if sensitive and actor_id:
         record_audit(db, user_id=actor_id, action="VICTIM_SENSITIVE_LISTED", record_type="victim_list",
                      details=f"page={page}; page_size={page_size}; returned={len(rows)}")
+        for victim in rows:
+            record_audit(
+                db, user_id=actor_id, action="VICTIM_SENSITIVE_VIEWED",
+                record_type="victim", record_ref=victim.victim_ref,
+                details="Sensitive victim fields returned in directory listing",
+            )
         db.commit()
     return VictimPage(items=[_item(db, row, sensitive=sensitive) for row in rows], total=count, page=page, page_size=page_size)
 
@@ -149,6 +155,13 @@ def search_victims(db: Session, value: str, *, sensitive: bool, actor_id: uuid.U
     count = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Victim.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     record_audit(db, user_id=actor_id, action="VICTIM_SEARCHED", record_type="victim_search", details="Protected exact-match search")
+    if sensitive:
+        for victim in rows:
+            record_audit(
+                db, user_id=actor_id, action="VICTIM_SENSITIVE_SEARCH_RESULT_VIEWED",
+                record_type="victim", record_ref=victim.victim_ref,
+                details=f"Protected exact-match search result; page={page}",
+            )
     db.commit()
     return VictimPage(items=[_item(db, row, sensitive=sensitive) for row in rows], total=count, page=page, page_size=page_size)
 

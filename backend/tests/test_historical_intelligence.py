@@ -245,6 +245,13 @@ def test_victim_encryption_duplicate_search_and_incident_finances(client, actors
     exact = client.post("/api/victims/search", headers=actors["headers"]["supervisor"], json={"value": "SYN-UAT-CUST-101"})
     assert exact.status_code == 200, exact.text
     assert exact.json()["items"][0]["full_name"] == "UAT Synthetic Victim 101"
+    sensitive_search_audit = db.scalar(select(AuditLog).where(
+        AuditLog.action == "VICTIM_SENSITIVE_SEARCH_RESULT_VIEWED",
+        AuditLog.record_ref == victim["victim_ref"],
+    ))
+    assert sensitive_search_audit is not None
+    assert "SYN-UAT-CUST-101" not in str(sensitive_search_audit.new_value)
+    assert "SYN-UAT-CUST-101" not in (sensitive_search_audit.details or "")
     assert {row["currency"] for row in exact.json()["items"][0]["links"]} == {"ETB", "USD"}
     assert Decimal(exact.json()["items"][0]["links"][0]["net_loss"]) in {Decimal("800.00"), Decimal("450.00")}
 
@@ -254,6 +261,14 @@ def test_victim_encryption_duplicate_search_and_incident_finances(client, actors
     assert changed.status_code == 200, changed.text
     assert changed.json()["full_name"].endswith("Corrected")
     assert client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["admin"]).status_code == 403
+
+    # Manager and officer profile responses remain masked; full details require the
+    # explicit sensitive-view permission regardless of navigation path.
+    officer_profile = client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["officer"])
+    manager_profile = client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["manager"])
+    assert officer_profile.status_code == manager_profile.status_code == 200
+    assert officer_profile.json()["full_name"] == manager_profile.json()["full_name"] == "[restricted]"
+    assert client.get(f"/api/victims/{victim['id']}", headers=actors["headers"]["readonly"]).status_code == 403
 
 
 def test_incident_victim_workflow_is_optional_audited_and_permission_scoped(client, actors, db):
@@ -288,6 +303,12 @@ def test_incident_victim_workflow_is_optional_audited_and_permission_scoped(clie
     assert supervisor_detail.status_code == 200
     assert supervisor_detail.json()["associated_victims"][0]["full_name"] == "Synthetic Incident Victim 301"
     assert supervisor_detail.json()["victim_association_history"][0]["action"] == "Linked"
+    victim_view_audit = db.scalar(select(AuditLog).where(
+        AuditLog.action == "VICTIM_SENSITIVE_VIEWED", AuditLog.record_ref == victim["victim_ref"],
+        AuditLog.details == f"Sensitive victim fields viewed through incident {incident.incident_ref}",
+    ))
+    assert victim_view_audit is not None
+    assert "Synthetic Incident Victim 301" not in str(victim_view_audit.new_value)
 
     # A manager has masked victim viewing; administrator has no victim access; officer cannot unlink.
     manager_detail = client.get(f"/api/incidents/{incident.id}", headers=actors["headers"]["manager"])

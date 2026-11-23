@@ -2,6 +2,34 @@
 
 **Status:** proposed target; requires EFM management, IAM, Information Security, Records Management and (for audit access) Internal Audit approval. Not active configuration.
 
+## Victim-information access target (proposal; not active)
+
+The current permissions explain why Manager and Officer screens mask the customer's name, account reference and telephone: neither role has `victim.sensitive.view`. Only Supervisor currently has that permission. Do not change grants until the approval record in `BUSINESS_DECISIONS_FOR_ACCEPTANCE.md` is completed.
+
+| Role | Proposed default victim access | Scope/control proposal |
+|---|---|---|
+| System Administrator | No victim directory or PII | Retain technical/user/reference duties; no implicit sensitive-data override |
+| EFM Officer | Create and exact HMAC search; masked by default | Consider full details only for a victim the officer created or linked to an incident the officer registered/is assigned to, with current authorization and audited purpose. No division-wide reveal |
+| EFM Supervisor | Operational profile read/review; sensitive reveal only as required | Scope to approved supervisory responsibility (assigned incidents/team/branch); audit each revealed profile; prohibit reviewing own sensitive changes where policy requires independent review |
+| EFM Manager | Masked management view by default | Full details only for approved escalation/exception, with purpose, reason, time limit and audit; whether manager can grant/approve this access is unresolved |
+| Read-Only EFM User | No access today; if approved, masked read-only summaries | Identify the audience and business need before granting even masked profile access; no search, mutation, export, or reveal by default |
+| Independent Auditor/Compliance (optional) | No current account/role; if approved, read-only masked evidence | Internal Audit defines case scope; no operational edit/review; sensitive fields only if specifically approved and independently audited |
+
+Use a centralized backend policy: explicit action permission **and** resource scope **and** field-level permission. A role grant alone must not authorize all victim records. Candidate scope attributes are creator, linked incident registrar/assignee and branch, but user branch membership is not modeled. Exact protected search must remain HMAC-backed and should return only records the caller may access; a known UUID must not bypass scope. Do not add arbitrary emergency reveal until approval defines approver, reason, duration, alerting and after-the-fact review. Do not use browser-only masking.
+
+The current backend change adds per-victim audit references when sensitive search/list results or incident-associated victim details are revealed. This is an accountability improvement, not a scope control or tamper-proof audit guarantee. It stores no raw search value or decrypted field in audit payloads.
+
+### Decisions required before a victim-policy implementation
+
+1. Should Officers see full PII for their own created victim profile, for victims linked to their incidents, for assigned incidents, or only after Supervisor authorization?
+2. What defines Supervisor scope: branch, team, assigned incident, division-wide operational responsibility, or a combination? Who assigns users to branches/teams?
+3. Does Manager need full PII for escalations? If yes, who authorizes it, what reason/duration is required, and who reviews access?
+4. Should Read-Only users see masked victim profiles at all, and who is that role for?
+5. Should sensitive name search be supported? Current search is exact identifier-only; no name search exists.
+6. Does Internal Audit require direct application access, and may it ever see unmasked fields?
+7. Which reads must be audited: exact search attempts, result rows, profile views, incident-detail associations, list views, exports, and denied requests? Define retention/monitoring owner.
+8. Are multiple-role combinations allowed, and can any combination bypass the above scopes?
+
 ## Design objectives
 
 - Roles describe job duties; permissions authorize specific actions; backend policy decides every request.

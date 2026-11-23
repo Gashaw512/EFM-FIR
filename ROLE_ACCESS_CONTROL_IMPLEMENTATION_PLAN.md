@@ -1,6 +1,14 @@
 # EFM-FIR Role and Access Control Implementation Plan
 
-**Status:** proposed sequence only. Authorization changes are paused pending the approvals listed below. No code, database, role assignment or permission template was changed as part of the assessment.
+**Status:** authorization changes remain paused pending approval. This increment adds only sensitive-access audit events and regression assertions; no database, role assignment, permission template, or grant changed.
+
+## Victim access work item (source assessment and safe audit increment)
+
+- Current behavior is recorded in `ROLE_ACCESS_CONTROL_ASSESSMENT.md`; Manager and Officer PII masking is expected under today's templates. Do not add `victim.sensitive.view` to either role without the signed policy decision.
+- Implemented without a permission or schema change: sensitive exact-search results, sensitive directory rows, and victim details revealed through an incident now produce per-victim audit references. The audit context excludes searched values and decrypted data.
+- Added synthetic API regression assertions for role-based masking/denial and per-record sensitive-search/incident-detail audit.
+- Remaining implementation is gated: define owner/assignment/branch scope; centralize resource authorization across list, exact search, profile, edit, review, link/unlink, incident details, reports and exports; decide scoped reveal for each role; add allow/deny tests; only then adjust grants.
+- No database operation or migration is needed for the audit increment. Do not run the database-backed tests until `TEST_DATABASE_URL` is verified as an isolated disposable PostgreSQL database.
 
 ## Decisions required before changing permissions
 

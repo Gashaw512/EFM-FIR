@@ -262,6 +262,14 @@ def detail(
         record_audit(db, user_id=ctx.user.id, action="INCIDENT_INDICATORS_VIEWED", record_type="incident",
                      record_ref=result.incident_ref, details=f"revealed_indicators={len(result.associated_indicators)}")
         db.commit()
+    if VICTIM_SENSITIVE_VIEW in ctx.permissions and result.associated_victims:
+        for victim in result.associated_victims:
+            record_audit(
+                db, user_id=ctx.user.id, action="VICTIM_SENSITIVE_VIEWED",
+                record_type="victim", record_ref=victim.victim_ref,
+                details=f"Sensitive victim fields viewed through incident {result.incident_ref}",
+            )
+        db.commit()
     return result
 
 

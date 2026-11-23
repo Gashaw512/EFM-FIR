@@ -53,3 +53,13 @@
 ## Approval record
 
 Record decision owner, approver, date, approved option, conditions, and related change reference for each item. Until recorded, retain current behavior and mark dependent implementation/UAT as pending.
+
+## Decision 7 — Victim personal-information access and scope
+
+**Question:** Which named job functions may view a victim's full name, customer/account reference, telephone, email, address, contact reference and notes? Is access division-wide, linked-incident/creator/assignee scoped, branch scoped, or a combination?
+
+**Verified current behavior:** System Administrator and Read-Only have no victim permissions. Manager has masked `victim.view` and `victim.review`; Officer has `victim.search` and `victim.create`, with response fields masked; Supervisor has full `victim.sensitive.view` plus view/search/create/edit/review. Victim endpoints do not currently enforce creator, assigned incident, or branch scope. The profile endpoint accepts either `victim.view` or `victim.search`, so an Officer with a known ID may read a masked profile and its linked incident summaries. Existing UI masking reflects these backend results.
+
+**Recommendation:** keep Administrator denied; keep Manager masked by default; permit Officer reveal only if management approves a narrowly scoped operational need (such as a victim created by them or associated with an incident they may access); scope Supervisor reveal to an approved supervisory remit; keep Read-Only denied unless its audience and masked use are defined. Add an Auditor/Compliance role only with Internal Audit approval, read-only scope, and masked-by-default fields. Retain encryption and HMAC exact lookup. Require purpose/reason, record-level access auditing, and periodic review for any exceptional reveal.
+
+**Approval needed:** role-specific field list and audience; officer/supervisor resource scope; user-to-branch/team mapping; manager escalation authority and approval; read-only audience; Auditor access; exact-search and incident-detail audit policy; retention/monitoring owner; treatment of users with multiple roles. No sensitive-view grants or new roles were added. The code change adds per-record audit events only.

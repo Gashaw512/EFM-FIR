@@ -249,3 +249,32 @@ Role alone is insufficient for future high-risk data. Evaluate resource-level an
 
 Retain the five current role concepts provisionally. Define Officer as maker/registrar, Supervisor as operational reviewer, Manager as management/reporting oversight (with any final approval authority explicitly decided), System Administrator as technical/reference/user administration plus redacted oversight, and Read-Only as non-operational masked viewer. Add a separate Independent Auditor/Compliance role only after Internal Audit and the records owner approve its scope. Do not add an Analyst role on current evidence. Do not change the permission matrix until the decisions above are recorded.
 
+## Victim-information access: verified current state
+
+This is a source-code assessment; it did not inspect live user assignments or query an application database.
+
+| Role | Current victim permissions | What the role can currently do | Practical consequence |
+|---|---|---|---|
+| System Administrator | None | Cannot use victim list, search, profile, create, edit, or review APIs | Technical administration does not implicitly reveal customer PII; keep this boundary |
+| EFM Manager | `victim.view`, `victim.review` | Browse profiles with masked identifiers; review claim/notification status; cannot exact-search or reveal PII | `[restricted]` is expected with current grants |
+| EFM Supervisor | `victim.view`, `victim.sensitive.view`, `victim.search`, `victim.create`, `victim.edit`, `victim.review` | Browse, exact-search, reveal, create, edit/link/unlink, and review | Broad division-wide access; no incident/branch scope check currently narrows it |
+| EFM Officer | `victim.search`, `victim.create` | Create and exact-search; response fields remain masked; cannot browse or edit | May register a victim but cannot see the full name from the resulting profile under current grants |
+| Read-Only EFM User | None | No victim endpoint access | Stricter than masked read-only access; do not broaden without audience approval |
+
+Endpoint enforcement in `backend/app/api/victims.py`: list=`victim.view`; protected exact search=`victim.search`; create=`victim.create` (plus `incident.view` when linking at creation); detail accepts either `victim.view` or `victim.search`; update/unlink=`victim.edit`; review=`victim.review`; link=`victim.create` or `victim.edit`. `victim.sensitive.view` only controls field decryption. Backend checks are authoritative, but the profile endpoint's `victim.search` alternative means an Officer with a known UUID can read a masked profile and linked incident summaries. It does not reveal PII.
+
+The current schema stores victim creator and optional branch, and incidents store registrar, optional assigned officer, and branch. It does not define each user's branch membership, a consistent victim-to-incident authorization policy, or a purpose/exception grant. Victim APIs currently do not enforce creator, assignment, branch, or incident relationship scope. Current grants are therefore division-wide within each permission. Do not describe them as assigned-case controls. Manager review is similarly not resource-scoped.
+
+Victim PII is encrypted at rest and exact-match fields use HMAC lookup. The service masks values unless `victim.sensitive.view` is present. It audits sensitive profile reads, but list/search/incident-detail routes previously lacked victim-specific result-level audit events. This increment adds value-free `VICTIM_SENSITIVE_VIEWED` events for sensitive list results and victim records revealed through incident detail, and `VICTIM_SENSITIVE_SEARCH_RESULT_VIEWED` for exact-search results. Audit payloads contain record references/context, never the search value or decrypted fields. This does not make the audit store tamper-proof.
+
+### Role-specific business assessment
+
+- **System Administrator:** maintains accounts, approved references and system operation. It needs no customer name/account/phone for technical administration. Current denial is appropriate. Broadening access would turn technical privilege into customer-data access without operational need.
+- **EFM Manager:** provides division oversight, review accountability and management reporting. Masked profiles and status review are current; full PII may be needed for a documented escalation, but that need and scope are not approved. Keep masked pending approval.
+- **EFM Supervisor:** performs operational quality control and record coordination. Current full reveal and mutation permissions support that function, but global reveal/edit/review without ownership/assignment scope creates excessive-access and self-review risk. Target scoped access after policy approval; do not silently change grants now.
+- **EFM Officer:** registers incident facts and links victims. Exact HMAC search and create support this; inability to see the just-created victim's name obstructs correction and incident work. Scoped reveal for a victim created by the officer or linked to an incident they are authorized to handle is reasonable to consider, but registration alone does not justify global reveal.
+- **Read-Only EFM User:** serves a named non-operational audience. It currently has no victim access. If management wants historical review, start with masked incident-linked summaries; full data is not appropriate by default.
+- **Independent Auditor/Compliance:** no such role exists. It should not borrow Manager/Admin credentials. Introduce only if Internal Audit/Compliance approves direct access; default to read-only, masked, and scoped audit evidence.
+
+**Conclusion:** retain the five roles as the current baseline, but the victim model is not sufficiently scoped to claim need-to-know access. The immediate safe improvement is record-level access auditing. Grants of full victim fields to Officers or Managers, changes to current Supervisor reveal, and a new Auditor role require EFM, IAM, Information Security, Privacy/Records and (where applicable) Internal Audit approval.
+
