@@ -84,6 +84,10 @@ The implementation commits all complete/incomplete rows in one transaction and r
 - Commit requires a fingerprint returned by preview. The fingerprint binds the submitted file, mapping, currency override, validated row outcomes, and resolved reference IDs; a mismatch requires a new preview. Import revalidates again at commit. This prevents accidental stale or changed mappings from being committed without review.
 - This change uses the existing preview/import endpoints and introduces no schema migration or permission change.
 
+### Incomplete-import registry filter correction (2026-11-23)
+
+The incomplete-import filter's financial completeness predicate is an `EXISTS` against `financial_impacts`. The incident listing query also outer-joins that table for its response projection. SQLAlchemy's automatic correlation could remove the inner financial table from the subquery when composing the filtered row query. The service now explicitly correlates the `EXISTS` only to the incident row, retaining its own financial table source. No schema, stored values, import outcomes, permissions, or migration status changed. An API regression case combines incomplete filtering with status, sorting, pagination, and the ordinary status-filtered list. It remains unexecuted until the isolated PostgreSQL test service is available.
+
 ## Verification gate
 
 Next verification: apply migration 0006→0007 only on a verified isolated PostgreSQL database; prove existing values are preserved; run import tests for complete/incomplete/rejected/duplicate rows, status deferral and normal post-import editing; run full backend tests against that isolated database and browser UAT. In this increment, Python compilation, TypeScript check, and production build pass; database tests did not run because `localhost:54329` timed out. No configured application database was accessed and no migration was applied.

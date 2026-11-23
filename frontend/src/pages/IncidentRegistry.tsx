@@ -31,6 +31,9 @@ interface ImportResult { imported_count: number; complete_count: number; incompl
 interface MappingTemplate { name: string; fields: Record<string, string> }
 
 const mappingFingerprint = (mapping: Record<number, string>) => JSON.stringify(Object.entries(mapping).sort(([a], [b]) => Number(a) - Number(b)));
+const importOutcomeLabel = (outcome: string) => outcome === "incomplete"
+  ? "Accepted – Incomplete"
+  : outcome === "rejected" ? "Rejected – Requires Correction" : "Accepted";
 
 export default function IncidentRegistry() {
   const { can, user } = useAuth();
@@ -159,7 +162,7 @@ export default function IncidentRegistry() {
     };
     const lines = [
       ["Excel Row", "Incident Registry ID", "Outcome", "Missing Fields", "Reasons"],
-      ...rows.map((row) => [String(row.row), row.incident_id ?? "", row.outcome, row.missing_fields.join("; "), row.reasons.join("; ")]),
+      ...rows.map((row) => [String(row.row), row.incident_id ?? "", importOutcomeLabel(row.outcome), row.missing_fields.join("; "), row.reasons.join("; ")]),
     ];
     const csv = `\uFEFF${lines.map((line) => line.map(safeCell).join(",")).join("\r\n")}`;
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

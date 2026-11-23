@@ -220,3 +220,10 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Preserve imported provenance and the existing oversight redaction behavior.
 - [x] Add regression assertions for imported details, manually registered details, and manual records with missing optional values.
 - [ ] Run detail/import API regressions against the verified isolated PostgreSQL database; the test endpoint is currently unreachable.
+
+## Incomplete-import incident-list regression
+
+- [x] Inspect the list endpoint, list query, incident/financial models, audit import provenance, response schema, and registry filter controls.
+- [x] Fix the correlated financial-completeness subquery so it remains valid alongside the list projection's FinancialImpact join.
+- [x] Add API regression coverage combining incomplete-import filtering with status, sorting, pagination, and ordinary status-filtered listing.
+- [ ] Execute the API regression and full backend suite against a verified isolated PostgreSQL database; `localhost:54329` is currently unreachable.

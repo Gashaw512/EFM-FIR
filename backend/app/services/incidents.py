@@ -566,12 +566,15 @@ def list_incidents(
             AuditLog.action == "INCIDENT_IMPORTED", AuditLog.record_type == "incident",
             AuditLog.record_ref == Incident.incident_ref,
         ))
+        # The list projection already outer-joins FinancialImpact. Explicitly
+        # correlate only Incident so SQLAlchemy does not also remove the inner
+        # FinancialImpact FROM from this EXISTS when composing the row query.
         complete_financial = exists(select(FinancialImpact.id).where(
             FinancialImpact.incident_id == Incident.id,
             FinancialImpact.currency.is_not(None),
             FinancialImpact.actual_loss.is_not(None),
             FinancialImpact.recovered_amount.is_not(None),
-        ))
+        ).correlate(Incident))
         conds.extend((
             imported,
             or_(Incident.date_detected.is_(None), Incident.fraud_type_id.is_(None), Incident.status_id.is_(None),

@@ -129,6 +129,17 @@ class ImportAnalysis:
     source_column_mapping: list[dict[str, Any]]
 
 
+@dataclass(frozen=True)
+class FinancialAmounts:
+    """Normalized source amounts; absent or invalid cells remain None, never zero."""
+
+    financial_loss: Decimal | None
+    amount_recovered: Decimal | None
+    source_net_loss: Decimal | None
+    currency_code: str | None = None
+    errors: tuple[str, ...] = ()
+
+
 def _key(value: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
@@ -181,11 +192,29 @@ def _matrix(
     raise ImportFileError("Upload a .xlsx workbook or UTF-8 CSV file.")
 
 
-def _decimal(value: Any, label: str) -> Decimal:
+def _decimal_and_currency(value: Any, label: str) -> tuple[Decimal, str | None]:
     if value is None or str(value).strip() == "":
         raise ValueError(f"{label} is required")
+    raw = str(value).strip()
+    currency_tokens: list[str] = []
+    prefix = re.match(r"^([A-Za-z]{3})\s+(.+)$", raw)
+    if prefix:
+        currency_tokens.append(prefix.group(1).upper())
+        raw = prefix.group(2).strip()
+    suffix = re.match(r"^(.+?)\s+([A-Za-z]{3})$", raw)
+    if suffix:
+        currency_tokens.append(suffix.group(2).upper())
+        raw = suffix.group(1).strip()
+    if len(set(currency_tokens)) > 1:
+        raise ValueError(f"{label} contains conflicting currency codes")
+    if "," in raw:
+        # Accept conventional thousands grouping only; do not silently turn a
+        # malformed value such as "1,2" into the plausible but incorrect 12.
+        if not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", raw):
+            raise ValueError(f"{label} must be a valid number; use commas only as thousands separators and a dot for decimals")
+        raw = raw.replace(",", "")
     try:
-        amount = Decimal(str(value).replace(",", "").strip())
+        amount = Decimal(raw)
     except (InvalidOperation, ValueError):
         raise ValueError(f"{label} must be a valid number") from None
     if not amount.is_finite() or amount < 0:
@@ -196,7 +225,51 @@ def _decimal(value: Any, label: str) -> Decimal:
         valid_precision = False
     if not valid_precision:
         raise ValueError(f"{label} must have at most 16 whole digits and 2 decimal places")
-    return amount
+    return amount, currency_tokens[0] if currency_tokens else None
+
+
+def _parse_financial_amounts(
+    values: dict[str, Any],
+    source_headers: dict[str, str],
+) -> FinancialAmounts:
+    """Parse all financial destinations through one stable result contract."""
+    parsed: dict[str, Decimal | None] = {
+        "financial_loss": None,
+        "amount_recovered": None,
+        "net_loss": None,
+    }
+    errors: list[str] = []
+    currency_codes: set[str] = set()
+    fields = (
+        ("financial_loss", "Financial Loss"),
+        ("amount_recovered", "Amount Recovered"),
+        ("net_loss", "Net Loss"),
+    )
+    for key, label in fields:
+        raw = values.get(key)
+        if raw is None or str(raw).strip() == "":
+            continue
+        header = source_headers.get(key)
+        source_label = f"{label} (source column '{header}')" if header else label
+        try:
+            amount, currency_code = _decimal_and_currency(raw, source_label)
+            parsed[key] = amount
+            if currency_code:
+                currency_codes.add(currency_code)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    if len(currency_codes) > 1:
+        errors.append("Financial amount cells contain different currency codes")
+
+    resolved_currency = next(iter(currency_codes)) if len(currency_codes) == 1 else None
+    return FinancialAmounts(
+        financial_loss=parsed["financial_loss"],
+        amount_recovered=parsed["amount_recovered"],
+        source_net_loss=parsed["net_loss"],
+        currency_code=resolved_currency,
+        errors=tuple(errors),
+    )
 
 
 def _date(value: Any) -> date | None:
@@ -366,17 +439,10 @@ def analyze_import(
             row_errors.append("Incident Registered By cannot exceed 150 characters")
         normalized["historical_registrar"] = historical_registrar
 
-        amounts: dict[str, Decimal | None] = {}
-        for key, label in (("financial_loss", "Financial Loss"), ("amount_recovered", "Amount Recovered"), ("net_loss", "Net Loss")):
-            raw = values.get(key)
-            if raw is None or str(raw).strip() == "":
-                amounts[key] = None
-            else:
-                try:
-                    amounts[key] = _decimal(raw, label)
-                except ValueError as exc:
-                    row_errors.append(str(exc))
-        loss, recovered, source_net = amounts["financial_loss"], amounts["amount_recovered"], amounts["net_loss"]
+        source_headers = {field: _text(headers[index]) for field, index in indexes.items()}
+        amounts = _parse_financial_amounts(values, source_headers)
+        row_errors.extend(amounts.errors)
+        loss, recovered, source_net = amounts.financial_loss, amounts.amount_recovered, amounts.source_net_loss
         calculated_net = loss - recovered if loss is not None and recovered is not None else None
         if loss is not None and recovered is not None and recovered > loss:
             row_errors.append("Amount Recovered cannot exceed Financial Loss")
@@ -388,6 +454,11 @@ def analyze_import(
         normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
 
         currency = _text(values.get("currency")).upper() or override
+        if amounts.currency_code:
+            if currency and currency != amounts.currency_code:
+                row_errors.append("Currency code in financial amount cells does not match the Currency column or import override")
+            elif not currency:
+                currency = amounts.currency_code
         if currency and not re.fullmatch(r"[A-Z]{3}", currency):
             row_errors.append("Currency must be a three-letter code")
         normalized["currency"] = currency
@@ -414,16 +485,17 @@ def analyze_import(
 
         source_fields_present = set(indexes)
         tracked_source_fields = _EXCEL_FIELDS | (source_fields_present & {"branch", "external_reference", "currency"})
-        if "currency" in source_fields_present or loss is not None or recovered is not None:
+        if "currency" in source_fields_present or amounts.currency_code or loss is not None or recovered is not None:
             tracked_source_fields.add("currency")
         missing_fields = [field for field in tracked_source_fields
-                          if values.get(field) is None or str(values.get(field)).strip() == ""]
+                          if not (field == "currency" and amounts.currency_code)
+                          and (values.get(field) is None or str(values.get(field)).strip() == "")]
         unresolved_fields = [field for field in _SUBMISSION_FIELDS
                              if (field == "currency" and not currency)
                              or (field != "currency" and (values.get(field) is None or str(values.get(field)).strip() == ""))]
         normalized["missing_fields"] = sorted(set(missing_fields))
         normalized["unresolved_fields"] = sorted(unresolved_fields)
-        normalized["source_fields"] = sorted(indexes)
+        normalized["source_fields"] = sorted(source_fields_present | ({"currency"} if amounts.currency_code else set()))
         normalized["content_hash"] = digest
         normalized["row_key"] = uuid.uuid5(uuid.NAMESPACE_URL, f"efm-fir-import:{digest}:{row_number}")
         prior_import = db.scalar(select(Incident).where(Incident.registration_request_id == normalized["row_key"]))
@@ -443,9 +515,9 @@ def analyze_import(
                 detection_date=normalized.get("date_detected"),
                 fraud_category=category_name or None, fraud_type=type_name or None,
                 severity=severity,
-                financial_loss=str(normalized["financial_loss"]) if normalized.get("financial_loss") is not None else None,
-                amount_recovered=str(normalized["amount_recovered"]) if normalized.get("amount_recovered") is not None else None,
-                net_loss=str(normalized["net_loss"]) if normalized.get("net_loss") is not None else None,
+                financial_loss=format(normalized["financial_loss"], ".2f") if normalized.get("financial_loss") is not None else None,
+                amount_recovered=format(normalized["amount_recovered"], ".2f") if normalized.get("amount_recovered") is not None else None,
+                net_loss=format(normalized["net_loss"], ".2f") if normalized.get("net_loss") is not None else None,
                 currency=currency, status=status_name or None, outcome=outcome, reasons=row_errors,
                 missing_fields=normalized["missing_fields"],
                 source_values={field: _text(values.get(field)) or None for field in indexes},

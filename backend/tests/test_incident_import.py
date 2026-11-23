@@ -4,6 +4,7 @@ import json
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from openpyxl import Workbook
 from sqlalchemy import func, select
 
@@ -59,6 +60,26 @@ def _xlsx_row(*, net_loss="75.00"):
     workbook.save(output)
     workbook.close()
     return output.getvalue()
+
+
+def _xlsx_financial_row(columns, amounts):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Incident ID", "Detection Date", "Fraud Category", "Severity", "Brief Description", *columns])
+    sheet.append(["SYNTHETIC-XLSX-FIN-001", date(2020, 4, 15), "Card Linkage Change", "Medium",
+                  "SYNTHETIC financial validation", *amounts])
+    output = io.BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
+def _financial_csv(columns, amounts, *, incident_id="FINANCIAL-PREVIEW-001"):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Incident ID", "Detection Date", "Fraud Category", "Severity", "Brief Description", *columns])
+    writer.writerow([incident_id, "2020-04-15", "Card Linkage Change", "Medium", "SYNTHETIC financial import", *amounts])
+    return output.getvalue().encode("utf-8")
 
 
 def test_historical_import_preserves_reference_and_registrar_without_confirming_fraud(client, actors, db):
@@ -155,6 +176,128 @@ def test_import_detects_common_alternative_column_names(client, actors):
     assert body["rows"][0]["detection_date"] == "2020-04-15"
     assert body["rows"][0]["fraud_category"] == "Card Linkage Change"
     assert {column["header"]: column["mapped_field"] for column in body["columns"]}["Loss Amount"] == "financial_loss"
+
+
+@pytest.mark.parametrize(
+    ("columns", "amounts", "expected_loss", "expected_recovered", "expected_net", "outcome"),
+    [
+        (["Financial Loss", "Amount Recovered", "Net Loss"], ["100.00", "25.00", "75.00"], "100.00", "25.00", "75.00", "incomplete"),
+        (["Financial Loss"], ["100.00"], "100.00", None, None, "incomplete"),
+        (["Amount Recovered"], ["25.00"], None, "25.00", None, "incomplete"),
+        (["Loss Amount", "Recovered Amount"], ["1,234.50", "234.50"], "1234.50", "234.50", "1000.00", "incomplete"),
+        ([], [], None, None, None, "incomplete"),
+        (["Financial Loss", "Amount Recovered", "Net Loss"], ["", "", ""], None, None, None, "incomplete"),
+        (["Amount Lost", "Amount Recovered"], ["0", "0.00"], "0.00", "0.00", "0.00", "incomplete"),
+    ],
+)
+def test_import_preview_normalizes_financial_fields_and_missing_values(
+    client, actors, columns, amounts, expected_loss, expected_recovered, expected_net, outcome,
+):
+    content = _financial_csv(columns, amounts)
+    response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    row = body["rows"][0]
+    assert row["financial_loss"] == expected_loss
+    assert row["amount_recovered"] == expected_recovered
+    assert row["net_loss"] == expected_net
+    assert row["outcome"] == outcome
+    assert body["rejected_rows"] == 0
+
+
+@pytest.mark.parametrize(
+    ("columns", "amounts", "expected_source_column"),
+    [
+        (["Financial Loss"], ["not money"], "Financial Loss"),
+        (["Amount Recovered"], ["1,2"], "Amount Recovered"),
+        (["Net Loss"], ["$75.00"], "Net Loss"),
+    ],
+)
+def test_invalid_financial_cells_are_row_errors_not_http_500(client, actors, columns, amounts, expected_source_column):
+    response = _upload(
+        client, "/api/incidents/import/preview", actors["headers"]["officer"],
+        _financial_csv(columns, amounts),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["invalid_rows"] == 1
+    assert body["issues"][0]["row"] == 2
+    assert expected_source_column in body["issues"][0]["message"]
+
+
+def test_xlsx_preview_handles_optional_financial_columns_and_invalid_values(client, actors):
+    headers = actors["headers"]["officer"]
+    missing = client.post(
+        "/api/incidents/import/preview", headers=headers, data={"currency_override": "ETB"},
+        files={"file": ("financial-optional.xlsx", _xlsx_financial_row([], []), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert missing.status_code == 200, missing.text
+    assert missing.json()["incomplete_rows"] == 1 and missing.json()["rejected_rows"] == 0
+
+    malformed = client.post(
+        "/api/incidents/import/preview", headers=headers, data={"currency_override": "ETB"},
+        files={"file": ("financial-invalid.xlsx", _xlsx_financial_row(["Financial Loss"], ["not money"]), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert malformed.status_code == 200, malformed.text
+    assert malformed.json()["invalid_rows"] == 1
+    assert "Financial Loss" in malformed.json()["issues"][0]["message"]
+
+
+def test_import_preview_supports_manual_financial_mapping_and_currency_override(client, actors):
+    content = _financial_csv(["Loss ETB", "Recovery ETB", "Balance ETB"], ["1,000.25", "200.00", "800.25"])
+    mapping = {"5": "financial_loss", "6": "amount_recovered", "7": "net_loss"}
+    response = _upload(
+        client, "/api/incidents/import/preview", actors["headers"]["officer"], content,
+        extra={"currency_override": "ETB", "column_mapping": json.dumps(mapping)},
+    )
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert (row["financial_loss"], row["amount_recovered"], row["net_loss"], row["currency"]) == (
+        "1000.25", "200.00", "800.25", "ETB",
+    )
+    assert row["outcome"] == "incomplete"  # source amounts reconcile; other absent workflow fields remain incomplete
+
+
+def test_import_preview_accepts_iso_currency_format_in_amount_cells_and_checks_override(client, actors):
+    content = _financial_csv(
+        ["Financial Loss", "Amount Recovered", "Net Loss"],
+        ["ETB 1,000.00", "ETB 200.00", "ETB 800.00"],
+    )
+    response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content, extra={})
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert (row["financial_loss"], row["amount_recovered"], row["net_loss"], row["currency"]) == (
+        "1000.00", "200.00", "800.00", "ETB",
+    )
+    assert "currency" not in row["missing_fields"]
+
+    mismatch = _upload(
+        client, "/api/incidents/import/preview", actors["headers"]["officer"], content,
+        extra={"currency_override": "USD"},
+    )
+    assert mismatch.status_code == 200, mismatch.text
+    assert mismatch.json()["invalid_rows"] == 1
+    assert "does not match" in mismatch.json()["issues"][0]["message"]
+
+
+def test_import_preview_rejects_unreconciled_source_net_loss_without_crashing(client, actors):
+    response = _upload(
+        client, "/api/incidents/import/preview", actors["headers"]["officer"],
+        _financial_csv(["Financial Loss", "Amount Recovered", "Net Loss"], ["100", "25", "74.99"]),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["invalid_rows"] == 1
+    assert "Net Loss does not match" in response.json()["issues"][0]["message"]
+
+
+def test_import_preview_rejects_recovery_above_loss_as_a_row_error(client, actors):
+    response = _upload(
+        client, "/api/incidents/import/preview", actors["headers"]["officer"],
+        _financial_csv(["Financial Loss", "Amount Recovered"], ["100.00", "125.00"]),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["invalid_rows"] == 1
+    assert "Amount Recovered cannot exceed Financial Loss" in response.json()["issues"][0]["message"]
 
 
 def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_source_data(client, actors, db):
@@ -305,6 +448,46 @@ def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_
     complete_list = client.get("/api/incidents?incomplete_imports=true", headers=headers)
     assert complete_list.status_code == 200
     assert complete_list.json()["total"] == 0
+
+
+def test_incomplete_import_filter_combines_status_sorting_and_pagination(client, actors):
+    headers = actors["headers"]["officer"]
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(HEADERS)
+    writer.writerow(["LEGACY-FILTER-001", "", "", "", "", "", "", "", "", "", "", "Draft", ""])
+    writer.writerow(["LEGACY-FILTER-002", "", "", "", "", "", "", "", "", "", "", "Draft", ""])
+    imported = _upload(client, "/api/incidents/import", headers, output.getvalue().encode(), extra={
+        "currency_override": "", "accept_ignored_columns": "false",
+    })
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["incomplete_count"] == 2
+
+    # Resolve the configured status through the existing status reference API.
+    statuses = client.get("/api/reference/statuses", headers=actors["headers"]["manager"])
+    assert statuses.status_code == 200, statuses.text
+    draft_status_id = next(item["id"] for item in statuses.json() if item["name"] == "Draft")
+    for incident_ref in ("LEGACY-FILTER-001", "LEGACY-FILTER-002"):
+        # The incomplete import deliberately leaves workflow status unset.
+        # An authorized manager explicitly places it in Draft before list filtering.
+        incident = client.get(f"/api/incidents?search={incident_ref}", headers=headers).json()["items"][0]
+        assigned = client.post(f"/api/incidents/{incident['id']}/status", headers=actors["headers"]["manager"], json={
+            "status_id": draft_status_id, "reason": "Synthetic regression setup: assign draft status",
+        })
+        assert assigned.status_code == 200, assigned.text
+
+    params = f"page=1&page_size=1&sort_by=date_detected&sort_order=desc&status_id={draft_status_id}"
+    incomplete = client.get(f"/api/incidents?{params}&incomplete_imports=true", headers=headers)
+    assert incomplete.status_code == 200, incomplete.text
+    assert incomplete.json()["total"] == 2
+    assert incomplete.json()["page"] == 1 and incomplete.json()["page_size"] == 1
+    assert len(incomplete.json()["items"]) == 1
+    assert incomplete.json()["items"][0]["import_outcome"] == "incomplete"
+
+    ordinary = client.get(f"/api/incidents?{params}", headers=headers)
+    assert ordinary.status_code == 200, ordinary.text
+    assert ordinary.json()["total"] == 2
+    assert len(ordinary.json()["items"]) == 1
 
 
 def test_duplicate_source_record_is_rejected_without_overwriting_existing_record(client, actors, db):
