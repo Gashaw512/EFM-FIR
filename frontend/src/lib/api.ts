@@ -54,6 +54,9 @@ export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     if (!error.response) return "Cannot reach the server. Check your connection and try again.";
     const detail = (error.response.data as { detail?: unknown } | undefined)?.detail;
+    if (error.response.status === 503 && detail === "Sensitive data protection is unavailable") {
+      return "Sensitive data protection is unavailable. The victim record was not saved. Contact the system administrator.";
+    }
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail)) {
       return detail.map((d: { msg?: string; loc?: unknown[] }) => `${d.loc?.slice(-1)[0] ?? "field"}: ${(d.msg ?? "").replace(/^Value error, /, "")}`).join("; ");

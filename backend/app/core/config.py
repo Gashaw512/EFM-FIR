@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,7 +12,14 @@ class Settings(BaseSettings):
     required values must be supplied by the environment.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Resolve the backend environment file from this module's location, not
+    # from the caller's working directory. Uvicorn may be launched from either
+    # the repository root or backend/; process environment variables still win.
+    model_config = SettingsConfigDict(
+        env_file=str(Path(__file__).resolve().parents[2] / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     app_name: str = "EFM-FIR"
     app_env: str = "development"
@@ -38,3 +46,24 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]
+
+
+def validate_sensitive_data_keys(settings: Settings | None = None) -> None:
+    """Fail startup clearly when protected identifiers cannot be stored/looked up."""
+    config = settings or get_settings()
+    invalid = []
+    for field_name, env_name in (
+        ("field_encryption_key", "FIELD_ENCRYPTION_KEY"),
+        ("hmac_lookup_key", "HMAC_LOOKUP_KEY"),
+    ):
+        value = getattr(config, field_name)
+        normalized = value.strip().casefold()
+        placeholder = normalized == "change_me" or normalized.startswith("replace_with_")
+        if len(value.encode("utf-8")) < 32 or placeholder:
+            invalid.append(env_name)
+    if invalid:
+        names = " and ".join(invalid)
+        raise RuntimeError(
+            f"Invalid sensitive-data configuration: {names} must each contain a non-placeholder "
+            "secret of at least 32 UTF-8 bytes. Secret values are not shown."
+        )

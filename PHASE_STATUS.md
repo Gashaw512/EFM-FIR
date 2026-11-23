@@ -209,6 +209,15 @@ No permission grants were expanded and no schema changes were made.
 - The subquery now explicitly correlates only to `Incident`, retaining `FinancialImpact` as its own FROM source. This preserves incomplete classification and does not change import, status, permission, or data rules.
 - Added an API regression scenario for imported incomplete rows combined with status filtering, sorting, and pagination, plus ordinary status-filtered listing. The case is added but not runtime-executed because isolated PostgreSQL at `localhost:54329` is unreachable; neither the development/UAT database nor the application database was accessed.
 
+## Victim registration protection configuration (2026-11-23)
+
+- The victim-create 503 is returned when field encryption or HMAC lookup key material is absent/too short. The operation fails closed before commit; encryption/HMAC is not bypassed.
+- Backend `.env` resolution is now anchored to the backend source location rather than the Uvicorn working directory. The 503 remains generic to clients; server logs now name only the unavailable protection setting, never secret material or request content. The UI gives an actionable system-administrator message.
+- Added a synthetic API regression test for missing-key failure/no persistence. Runtime test execution is pending an isolated PostgreSQL service; no `.env` values were read or changed. Setup guidance now explains independently generated keys and restart requirements.
+- Read-only configuration audit found the active HMAC and field-encryption values are both shorter than the 32-byte minimum. The configured database contains zero victim rows and zero HMAC-indexed victim, entity-identifier, or historical-indicator rows; no key was replaced and no records were modified.
+- Added startup validation that rejects missing, short, and documented placeholder keys while reporting variable names only. A synthetic executable check confirmed the startup error contains no key values. Existing-key continuity remains operationally critical: a different HMAC key changes all exact-match digests; a different encryption key prevents decryption of old ciphertext.
+- Python compilation, TypeScript check, synthetic key validation/HMAC checks, configured-startup diagnostic, and diff check passed. Database-backed automated tests were not run because the isolated test PostgreSQL service is unavailable. A production frontend build passed earlier in this work sequence; the final repeat build approval was rejected and no frontend source changed in this key-validation increment.
+
 ## Incident detail import-provenance regression
 
 - Root cause: `_detail()` expanded `IncidentListItem.model_dump()` into `IncidentDetail`, then supplied `imported_from_excel` and the other import fields again as explicit keywords. Python rejected the duplicate keyword.

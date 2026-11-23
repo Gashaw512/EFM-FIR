@@ -227,3 +227,15 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Fix the correlated financial-completeness subquery so it remains valid alongside the list projection's FinancialImpact join.
 - [x] Add API regression coverage combining incomplete-import filtering with status, sorting, pagination, and ordinary status-filtered listing.
 - [ ] Execute the API regression and full backend suite against a verified isolated PostgreSQL database; `localhost:54329` is currently unreachable.
+
+## Victim registration sensitive-data protection failure
+
+- [x] Trace victim registration through HMAC duplicate lookup, field encryption, transaction commit, and the safe 503 exception handler.
+- [x] Resolve backend `.env` from the code location so Uvicorn working directory does not silently change configuration loading.
+- [x] Add safe server diagnostics and a user-facing action message without logging/displaying keys or submitted personal data.
+- [x] Add a synthetic API regression for missing encryption/HMAC keys and no persistence.
+- [ ] Run the regression and victim registration end-to-end against verified isolated PostgreSQL; the configured test port is unreachable.
+- [x] Confirmed the configured key values fail the minimum-length check without displaying them; `.env` is ignored and not tracked by Git.
+- [x] Performed a read-only inventory: zero victims and zero HMAC-indexed victim/entity-identifier/historical-indicator rows in the currently configured database.
+- [x] Added startup rejection of missing, short, and placeholder keys; preserved fail-closed crypto behavior.
+- [x] Documented key generation, persistence, restart, and continuity risks in Windows/database setup and `.env.example`.

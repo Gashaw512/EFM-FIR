@@ -1,13 +1,17 @@
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import audit, auth, dashboard, entities, health, incidents, indicators, reference, reports, users, victims
-from app.core.config import get_settings
+from app.core.config import get_settings, validate_sensitive_data_keys
 from app.services.field_crypto import SensitiveDataProtectionError
 
 settings = get_settings()
+validate_sensitive_data_keys(settings)
+security_logger = logging.getLogger("efm.security")
 
 app = FastAPI(
     title="EFM-FIR API",
@@ -19,7 +23,10 @@ app = FastAPI(
 
 
 @app.exception_handler(SensitiveDataProtectionError)
-async def sensitive_data_protection_error(_request, _exc: SensitiveDataProtectionError):
+async def sensitive_data_protection_error(_request, exc: SensitiveDataProtectionError):
+    # The exception message names only the unavailable control (for example,
+    # the HMAC or encryption key) and never contains key material or request data.
+    security_logger.error("Sensitive data protection unavailable: %s", exc)
     return JSONResponse(status_code=503, content={"detail": "Sensitive data protection is unavailable"})
 
 

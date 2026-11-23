@@ -14,8 +14,11 @@ class SensitiveDataProtectionError(RuntimeError):
 
 
 def _key_material(value: str, label: str) -> bytes:
-    if len(value.encode("utf-8")) < 32:
-        raise SensitiveDataProtectionError(f"{label} is not configured with sufficient key material")
+    normalized = value.strip().casefold()
+    placeholder = normalized == "change_me" or normalized.startswith("replace_with_")
+    if len(value.encode("utf-8")) < 32 or placeholder:
+        env_name = "HMAC_LOOKUP_KEY" if label == "HMAC lookup key" else "FIELD_ENCRYPTION_KEY"
+        raise SensitiveDataProtectionError(f"{env_name} must contain a non-placeholder secret of at least 32 UTF-8 bytes")
     return value.encode("utf-8")
 
 

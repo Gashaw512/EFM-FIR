@@ -34,9 +34,13 @@ Edit `.env`:
 ```
 DATABASE_URL=postgresql+psycopg://efm_fir_app:YOUR_PASSWORD@localhost:5432/efm_fir
 JWT_SECRET=<random string of 32+ characters>
+FIELD_ENCRYPTION_KEY=<unique random secret, at least 32 UTF-8 bytes>
+HMAC_LOOKUP_KEY=<different unique random secret, at least 32 UTF-8 bytes>
 ```
 
-Generate a secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Never commit `.env`.
+The exact variable used for protected exact-match indexes is `HMAC_LOOKUP_KEY`. Generate both secrets independently using the Windows instructions in [WINDOWS_SETUP.md](WINDOWS_SETUP.md), which write them into `.env` without echoing them and refuse to replace existing values. The application validates these keys at startup and reports only the variable name if missing/too short. Never commit `.env`; `.env.example` contains placeholders only.
+
+Do not rotate or regenerate an existing HMAC key automatically. Victim and other protected-identifier rows store HMAC digests made with that key. Replacing it does not modify rows, but exact search and duplicate detection against those rows will stop matching. Loss of the separate field-encryption key also makes existing encrypted values unreadable. Restore the original keys from approved secure backup; any rotation requires a separately approved and tested re-index/re-encryption plan.
 
 ## 3. Run migrations
 

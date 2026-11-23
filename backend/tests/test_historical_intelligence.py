@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID
 
 from sqlalchemy import select
@@ -8,6 +9,7 @@ from app.models import (
     AuditLog, EntityIdentifier, FinancialImpact, FraudType, HistoricalIndicator,
     Incident, IncidentStatus, Victim,
 )
+from app.services import field_crypto
 
 
 def add_incident(db, user, *, ref, when, fraud_type, status, exposure="0", loss="0", recovered="0", severity=None):
@@ -353,3 +355,20 @@ def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, d
     assert client.get(f"/api/indicators/{indicator_id}", headers=actors["headers"]["admin"]).status_code == 403
     assert db.scalar(select(HistoricalIndicator).where(HistoricalIndicator.lookup_hmac.is_not(None))) is not None
     assert db.scalar(select(AuditLog).where(AuditLog.action == "INDICATOR_SEARCHED")) is not None
+
+
+def test_victim_create_fails_safely_when_sensitive_protection_key_is_unavailable(client, actors, db, monkeypatch):
+    before = db.query(Victim).count()
+    for encryption_key, hmac_key in (("", "synthetic-test-hmac-key-material-123456"),
+                                     ("synthetic-test-encryption-key-material-123456", "")):
+        monkeypatch.setattr(field_crypto, "get_settings", lambda: SimpleNamespace(
+            field_encryption_key=encryption_key, hmac_lookup_key=hmac_key,
+        ))
+        response = client.post("/api/victims", headers=actors["headers"]["officer"], json={
+            "full_name": "Synthetic Protected Victim",
+            "telephone_number": "+999000000777",
+        })
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Sensitive data protection is unavailable"}
+        assert "synthetic-test-" not in response.text
+        assert db.query(Victim).count() == before
