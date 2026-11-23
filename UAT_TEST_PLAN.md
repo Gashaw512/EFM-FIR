@@ -44,6 +44,8 @@ Business decisions still open: occurrence date semantics, victim-name search, en
 
 **Execution status:** PostgreSQL-backed tests were not run because the isolated test database has not been re-verified as reachable and safe in this turn. No configured application database was accessed. See current phase status for checks actually executed.
 
+| VICTIM-DETAIL-NULL-FIN-01 | Open a synthetic victim profile linked to an incident whose historical financial fields are NULL | Detail returns HTTP 200; missing amounts remain NULL and display as “Not recorded”; no missing amount is converted to zero | Regression test added; execution pending verified isolated PostgreSQL | NOT RUN |
+
 ## Phase 5 business acceptance scenarios — synthetic data only
 
 These scenarios are prepared for named UAT accounts and an approved isolated UAT environment. Actual results are **not run** until executed by EFM users; never seed or alter the configured operational database. Use clearly synthetic names, account/phone values, branches, incidents, and cross-links.

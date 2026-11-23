@@ -1,6 +1,5 @@
 """Victim profiles with encrypted personal fields and currency-safe incident links."""
 import uuid
-from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import BigInteger, cast, func, or_, select
@@ -19,12 +18,16 @@ def _link_items(db: Session, victim_id: uuid.UUID) -> list[VictimLinkItem]:
         .where(IncidentVictim.victim_id == victim_id).order_by(Incident.incident_ref))
     result = []
     for _link, incident, fin in rows:
-        loss = fin.actual_loss if fin and fin.actual_loss is not None else Decimal("0.00")
-        recovered = fin.recovered_amount if fin and fin.recovered_amount is not None else Decimal("0.00")
+        exposure = fin.total_exposure if fin else None
+        loss = fin.actual_loss if fin else None
+        recovered = fin.recovered_amount if fin else None
+        net_loss = loss - recovered if loss is not None and recovered is not None else None
         result.append(VictimLinkItem(incident_id=incident.id, incident_ref=incident.incident_ref,
-            currency=fin.currency if fin else _link.currency, reported_exposure=format(fin.total_exposure if fin else 0, ".2f"),
-            actual_loss=format(loss, ".2f"), recovered_amount=format(recovered, ".2f"),
-            net_loss=format(loss - recovered, ".2f")))
+            currency=fin.currency if fin else _link.currency,
+            reported_exposure=format(exposure, ".2f") if exposure is not None else None,
+            actual_loss=format(loss, ".2f") if loss is not None else None,
+            recovered_amount=format(recovered, ".2f") if recovered is not None else None,
+            net_loss=format(net_loss, ".2f") if net_loss is not None else None))
     return result
 
 

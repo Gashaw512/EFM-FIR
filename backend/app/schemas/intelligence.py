@@ -228,10 +228,10 @@ class VictimLinkItem(BaseModel):
     incident_id: uuid.UUID
     incident_ref: str
     currency: str | None
-    reported_exposure: str
-    actual_loss: str
-    recovered_amount: str
-    net_loss: str
+    reported_exposure: str | None
+    actual_loss: str | None
+    recovered_amount: str | None
+    net_loss: str | None
 
 
 class VictimListItem(BaseModel):

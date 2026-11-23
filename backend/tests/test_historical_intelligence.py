@@ -339,6 +339,31 @@ def test_victim_creation_with_invalid_incident_is_atomic(client, actors, db):
     assert db.query(Victim).count() == before
 
 
+def test_victim_detail_preserves_missing_linked_incident_financial_values(client, actors, db):
+    officer = actors["users"]["officer"]
+    incident = add_incident(db, officer, ref="EFM-VIC-UAT-NULL-FIN-001", when=date(2026, 6, 1),
+                            fraud_type="Social Engineering Fraud", status="Submitted")
+    financial = db.scalar(select(FinancialImpact).where(FinancialImpact.incident_id == incident.id))
+    financial.total_exposure = None
+    financial.actual_loss = None
+    financial.recovered_amount = None
+    db.commit()
+
+    created = client.post("/api/victims", headers=actors["headers"]["officer"], json={
+        "full_name": "Synthetic Missing Financial Victim",
+        "customer_reference": "SYN-UAT-CUST-NULL-001",
+        "incident_id": str(incident.id),
+    })
+    assert created.status_code == 201, created.text
+    detail = client.get(f"/api/victims/{created.json()['id']}", headers=actors["headers"]["officer"])
+    assert detail.status_code == 200, detail.text
+    link = detail.json()["links"][0]
+    assert link["reported_exposure"] is None
+    assert link["actual_loss"] is None
+    assert link["recovered_amount"] is None
+    assert link["net_loss"] is None
+
+
 def test_indicator_search_is_exact_masked_and_currency_grouped(client, actors, db):
     officer = actors["users"]["officer"]
     first = add_incident(db, officer, ref="EFM-IND-UAT-001", when=date(2026, 4, 1),
