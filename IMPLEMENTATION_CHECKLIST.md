@@ -13,6 +13,13 @@ This checklist tracks source-verified improvements for the existing incident-cen
 - [x] Keep code uniqueness canonical across prefixed and suffix forms, reject malformed hyphenated values, and retain existing code-locking once incident IDs have used the code.
 - [x] Update Reference Data guidance and display; add API regression coverage for prefix normalization, duplicate aliases, malformed codes, preview generation, and updating an unused code.
 - [ ] Run the new API regression against the isolated PostgreSQL test database and complete administrator browser UAT.
+
+## Role and access control assessment
+
+- [x] Inspect current role templates, permission catalog, request-time permission resolution, user-role assignment, relevant route dependencies, record-level incident rules, masking, audit, exports, navigation and existing business decisions.
+- [x] Create source-based role assessment, proposed target role/permission model and staged implementation plan; include actual module/role matrices and maker-checker risks.
+- [x] Record unresolved policy decisions; preserve all existing grants, roles, user assignments, database records and migrations.
+- [ ] Obtain EFM/IAM/Information Security/Records Management approval before changing authorization behavior; perform read-only assignment inventory and isolated API/UAT verification before rollout.
 - [x] Record the previously reported 70-test backend baseline as historical, not current Phase 4 evidence.
 - [ ] Verify the migration revision read-only against the specifically approved target before deployment; no database access was authorized in this phase.
 - [x] Clarify current verification and pending decisions in README, deployment, UAT, and status documents.

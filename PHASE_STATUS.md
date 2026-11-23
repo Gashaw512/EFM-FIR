@@ -10,6 +10,10 @@ Implemented modules include authentication and user administration, incident reg
 
 Reference Data now accepts business-facing fraud type codes such as `WEG-SC` and retains the existing stored suffix (`SC`) consumed by the allocator. This preserves the current schema and ID format while preventing `WEG-WEG-SC-001`. Frontend and API validation accept the prefixed or legacy suffix input; malformed codes remain rejected and canonical duplicates are blocked. Synthetic regression coverage was added. API runtime tests and browser UAT remain pending isolated PostgreSQL availability; no migration or database was used for this change.
 
+## Role and access control assessment
+
+Created `ROLE_ACCESS_CONTROL_ASSESSMENT.md`, `ROLE_ACCESS_CONTROL_DESIGN.md`, and `ROLE_ACCESS_CONTROL_IMPLEMENTATION_PLAN.md` from current source. Confirmed that role grants are additive, multi-role assignments are supported, incident editing is not scoped to owner/assignment/branch/status, and review endpoints do not independently prevent a reviewer from acting on their own incident when role combinations grant review. Five existing role templates remain unchanged. No live role inventory or database query was performed. All proposed RBAC/workflow changes await EFM, IAM, Information Security, Records Management and, where relevant, Internal Audit approval; API regression and named-role UAT are pending.
+
 ## Latest verification
 
 Recorded during the latest registry usability review:

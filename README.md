@@ -30,6 +30,8 @@ FastAPI enforces permissions independently from frontend navigation. Current rol
 
 These are current grants, not a substitute for bank-approved job-role mapping. See deployment readiness for unresolved assignment, approval, and record-edit rules.
 
+The detailed source-based role assessment, proposed target model, and staged implementation plan are in [ROLE_ACCESS_CONTROL_ASSESSMENT.md](ROLE_ACCESS_CONTROL_ASSESSMENT.md), [ROLE_ACCESS_CONTROL_DESIGN.md](ROLE_ACCESS_CONTROL_DESIGN.md), and [ROLE_ACCESS_CONTROL_IMPLEMENTATION_PLAN.md](ROLE_ACCESS_CONTROL_IMPLEMENTATION_PLAN.md). These documents are recommendations only; existing role grants remain unchanged pending approval.
+
 ## Verification
 
 Automated backend tests require a dedicated PostgreSQL test database. The suite drops and recreates that database's `public` schema; never point it at a development, UAT, or production database containing records. See [DATABASE_SETUP.md](DATABASE_SETUP.md) and [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md).

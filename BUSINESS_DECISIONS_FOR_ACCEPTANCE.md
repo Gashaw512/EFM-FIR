@@ -42,6 +42,14 @@
 
 **Approval needed:** authoritative workbook/version and column mapping, accepted date formats, currency codes/precision, missing mandatory-field handling, status/severity mapping, duplicate policy, correction workflow, and retained source workbook requirements. Test only with a sanitized workbook in an isolated database.
 
+## Decision 6 — Roles, maker-checker, and sensitive access
+
+**Question:** Which EFM job functions may register, edit, review, approve, close/reopen, confirm fraud classification, access sensitive profile data, export records, administer users/references, and inspect audit history? Are multiple role assignments permitted, and is an independent Auditor/Compliance account required?
+
+**Recommendation:** retain the five current role concepts provisionally; separate registrar, reviewer, manager, technical administrator, and read-only duties; require a different named actor for review of the registrar's incident; prevent incompatible multi-role combinations; add Auditor/Compliance only if Internal Audit/Compliance approves an application access need. Keep Administrator oversight redacted and separate from sensitive profile access. See `ROLE_ACCESS_CONTROL_ASSESSMENT.md` and `ROLE_ACCESS_CONTROL_DESIGN.md`.
+
+**Approval needed:** approve role audience/mapping, action authority by status, self-review prohibition, final approval and confirmation rules, record/branch scope, PII reveal/search and export scope, auditor access, multiple-role/temporary coverage policy, privileged role approval, and recertification. No role grants or user assignments changed during the assessment.
+
 ## Approval record
 
 Record decision owner, approver, date, approved option, conditions, and related change reference for each item. Until recorded, retain current behavior and mark dependent implementation/UAT as pending.
