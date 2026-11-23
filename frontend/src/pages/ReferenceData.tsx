@@ -65,7 +65,10 @@ export default function ReferenceData() {
       <Card title="Fraud incident types and ID codes">
         <form onSubmit={(e) => { e.preventDefault(); void createType(); }} className="grid gap-2 sm:grid-cols-2">
           <input aria-label="Incident type name" className={inputClass} maxLength={150} required placeholder="Approved incident type" value={newType.name} onChange={(e) => setNewType({ ...newType, name: e.target.value })} />
-          <input aria-label="Unique incident ID code" className={inputClass} minLength={2} maxLength={10} pattern="[A-Za-z0-9]{2,10}" required placeholder="Unique code, e.g. MBF" value={newType.code} onChange={(e) => setNewType({ ...newType, code: e.target.value.toUpperCase() })} />
+          <div className="sm:col-span-2">
+            <input aria-label="Unique incident ID code" className={inputClass} minLength={2} maxLength={14} pattern="(WEG-)?[A-Za-z0-9]{2,10}" title="Enter an approved code such as WEG-SC or MBF." required placeholder="Approved code, e.g. WEG-SC" value={newType.code} onChange={(e) => setNewType({ ...newType, code: e.target.value.toUpperCase() })} />
+            <p className="mt-1 text-xs text-ink-muted">Enter the approved code, such as WEG-SC. New incident IDs will follow WEG-SC-001; the number is assigned when an incident is saved.</p>
+          </div>
           <input aria-label="Incident type description" className={`${inputClass} sm:col-span-2`} maxLength={2000} placeholder="Description (optional)" value={newType.description} onChange={(e) => setNewType({ ...newType, description: e.target.value })} />
           <button className={`${buttonPrimary} sm:col-span-2`} disabled={busy}>Add incident type</button>
         </form>
@@ -73,11 +76,14 @@ export default function ReferenceData() {
           const draft = typeDrafts[item.id] ?? { name: item.name, code: item.code ?? "", description: item.description ?? "" };
           const subtypes = subtypeQueries[index]?.data ?? [];
           return <section key={item.id} className="rounded-md border border-line p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><div className="font-medium text-ink-strong">{item.name}</div><div className="text-xs text-ink-muted">{item.code ? `ID code: ${item.code}` : "ID code not configured"} · {item.is_active ? "Active" : "Inactive"}</div></div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><div className="font-medium text-ink-strong">{item.name}</div><div className="text-xs text-ink-muted">{item.code ? `ID code: WEG-${item.code.replace(/^WEG-/, "")}` : "ID code not configured"} · {item.is_active ? "Active" : "Inactive"}</div></div>
               <button type="button" disabled={busy} className="rounded border px-3 py-1.5 text-xs" onClick={() => { if (item.is_active && !confirmDeactivation(`incident type “${item.name}”`)) return; void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { is_active: !item.is_active }), ["ref-types"], item.is_active ? "Incident type deactivated; historical records are unchanged." : "Incident type reactivated."); }}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div>
             <form onSubmit={(e) => { e.preventDefault(); void submit(() => api.patch(`/reference/fraud-types/${item.id}`, { ...draft, code: draft.code.trim().toUpperCase() || null }), ["ref-types", "incident-categories"]); }} className="grid gap-2 sm:grid-cols-2">
               <input aria-label={`Name for ${item.name}`} className={inputClass} maxLength={150} required value={draft.name} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, name: e.target.value } })} />
-              <input aria-label={`ID code for ${item.name}`} className={inputClass} minLength={2} maxLength={10} pattern="[A-Za-z0-9]{2,10}" value={draft.code} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, code: e.target.value.toUpperCase() } })} placeholder="Approved code" />
+              <div>
+                <input aria-label={`ID code for ${item.name}`} className={inputClass} minLength={2} maxLength={14} pattern="(WEG-)?[A-Za-z0-9]{2,10}" title="Enter an approved code such as WEG-SC or MBF." value={draft.code ? `WEG-${draft.code.replace(/^WEG-/, "")}` : ""} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, code: e.target.value.toUpperCase() } })} placeholder="Approved code, e.g. WEG-SC" />
+                <p className="mt-1 text-xs text-ink-muted">The code is locked after it has been used for incident IDs.</p>
+              </div>
               <input aria-label={`Description for ${item.name}`} className={`${inputClass} sm:col-span-2`} maxLength={2000} value={draft.description} onChange={(e) => setTypeDrafts({ ...typeDrafts, [item.id]: { ...draft, description: e.target.value } })} placeholder="Description" />
               <button className="rounded border px-3 py-2 text-sm sm:col-span-2" disabled={busy}>Save type details</button>
             </form>

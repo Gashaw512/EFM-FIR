@@ -6,6 +6,10 @@ EFM-FIR is a standalone manual incident registry and historical information serv
 
 Implemented modules include authentication and user administration, incident registration/review, historical XLSX/CSV import, incident search and details, dashboard, incident CSV reports, reference data, audit trail, entity and victim profiles, and historical indicator lookup.
 
+## Reference code input compatibility
+
+Reference Data now accepts business-facing fraud type codes such as `WEG-SC` and retains the existing stored suffix (`SC`) consumed by the allocator. This preserves the current schema and ID format while preventing `WEG-WEG-SC-001`. Frontend and API validation accept the prefixed or legacy suffix input; malformed codes remain rejected and canonical duplicates are blocked. Synthetic regression coverage was added. API runtime tests and browser UAT remain pending isolated PostgreSQL availability; no migration or database was used for this change.
+
 ## Latest verification
 
 Recorded during the latest registry usability review:

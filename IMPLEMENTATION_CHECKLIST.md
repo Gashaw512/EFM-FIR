@@ -6,6 +6,13 @@ This checklist tracks source-verified improvements for the existing incident-cen
 
 - [x] Inspect relevant API routes, services, schemas, permissions, models, frontend pages/routes, tests, migrations, and project documentation.
 - [x] Compare current source with `PHASE_STATUS.md`, `UAT_TEST_PLAN.md`, `README.md`, `TECHNICAL_AUDIT.md`, `DEVELOPMENT_ROADMAP.md`, and deployment documents.
+
+## Fraud type code entry compatibility
+
+- [x] Allow authorized reference administrators to enter approved codes as `WEG-SC` or the legacy suffix form `SC`; normalize to the existing suffix storage so generated IDs remain `WEG-SC-001` without a schema change.
+- [x] Keep code uniqueness canonical across prefixed and suffix forms, reject malformed hyphenated values, and retain existing code-locking once incident IDs have used the code.
+- [x] Update Reference Data guidance and display; add API regression coverage for prefix normalization, duplicate aliases, malformed codes, preview generation, and updating an unused code.
+- [ ] Run the new API regression against the isolated PostgreSQL test database and complete administrator browser UAT.
 - [x] Record the previously reported 70-test backend baseline as historical, not current Phase 4 evidence.
 - [ ] Verify the migration revision read-only against the specifically approved target before deployment; no database access was authorized in this phase.
 - [x] Clarify current verification and pending decisions in README, deployment, UAT, and status documents.

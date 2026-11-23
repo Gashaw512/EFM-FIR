@@ -36,13 +36,18 @@ class SubtypeCreate(RefCreate):
 
 
 class FraudTypeCreate(RefCreate):
-    code: str = Field(min_length=2, max_length=10, pattern=r"^[A-Za-z0-9]{2,10}$")
+    # Accept the business-facing form (WEG-SC) and the stored suffix form (SC).
+    # The database and ID allocator retain only the suffix to avoid WEG-WEG-SC.
+    code: str = Field(min_length=2, max_length=14, pattern=r"^[A-Za-z0-9]{2,10}$")
     description: str | None = Field(default=None, max_length=2000)
 
     @field_validator("code", mode="before")
     @classmethod
     def normalize_code(cls, value):
-        return value.strip().upper() if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        code = value.strip().upper()
+        return code[4:] if code.startswith("WEG-") else code
 
     @field_validator("description", mode="before")
     @classmethod
@@ -52,7 +57,7 @@ class FraudTypeCreate(RefCreate):
 
 class ReferenceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
-    code: str | None = Field(default=None, min_length=2, max_length=10, pattern=r"^[A-Za-z0-9]{2,10}$")
+    code: str | None = Field(default=None, min_length=2, max_length=14, pattern=r"^[A-Za-z0-9]{2,10}$")
     description: str | None = Field(default=None, max_length=2000)
     is_active: bool | None = None
 
@@ -64,7 +69,10 @@ class ReferenceUpdate(BaseModel):
     @field_validator("code", mode="before")
     @classmethod
     def normalize_code(cls, value):
-        return value.strip().upper() if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        code = value.strip().upper()
+        return code[4:] if code.startswith("WEG-") else code
 
     @field_validator("description", mode="before")
     @classmethod

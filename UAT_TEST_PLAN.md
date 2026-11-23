@@ -6,6 +6,9 @@ The current Phase 4 code increment adds a report generation timestamp to CSV res
 
 | ID | Scenario | Expected result | Actual result | Status |
 |---|---|---|---|---|
+
+| REF-CODE-01 | As an authorized administrator, create a synthetic type using code `WEG-SC`; try a duplicate using `SC`; inspect its ID preview | Type is stored in the current suffix format; duplicate alias is rejected; preview is `WEG-SC-001`, never `WEG-WEG-SC-001` | API regression added; database-backed execution and browser UAT pending | NOT RUN |
+| REF-CODE-02 | Try malformed type codes, then edit an unused code using the full `WEG-` format | Malformed values are rejected; valid prefix is normalized; existing generated IDs remain unchanged and used codes remain locked | API regression added; database-backed execution pending | NOT RUN |
 | P4-01 | Export each authorized incident/history report | CSV contains the selected report; response has a UTC generation timestamp; filename and success notice use that timestamp; export remains permission-gated and audited | Source updated; regression assertions added; API test not executed this phase | NOT RUN |
 | P4-02 | Open dashboard repeated-association action | Opens Reports & Analytics with shared historical-record report selected; filters remain available | Source updated; browser walkthrough not run | NOT RUN |
 | P4-03 | Officer workflow: register, search, open details, navigate linked records | Authorized records appear with neutral association language, and links return to original records | Existing code paths inspected; role-based interactive walkthrough pending | NOT RUN |
