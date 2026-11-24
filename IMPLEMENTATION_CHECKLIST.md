@@ -239,3 +239,10 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Performed a read-only inventory: zero victims and zero HMAC-indexed victim/entity-identifier/historical-indicator rows in the currently configured database.
 - [x] Added startup rejection of missing, short, and placeholder keys; preserved fail-closed crypto behavior.
 - [x] Documented key generation, persistence, restart, and continuity risks in Windows/database setup and `.env.example`.
+
+## Historical Excel reference-name normalization
+
+- [x] Match category, subtype, status and branch names case-insensitively and tolerate punctuation-only differences when exactly one approved reference matches.
+- [x] Reject ambiguous normalized matches and do not create or infer reference values.
+- [x] Add synthetic regression coverage for hyphen variants of an approved category and status.
+- [ ] Run import API tests against a verified isolated PostgreSQL database; no destructive fixture was run in this increment.

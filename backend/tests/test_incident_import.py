@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from sqlalchemy import func, select
 
 from app.models import AuditLog, FinancialImpact, FraudType, Incident, IncidentStatus, IncidentStatusHistory
+from app.services.incident_import import analyze_import
 
 
 HEADERS = [
@@ -176,6 +177,16 @@ def test_import_detects_common_alternative_column_names(client, actors):
     assert body["rows"][0]["detection_date"] == "2020-04-15"
     assert body["rows"][0]["fraud_category"] == "Card Linkage Change"
     assert {column["header"]: column["mapped_field"] for column in body["columns"]}["Loss Amount"] == "financial_loss"
+
+
+def test_import_resolves_unique_punctuation_variants_of_approved_references(db):
+    content = _csv_row(incident_id="SYNTHETIC-NORMALIZED-REF-001", status="Under-Investigation")
+    content = content.replace(b"Card Linkage Change", b"Card-Linkage Change")
+    analysis = analyze_import(db, "synthetic-reference-normalization.csv", content, currency_override="ETB")
+    assert analysis.preview.rejected_rows == 0
+    row = analysis.importable_rows[0]
+    assert row["category"].name == "Card Linkage Change"
+    assert row["status"].name == "Under Investigation"
 
 
 @pytest.mark.parametrize(

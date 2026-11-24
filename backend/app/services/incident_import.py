@@ -144,6 +144,30 @@ def _key(value: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
 
+def _reference_index(items: list[Any]) -> tuple[dict[str, Any], dict[str, list[Any]]]:
+    """Index approved reference names for exact and punctuation-insensitive matching."""
+    exact: dict[str, Any] = {}
+    normalized: dict[str, list[Any]] = {}
+    for item in items:
+        exact[item.name.casefold()] = item
+        normalized.setdefault(_key(item.name), []).append(item)
+    return exact, normalized
+
+
+def _resolve_reference(value: str, index: tuple[dict[str, Any], dict[str, list[Any]]]) -> tuple[Any | None, bool]:
+    """Return a unique approved reference and whether normalized matching was ambiguous."""
+    if not value:
+        return None, False
+    exact, normalized = index
+    match = exact.get(value.casefold())
+    if match is not None:
+        return match, False
+    candidates = normalized.get(_key(value), [])
+    if len(candidates) == 1:
+        return candidates[0], False
+    return None, len(candidates) > 1
+
+
 def _matrix(
     filename: str,
     content: bytes,
@@ -368,11 +392,15 @@ def analyze_import(
     if override and not re.fullmatch(r"[A-Z]{3}", override):
         raise ImportFileError("Currency override must be a three-letter currency code.")
 
-    categories = {item.name.casefold(): item for item in db.scalars(select(FraudType))}
+    category_rows = list(db.scalars(select(FraudType)))
+    categories = _reference_index(category_rows)
     subtypes = list(db.scalars(select(FraudSubtype)))
-    subtype_map = {(item.fraud_type_id, item.name.casefold()): item for item in subtypes}
-    statuses = {item.name.casefold(): item for item in db.scalars(select(IncidentStatus))}
-    branches = {item.name.casefold(): item for item in db.scalars(select(Branch))}
+    subtype_indexes = {
+        category.id: _reference_index([item for item in subtypes if item.fraud_type_id == category.id])
+        for category in category_rows
+    }
+    statuses = _reference_index(list(db.scalars(select(IncidentStatus))))
+    branches = _reference_index(list(db.scalars(select(Branch))))
     references = [_text(values.get("incident_ref")) for _, values in source_rows]
     references = [reference for reference in references if reference]
     existing = set(db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.in_(references)))) if references else set()
@@ -409,15 +437,17 @@ def analyze_import(
         normalized["channel"] = channel
 
         category_name = _text(values.get("category"))
-        category = categories.get(category_name.casefold()) if category_name else None
+        category, category_ambiguous = _resolve_reference(category_name, categories)
         if category_name and not category:
-            row_errors.append("Fraud Category must match an existing reference value")
+            row_errors.append("Fraud Category matches multiple references after punctuation normalization; resolve it before import"
+                              if category_ambiguous else "Fraud Category must match an existing reference value")
         normalized["category"] = category
 
         type_name = _text(values.get("fraud_type"))
-        subtype = subtype_map.get((category.id, type_name.casefold())) if category and type_name else None
+        subtype, subtype_ambiguous = _resolve_reference(type_name, subtype_indexes.get(category.id, ({}, {}))) if category else (None, False)
         if type_name and (not category or not subtype):
-            row_errors.append("Fraud Type must match an active type under the selected Fraud Category")
+            row_errors.append("Fraud Type matches multiple references after punctuation normalization; resolve it before import"
+                              if subtype_ambiguous else "Fraud Type must match an active type under the selected Fraud Category")
         normalized["subtype"] = subtype
 
         severity_text = _text(values.get("severity"))
@@ -464,9 +494,10 @@ def analyze_import(
         normalized["currency"] = currency
 
         branch_name = _text(values.get("branch"))
-        branch = branches.get(branch_name.casefold()) if branch_name else None
+        branch, branch_ambiguous = _resolve_reference(branch_name, branches)
         if branch_name and not branch:
-            row_errors.append("Responsible Branch must match an existing reference value")
+            row_errors.append("Responsible Branch matches multiple references after punctuation normalization; resolve it before import"
+                              if branch_ambiguous else "Responsible Branch must match an existing reference value")
         normalized["branch"] = branch
 
         external_reference = _text(values.get("external_reference")) or None
@@ -475,9 +506,10 @@ def analyze_import(
         normalized["external_reference"] = external_reference
 
         status_name = _text(values.get("status"))
-        status_row = statuses.get(status_name.casefold())
+        status_row, status_ambiguous = _resolve_reference(status_name, statuses)
         if status_name and not status_row:
-            row_errors.append("Incident Status must match an existing reference value")
+            row_errors.append("Incident Status matches multiple references after punctuation normalization; resolve it before import"
+                              if status_ambiguous else "Incident Status must match an existing reference value")
         normalized["status"] = status_row
 
         if not incident_ref and not (category and category.is_active and category.code):
