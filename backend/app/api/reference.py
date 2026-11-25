@@ -3,7 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_any_permission, require_permission
@@ -25,6 +25,8 @@ class RefItem(BaseModel):
     is_active: bool = True
     fraud_type_id: uuid.UUID | None = None
     can_register: bool | None = None
+    subtype_count: int | None = None
+    code_locked: bool | None = None
 
 
 class RefCreate(BaseModel):
@@ -115,6 +117,20 @@ class ChannelList(BaseModel):
     values: list[str] = Field(max_length=100)
 
 
+class ManagedChannel(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    is_active: bool
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class ManagedChannelList(BaseModel):
+    values: list[ManagedChannel] = Field(max_length=200)
+
+
 class BranchCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     code: str | None = Field(default=None, max_length=50)
@@ -124,12 +140,16 @@ class BranchCreate(BaseModel):
 def fraud_types(include_inactive: bool = False, ctx: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
     if include_inactive and REFERENCE_MANAGE not in ctx.permissions:
         raise HTTPException(403, "Reference administration permission is required to view inactive fraud types")
-    stmt = select(FraudType).order_by(FraudType.sort_order, FraudType.name)
+    subtype_count = select(func.count(FraudSubtype.id)).where(FraudSubtype.fraud_type_id == FraudType.id).scalar_subquery()
+    has_incidents = exists(select(Incident.id).where(Incident.fraud_type_id == FraudType.id))
+    code_locked = (FraudType.next_incident_sequence > 1) | has_incidents
+    stmt = select(FraudType, subtype_count, code_locked).order_by(FraudType.sort_order, FraudType.name)
     if not include_inactive:
         stmt = stmt.where(FraudType.is_active.is_(True))
-    rows = db.scalars(stmt).all()
+    rows = db.execute(stmt).all()
     return [RefItem(id=row.id, name=row.name, code=row.code, description=row.description,
-                    is_active=row.is_active, can_register=bool(row.code and row.is_active)) for row in rows]
+                    is_active=row.is_active, can_register=bool(row.code and row.is_active),
+                    subtype_count=count, code_locked=locked) for row, count, locked in rows]
 
 
 @router.get("/statuses", response_model=list[RefItem])
@@ -326,15 +346,85 @@ def configure_channels(body: ChannelList, ctx: AuthContext = Depends(require_per
         raise HTTPException(422, "Channel names must be at most 100 characters")
     if len({value.casefold() for value in values}) != len(values):
         raise HTTPException(409, "Channel names must be unique regardless of letter case")
-    key = "incident_channels"
-    setting = db.get(SystemSetting, key)
-    old = json.loads(setting.value) if setting else []
+    setting_key = "incident_channels"
+    setting = db.get(SystemSetting, setting_key)
+    try:
+        stored = json.loads(setting.value) if setting else []
+    except (TypeError, json.JSONDecodeError):
+        stored = []
+    if isinstance(stored, dict):
+        old = stored.get("active", [])
+        inactive = stored.get("inactive", [])
+    else:
+        old, inactive = stored, []
+    old = old if isinstance(old, list) else []
+    inactive = inactive if isinstance(inactive, list) else []
+    inactive_by_key = {value.casefold(): value for value in inactive if isinstance(value, str)}
+    old_by_key = {value.casefold(): value for value in old if isinstance(value, str)}
+    new_keys = {value.casefold() for value in values}
+    for channel_key, value in old_by_key.items():
+        if channel_key not in new_keys:
+            inactive_by_key[channel_key] = value
+    for value in values:
+        inactive_by_key.pop(value.casefold(), None)
     if setting is None:
-        setting = SystemSetting(key=key, value=json.dumps(values), description="Approved incident detection channel values")
+        setting = SystemSetting(key=setting_key, value=json.dumps({"active": values, "inactive": sorted(inactive_by_key.values(), key=str.casefold)}), description="Approved incident detection channel values")
         db.add(setting)
     else:
-        setting.value = json.dumps(values)
-    record_audit(db, user_id=ctx.user.id, action="REFERENCE_CHANNELS_UPDATED", record_type="reference", record_ref=key,
+        setting.value = json.dumps({"active": values, "inactive": sorted(inactive_by_key.values(), key=str.casefold)})
+    record_audit(db, user_id=ctx.user.id, action="REFERENCE_CHANNELS_UPDATED", record_type="reference", record_ref=setting_key,
                  previous_value={"values": old}, new_value={"values": values})
     db.commit()
     return values
+
+
+@router.get("/channels/manage", response_model=ManagedChannelList)
+def managed_channels(ctx: AuthContext = Depends(require_permission(REFERENCE_MANAGE)), db: Session = Depends(get_db)):
+    setting = db.get(SystemSetting, "incident_channels")
+    if setting is None:
+        active = available_channels(db)
+        inactive: list[str] = []
+    else:
+        try:
+            stored = json.loads(setting.value)
+        except (TypeError, json.JSONDecodeError):
+            stored = []
+        if isinstance(stored, dict):
+            active = stored.get("active", [])
+            inactive = stored.get("inactive", [])
+        else:
+            active, inactive = stored, []
+    if not isinstance(active, list):
+        active = []
+    if not isinstance(inactive, list):
+        inactive = []
+    rows = [ManagedChannel(name=value, is_active=True) for value in active if isinstance(value, str) and value.strip()]
+    rows.extend(ManagedChannel(name=value, is_active=False) for value in inactive if isinstance(value, str) and value.strip())
+    return ManagedChannelList(values=sorted(rows, key=lambda item: (not item.is_active, item.name.casefold())))
+
+
+@router.put("/channels/manage", response_model=ManagedChannelList)
+def update_managed_channels(body: ManagedChannelList, ctx: AuthContext = Depends(require_permission(REFERENCE_MANAGE)), db: Session = Depends(get_db)):
+    values = [ManagedChannel(name=item.name.strip(), is_active=item.is_active) for item in body.values]
+    if any(not item.name for item in values):
+        raise HTTPException(422, "Channel names cannot be blank")
+    if len({item.name.casefold() for item in values}) != len(values):
+        raise HTTPException(409, "Channel names must be unique regardless of letter case")
+    active = sorted({item.name for item in values if item.is_active}, key=str.casefold)
+    inactive = sorted({item.name for item in values if not item.is_active}, key=str.casefold)
+    key = "incident_channels"
+    setting = db.get(SystemSetting, key)
+    try:
+        old = json.loads(setting.value) if setting else []
+    except (TypeError, json.JSONDecodeError):
+        old = []
+    serialized = {"active": active, "inactive": inactive}
+    if setting is None:
+        setting = SystemSetting(key=key, value=json.dumps(serialized), description="Approved incident detection channel values")
+        db.add(setting)
+    else:
+        setting.value = json.dumps(serialized)
+    record_audit(db, user_id=ctx.user.id, action="REFERENCE_CHANNELS_UPDATED", record_type="reference", record_ref=key,
+                 previous_value={"values": old}, new_value=serialized)
+    db.commit()
+    return ManagedChannelList(values=sorted(values, key=lambda item: (not item.is_active, item.name.casefold())))

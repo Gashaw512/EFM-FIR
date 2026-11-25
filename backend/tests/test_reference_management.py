@@ -92,3 +92,64 @@ def test_business_fraud_type_code_accepts_weg_prefix_without_double_prefixing_id
     updated = client.patch(f"/api/reference/fraud-types/{category['id']}", json={"code": "WEG-SCR"}, headers=admin)
     assert updated.status_code == 200
     assert updated.json()["code"] == "SCR"
+
+
+def test_reference_admin_metadata_reports_subtype_count_and_locked_id_code(client, actors):
+    admin = actors["headers"]["admin"]
+    officer = actors["headers"]["officer"]
+    created = client.post("/api/reference/fraud-types", json={
+        "name": "Synthetic Reference Admin Summary Type", "code": "SRA",
+    }, headers=admin)
+    assert created.status_code == 201, created.text
+    type_id = created.json()["id"]
+    initial = next(item for item in client.get("/api/reference/fraud-types", params={"include_inactive": "true"}, headers=admin).json() if item["id"] == type_id)
+    assert initial["subtype_count"] == 0 and initial["code_locked"] is False
+
+    subtype = client.post("/api/reference/fraud-subtypes", json={"fraud_type_id": type_id, "name": "Synthetic Summary Subtype"}, headers=admin)
+    assert subtype.status_code == 201, subtype.text
+    category = next(item for item in client.get("/api/reference/fraud-types", params={"include_inactive": "true"}, headers=admin).json() if item["id"] == type_id)
+    assert category["subtype_count"] == 1
+
+    saved = client.post("/api/incidents", json={
+        "registration_request_id": str(uuid.uuid4()), "date_detected": "2026-10-14",
+        "fraud_category_id": type_id, "severity": "Low", "brief_description": "Synthetic code lock test",
+        "financial_loss": "0.00", "amount_recovered": "0.00", "action": "save",
+    }, headers=officer)
+    assert saved.status_code == 201, saved.text
+    category = next(item for item in client.get("/api/reference/fraud-types", params={"include_inactive": "true"}, headers=admin).json() if item["id"] == type_id)
+    assert category["code_locked"] is True
+
+
+def test_reporting_channels_admin_lifecycle_is_audited_and_legacy_list_stays_compatible(client, actors, db):
+    admin = actors["headers"]["admin"]
+    officer = actors["headers"]["officer"]
+    denied = client.get("/api/reference/channels/manage", headers=officer)
+    assert denied.status_code == 403
+
+    added = client.put("/api/reference/channels/manage", json={"values": [
+        {"name": "Synthetic Managed Channel", "is_active": True},
+    ]}, headers=admin)
+    assert added.status_code == 200, added.text
+    assert added.json()["values"] == [{"name": "Synthetic Managed Channel", "is_active": True}]
+    assert "Synthetic Managed Channel" in client.get("/api/reference/channels", headers=officer).json()
+
+    deactivated = client.put("/api/reference/channels/manage", json={"values": [
+        {"name": "Synthetic Managed Channel", "is_active": False},
+    ]}, headers=admin)
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["values"] == [{"name": "Synthetic Managed Channel", "is_active": False}]
+    assert "Synthetic Managed Channel" not in client.get("/api/reference/channels", headers=officer).json()
+
+    legacy = client.put("/api/reference/channels", json={"values": ["Synthetic Managed Channel"]}, headers=admin)
+    assert legacy.status_code == 200 and legacy.json() == ["Synthetic Managed Channel"]
+    managed = client.get("/api/reference/channels/manage", headers=admin)
+    assert managed.status_code == 200
+    assert managed.json()["values"] == [{"name": "Synthetic Managed Channel", "is_active": True}]
+
+    duplicate = client.put("/api/reference/channels/manage", json={"values": [
+        {"name": "Synthetic Duplicate", "is_active": True},
+        {"name": " synthetic duplicate ", "is_active": False},
+    ]}, headers=admin)
+    assert duplicate.status_code == 409
+    actions = db.scalars(select(AuditLog.action).where(AuditLog.record_type == "reference")).all()
+    assert "REFERENCE_CHANNELS_UPDATED" in actions

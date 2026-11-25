@@ -858,6 +858,8 @@ def available_channels(db: Session) -> list[str]:
     if setting:
         try:
             configured = json.loads(setting.value)
+            if isinstance(configured, dict):
+                configured = configured.get("active", [])
             if isinstance(configured, list) and all(isinstance(value, str) for value in configured):
                 return sorted({value.strip() for value in configured if value.strip()}, key=str.casefold)
         except (TypeError, json.JSONDecodeError):
