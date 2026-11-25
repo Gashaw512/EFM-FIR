@@ -60,6 +60,7 @@ export default function IncidentDetails() {
   const [statusReason, setStatusReason] = useState("");
   const [confirmationReason, setConfirmationReason] = useState("");
   const [entitySearchValue, setEntitySearchValue] = useState("");
+  const [entityRole, setEntityRole] = useState("");
   const [entitySource, setEntitySource] = useState("");
   const [entityEvidence, setEntityEvidence] = useState("");
   const [victimSearchValue, setVictimSearchValue] = useState("");
@@ -131,9 +132,9 @@ export default function IncidentDetails() {
   });
   const linkEntity = useMutation({
     mutationFn: async (entityId: string) => api.post(`/entities/${entityId}/incidents/${incidentId}`, {
-      role: "Associated with incident", source: entitySource.trim(), evidence_reference: entityEvidence.trim() || null,
+      role: entityRole.trim() || null, source: entitySource.trim(), evidence_reference: entityEvidence.trim() || null,
     }),
-    onSuccess: () => { setError(null); setEntitySource(""); invalidate(); entityLookup.mutate(); },
+    onSuccess: () => { setError(null); invalidate(); entityLookup.mutate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const victimLookup = useMutation({
@@ -276,21 +277,22 @@ export default function IncidentDetails() {
 
       {fullView && can("entity.view") && <section id="people-organizations" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
-          <h2 className="text-sm font-semibold text-ink-strong">Associated people and organizations</h2>
-          <p className="mt-1 text-xs text-ink-muted">Linked profiles can appear in more than one incident. A reported association is not a finding of wrongdoing.</p>
+          <h2 className="text-sm font-semibold text-ink-strong">People and organizations associated with this incident</h2>
+          <p className="mt-1 text-xs text-ink-muted">Each relationship is recorded for this incident. A reported or suspected association is not proof of wrongdoing.</p>
         </div>
         {incident.associated_entities.length ? <ul className="divide-y divide-line px-5">{incident.associated_entities.map((entity) => <li key={entity.entity_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-          <Link className="font-medium text-ink-strong hover:underline" to={`/entities/${entity.entity_id}`}>{entity.entity_ref}</Link>
-          <span className="text-sm text-ink-muted">{entity.entity_type} · {entity.association_status}</span>
+          <div><Link className="font-medium text-ink-strong hover:underline" to={`/entities/${entity.entity_id}`}>{entity.entity_ref}</Link><div className="text-xs text-ink-muted">Incident role: {entity.role ?? "Not specified"}</div></div>
+          <span className="text-sm text-ink-muted">{entity.entity_type} · {entity.association_status} association</span>
         </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No profiles are linked to this incident.</p>}
         {can("entity.edit") && <div className="border-t border-line p-5">
           <h3 className="text-sm font-semibold text-ink-strong">Find and link an existing profile</h3>
-          <p className="mt-1 text-xs text-ink-muted">Search an exact identifier or contact value. Linking is optional; a recorded association is not a finding of wrongdoing.</p>
+          <p className="mt-1 text-xs text-ink-muted">Search by an authorized exact identifier. Record the person or organization’s role in this incident; association does not establish guilt. If the person is unidentified, add an Unknown profile without inventing identity details.</p>
           <form onSubmit={(event) => { event.preventDefault(); entityLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
             <input required aria-label="Entity identifier search" className={inputClass} value={entitySearchValue} onChange={(event) => setEntitySearchValue(event.target.value)} placeholder="Identifier or contact reference" />
             <button className={buttonSecondary} disabled={entityLookup.isPending}>{entityLookup.isPending ? "Searching" : "Find profiles"}</button>
           </form>
           {entityLookup.data && entityLookup.data.items.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <label className="text-sm">Role in this incident <span className="text-ink-muted">(optional)</span><input aria-label="Role in this incident" className={`${inputClass} mt-1`} maxLength={100} value={entityRole} onChange={(event) => setEntityRole(event.target.value)} placeholder="For example: beneficiary or intermediary" /><span className="mt-1 block text-xs text-ink-muted">Use a short description of reported involvement, not a conclusion or sensitive identifier.</span></label>
             <label className="text-sm">Information source for this association<input aria-label="Association source" className={`${inputClass} mt-1`} value={entitySource} onChange={(event) => setEntitySource(event.target.value)} placeholder="Required only if you link a profile" /></label>
             <label className="text-sm">Evidence reference (optional)<input className={`${inputClass} mt-1`} value={entityEvidence} onChange={(event) => setEntityEvidence(event.target.value)} /></label>
           </div>}

@@ -109,6 +109,54 @@ def test_entity_can_be_reused_across_incidents_and_linking_is_authorized(client,
                        headers=actors["headers"]["manager"], json={"source": "Unauthorized link"}).status_code == 403
 
 
+def test_incident_specific_entity_role_unknown_party_and_audited_correction(client, actors, db):
+    officer = actors["headers"]["officer"]
+    incident = add_incident(db, actors["users"]["officer"], ref="EFM-UNKNOWN-PARTY-501", when=date(2026, 10, 5),
+                            fraud_type="Social Engineering Fraud", status="Submitted")
+    unknown = client.post("/api/entities", headers=officer, json={
+        "entity_type": "Unknown", "incident_id": str(incident.id), "association_role": "Unidentified suspected perpetrator",
+        "source": "Synthetic incident report",
+    })
+    assert unknown.status_code == 201, unknown.text
+    entity_id = unknown.json()["id"]
+    assert unknown.json()["entity_type"] == "Unknown"
+    assert unknown.json()["associations"][0]["role"] == "Unidentified suspected perpetrator"
+
+    incident_detail = client.get(f"/api/incidents/{incident.id}", headers=officer)
+    assert incident_detail.status_code == 200, incident_detail.text
+    assert incident_detail.json()["associated_entities"][0]["role"] == "Unidentified suspected perpetrator"
+
+    organization = client.post("/api/entities", headers=officer, json={
+        "entity_type": "Organization", "full_name": "Synthetic UAT Beneficiary Organization 501",
+        "incident_id": str(incident.id), "association_role": "Reported beneficiary", "source": "Synthetic incident report",
+    })
+    assert organization.status_code == 201, organization.text
+    relations = client.get(f"/api/incidents/{incident.id}", headers=officer).json()["associated_entities"]
+    assert len(relations) == 2
+    assert {item["role"] for item in relations} == {"Unidentified suspected perpetrator", "Reported beneficiary"}
+
+    corrected = client.patch(f"/api/entities/{entity_id}/incidents/{incident.id}", headers=officer, json={
+        "role": "Possible intermediary", "reason": "Synthetic review clarified reported involvement",
+    })
+    assert corrected.status_code == 200, corrected.text
+    association = corrected.json()["associations"][0]
+    assert association["role"] == "Possible intermediary"
+    assert association["association_status"] == "Reported"
+    assert [event["new_status"] for event in association["history"]] == ["Reported"]
+    relations = client.get(f"/api/incidents/{incident.id}", headers=officer).json()["associated_entities"]
+    assert any(item["role"] == "Possible intermediary" for item in relations)
+
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "ENTITY_INCIDENT_ROLE_UPDATED"))
+    assert audit is not None
+    assert audit.previous_value == {"incident_ref": incident.incident_ref, "role": "Unidentified suspected perpetrator"}
+    assert audit.new_value == {"incident_ref": incident.incident_ref, "role": "Possible intermediary"}
+
+    denied = client.patch(f"/api/entities/{entity_id}/incidents/{incident.id}", headers=actors["headers"]["manager"], json={
+        "role": "Unauthorized edit", "reason": "Synthetic unauthorized role update",
+    })
+    assert denied.status_code == 403
+
+
 def test_indicator_reuse_normalization_relationships_and_detail_masking(client, actors, db):
     officer = actors["users"]["officer"]
     first = add_incident(db, officer, ref="EFM-IND-LINK-301", when=date(2026, 8, 1),

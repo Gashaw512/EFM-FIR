@@ -20,12 +20,12 @@ const EMPTY: ProfileForm = { entity_type: "Individual", full_name: "", alias: ""
 const STATUSES = ["Suspected", "Confirmed", "Reported", "Unknown", "Cleared"];
 const PAGE_SIZE = 20;
 
-function profileBody(form: ProfileForm, create: boolean, incidentId?: string, source?: string, evidence?: string) {
+function profileBody(form: ProfileForm, create: boolean, incidentId?: string, source?: string, evidence?: string, associationRole?: string) {
   const body: Record<string, unknown> = { entity_type: form.entity_type, full_name: form.full_name || null, alias: form.alias || null,
     identification_reference: form.identification_reference || null, telephone_number: form.telephone_number || null,
     email: form.email || null, bank_account_references: form.bank_account_references.split("\n").map((x) => x.trim()).filter(Boolean),
     address: form.address || null, country_region: form.country_region || null, notes: form.notes || null };
-  if (create && incidentId) Object.assign(body, { incident_id: incidentId, source, evidence_reference: evidence || null });
+  if (create && incidentId) Object.assign(body, { incident_id: incidentId, source, evidence_reference: evidence || null, association_role: associationRole?.trim() || null });
   if (!create) body.reason = form.reason;
   return body;
 }
@@ -47,6 +47,8 @@ export default function EntityRegistry() {
   const [form, setForm] = useState<ProfileForm>(EMPTY);
   const [incidentId, setIncidentId] = useState("");
   const [createIncidentId, setCreateIncidentId] = useState("");
+  const [createAssociationRole, setCreateAssociationRole] = useState("");
+  const [linkRole, setLinkRole] = useState("");
   const [linkSource, setLinkSource] = useState("");
   const [linkEvidence, setLinkEvidence] = useState("");
   const [reviewStatus, setReviewStatus] = useState("Suspected");
@@ -54,7 +56,10 @@ export default function EntityRegistry() {
   const [reviewSource, setReviewSource] = useState("");
   const [reviewEvidence, setReviewEvidence] = useState("");
   const [confidence, setConfidence] = useState("");
+  const [associationRoles, setAssociationRoles] = useState<Record<string, string>>({});
+  const [associationRoleReasons, setAssociationRoleReasons] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [associationNotice, setAssociationNotice] = useState("");
   const [linkIndicatorType, setLinkIndicatorType] = useState(INDICATOR_TYPES[0]);
   const [linkIndicatorValue, setLinkIndicatorValue] = useState("");
   const [checkedIndicatorKey, setCheckedIndicatorKey] = useState("");
@@ -81,14 +86,18 @@ export default function EntityRegistry() {
     queryFn: async () => (await api.get<{ items: IncidentRef[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "created_at" } })).data.items });
 
   const create = useMutation({ mutationFn: async (body: Record<string, unknown>) => (await api.post<EntityDetail>("/entities", body)).data,
-    onSuccess: (data) => { setError(""); setCreateOpen(false); void qc.invalidateQueries({ queryKey: ["entities"] }); navigate(incidentFromQuery ? `/incidents/${incidentFromQuery}` : `/entities/${data.id}`); },
+    onSuccess: (data) => { setError(""); setCreateOpen(false); setCreateAssociationRole(""); void qc.invalidateQueries({ queryKey: ["entities"] }); navigate(incidentFromQuery ? `/incidents/${incidentFromQuery}` : `/entities/${data.id}`); },
     onError: (e) => setError(errorMessage(e)) });
   const update = useMutation({ mutationFn: async () => api.patch(`/entities/${entityId}`, profileBody(form, false)),
     onSuccess: () => { setError(""); setEditing(false); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
     onError: (e) => setError(errorMessage(e)) });
-  const associate = useMutation({ mutationFn: async () => api.post(`/entities/${entityId}/incidents/${incidentId}`, { role: "Associated entity", source: linkSource, evidence_reference: linkEvidence || null }),
-    onSuccess: () => { setError(""); setIncidentId(""); setLinkSource(""); setLinkEvidence(""); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
+  const associate = useMutation({ mutationFn: async () => api.post(`/entities/${entityId}/incidents/${incidentId}`, { role: linkRole.trim() || null, source: linkSource, evidence_reference: linkEvidence || null }),
+    onSuccess: () => { setError(""); setIncidentId(""); setLinkRole(""); setLinkSource(""); setLinkEvidence(""); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
     onError: (e) => setError(errorMessage(e)) });
+  const updateAssociationRole = useMutation({ mutationFn: async (change: { incidentId: string; role: string; reason: string }) => api.patch(
+      `/entities/${entityId}/incidents/${change.incidentId}`, { role: change.role.trim() || null, reason: change.reason.trim() }),
+    onSuccess: () => { setError(""); setAssociationNotice("Incident relationship role updated. The change was recorded in audit history."); void qc.invalidateQueries({ queryKey: ["entity", entityId] }); void qc.invalidateQueries({ queryKey: ["entities"] }); },
+    onError: (e) => { setAssociationNotice(""); setError(errorMessage(e)); } });
   const review = useMutation({ mutationFn: async (associationId: string) => api.patch(`/entities/${entityId}/incidents/${associationId}/review`, {
       association_status: reviewStatus, reason: reviewReason, source: reviewSource || null,
       evidence_reference: reviewEvidence || null, confidence: confidence || null }),
@@ -117,7 +126,7 @@ export default function EntityRegistry() {
 
   const onCreate = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const data = new FormData(e.currentTarget);
     create.mutate(profileBody(form, true, createIncidentId || undefined,
-      String(data.get("source") || ""), String(data.get("evidence") || ""))); };
+      String(data.get("source") || ""), String(data.get("evidence") || ""), createAssociationRole)); };
   const bind = (key: keyof ProfileForm) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value })) });
 
   if (entityId) {
@@ -132,6 +141,7 @@ export default function EntityRegistry() {
     return <div className="space-y-5">
       <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to entities</Link>} />
       {error && <ErrorState message={error} />}
+      {associationNotice && <p role="status" className="rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success">{associationNotice}</p>}
       <Card title="Person or organization profile">
         <p className="mb-3 text-xs text-ink-muted">Association status describes the recorded relationship and its review state. It does not establish ownership, responsibility, or wrongdoing.</p>
         {!sensitive && <p className="mb-3 text-sm text-ink-muted">Some personal details are hidden based on your access.</p>}
@@ -158,12 +168,18 @@ export default function EntityRegistry() {
       <Card title="Related incidents">
         {can("entity.edit") && <form onSubmit={(e) => { e.preventDefault(); associate.mutate(); }} className="mb-4 grid gap-2 sm:grid-cols-4">
           <select className={inputClass} required value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">Select incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select>
+          <input className={inputClass} maxLength={100} placeholder="Role in this incident (optional)" value={linkRole} onChange={(e) => setLinkRole(e.target.value)} />
           <input className={inputClass} required maxLength={255} placeholder="Information source" value={linkSource} onChange={(e) => setLinkSource(e.target.value)} />
           <input className={inputClass} maxLength={255} placeholder="Evidence reference (optional)" value={linkEvidence} onChange={(e) => setLinkEvidence(e.target.value)} />
-          <button className={buttonPrimary} disabled={associate.isPending}>Associate incident</button>
+          <button className={`${buttonPrimary} sm:col-span-4 sm:justify-self-end`} disabled={associate.isPending}>Associate incident</button>
         </form>}
         {entity.associations.length === 0 ? <EmptyState title="No related incidents" description="This profile has no incident associations." /> : <div className="space-y-4">{entity.associations.map((a) => <div key={a.incident_id} className="rounded-md border border-line p-3"><div className="flex flex-wrap justify-between gap-2"><div><Link className="font-semibold text-ink-strong" to={`/incidents/${a.incident_id}`}>{a.incident_ref}</Link><div className="text-xs text-ink-muted">{a.detection_date} · {a.role ?? "Association"}</div></div><span className="rounded bg-surface-alt px-2 py-1 text-xs font-medium">{a.association_status}</span></div><div className="mt-2 text-xs text-ink-muted">Source: {a.source ?? "Not recorded"} · Evidence: {a.evidence_reference ?? "Not recorded"} · Confidence: {a.confidence ?? "Not assessed"}</div>
-          {can("entity.review") && <form onSubmit={(e) => { e.preventDefault(); review.mutate(a.incident_id); }} className="mt-3 grid gap-2 sm:grid-cols-5"><select className={inputClass} value={reviewStatus} onChange={(e) => setReviewStatus(e.target.value)}>{STATUSES.filter((s) => s !== a.association_status).map((s) => <option key={s}>{s}</option>)}</select><input className={inputClass} required minLength={5} placeholder="Review reason" value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Source" value={reviewSource} onChange={(e) => setReviewSource(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Evidence reference" value={reviewEvidence} onChange={(e) => setReviewEvidence(e.target.value)} /><div className="flex gap-2"><input className={inputClass} type="number" min="0" max="100" step="0.01" required={reviewStatus === "Confirmed"} placeholder="Confidence %" value={confidence} onChange={(e) => setConfidence(e.target.value)} /><button className="rounded border px-2 text-sm" disabled={review.isPending}>Review</button></div></form>}
+          {can("entity.edit") && <form onSubmit={(e) => { e.preventDefault(); updateAssociationRole.mutate({ incidentId: a.incident_id, role: associationRoles[a.incident_id] ?? a.role ?? "", reason: associationRoleReasons[a.incident_id] ?? "" }); }} className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="text-xs text-ink-muted">Role in this incident<input className={`${inputClass} mt-1 text-sm text-ink`} maxLength={100} value={associationRoles[a.incident_id] ?? a.role ?? ""} onChange={(e) => setAssociationRoles({ ...associationRoles, [a.incident_id]: e.target.value })} placeholder="Optional; e.g. intermediary" /></label>
+            <label className="text-xs text-ink-muted">Reason for correction<input className={`${inputClass} mt-1 text-sm text-ink`} required minLength={5} value={associationRoleReasons[a.incident_id] ?? ""} onChange={(e) => setAssociationRoleReasons({ ...associationRoleReasons, [a.incident_id]: e.target.value })} placeholder="Required; recorded in audit history" /></label>
+            <button className="self-end rounded border px-3 py-2 text-sm" disabled={updateAssociationRole.isPending}>Save role</button>
+          </form>}
+          {can("entity.review") && <form onSubmit={(e) => { e.preventDefault(); review.mutate(a.incident_id); }} className="mt-3 grid gap-2 sm:grid-cols-5"><select className={inputClass} value={reviewStatus} onChange={(e) => setReviewStatus(e.target.value)}>{STATUSES.filter((s) => s !== a.association_status).map((s) => <option key={s}>{s}</option>)}</select><input className={inputClass} required minLength={5} placeholder="Review reason" value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Source" value={reviewSource} onChange={(e) => setReviewSource(e.target.value)} /><input className={inputClass} required={reviewStatus === "Confirmed"} placeholder="Evidence reference" value={reviewEvidence} onChange={(e) => setReviewEvidence(e.target.value)} /><div className="flex gap-2"><input className={inputClass} type="number" min="0" max="100" step="0.01" required={reviewStatus === "Confirmed"} placeholder="Confidence %" value={confidence} onChange={(e) => setConfidence(e.target.value)} /><button className="rounded border px-2 text-sm" disabled={review.isPending}>Review status</button></div></form>}
           <ol className="mt-3 divide-y divide-line">{a.history.map((h, idx) => <li key={`${h.changed_at}-${idx}`} className="py-2 text-xs"><b>{h.previous_status ?? "Initial"} → {h.new_status}</b> · {h.changed_by} · {new Date(h.changed_at).toLocaleString()}<div>{h.reason}</div></li>)}</ol>
         </div>)}</div>}
       </Card>
@@ -171,9 +187,9 @@ export default function EntityRegistry() {
   }
 
   return <div className="space-y-5">
-    <PageHeader title="People & Organizations" description="Reusable profiles linked to reported incidents. An association is not a finding of wrongdoing." actions={canCreateEntity ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateOpen((v) => !v); }}>Add person or organization</button> : undefined} />
+    <PageHeader title="People & Organizations" description="Reusable profiles linked to reported incidents. An association is not a finding of wrongdoing." actions={canCreateEntity ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateAssociationRole(""); setCreateOpen((v) => !v); }}>Add person or organization</button> : undefined} />
     {error && <ErrorState message={error} />}
-    {createOpen && <Card title="Add person or organization"><p className="mb-3 text-sm text-ink-muted">Search existing profiles before adding a new one. A matching name alone may refer to a different person or organization.</p><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
+    {createOpen && <Card title="Add person or organization"><p className="mb-3 text-sm text-ink-muted">Search existing profiles before adding a new one. A matching name alone may refer to a different person or organization. An association records reported information; it does not establish wrongdoing. Select Unknown if the person or organization has not been identified.</p><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
       <label className="text-sm">Full name<input className={inputClass} {...bind("full_name")} /></label>
       <label className="text-sm">Alias<input className={inputClass} {...bind("alias")} /></label>
@@ -181,7 +197,7 @@ export default function EntityRegistry() {
       <label className="text-sm">Telephone<input className={inputClass} {...bind("telephone_number")} /></label>
       <label className="text-sm">Email<input className={inputClass} type="email" {...bind("email")} /></label>
       <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-medium text-ink-strong">Additional profile details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">Bank account references, one per line<textarea rows={3} className={inputClass} {...bind("bank_account_references")} /></label><label className="text-sm">Address<textarea rows={3} className={inputClass} {...bind("address")} /></label><label className="text-sm">Country / Region<input className={inputClass} {...bind("country_region")} /></label><label className="text-sm">Notes<textarea rows={3} className={inputClass} {...bind("notes")} /></label></div></details>
-      <details className="sm:col-span-2" open={!!createIncidentId}><summary className="cursor-pointer text-sm font-medium text-ink-strong">Link to an incident (optional)</summary><div className="mt-3 grid gap-3 sm:grid-cols-3"><select className={inputClass} value={createIncidentId} onChange={(event) => setCreateIncidentId(event.target.value)}><option value="">No incident selected</option>{sourceIncident.data && <option value={sourceIncident.data.id}>{sourceIncident.data.incident_ref}</option>}{incidents.data?.filter((i) => i.id !== sourceIncident.data?.id).map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select><input className={inputClass} name="source" required={!!createIncidentId} maxLength={255} placeholder="Association source" /><input className={inputClass} name="evidence" maxLength={255} placeholder="Evidence reference (optional)" /></div></details>
+      <details className="sm:col-span-2" open={!!createIncidentId}><summary className="cursor-pointer text-sm font-medium text-ink-strong">Link to an incident (optional)</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><select className={inputClass} value={createIncidentId} onChange={(event) => setCreateIncidentId(event.target.value)}><option value="">No incident selected</option>{sourceIncident.data && <option value={sourceIncident.data.id}>{sourceIncident.data.incident_ref}</option>}{incidents.data?.filter((i) => i.id !== sourceIncident.data?.id).map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select>{createIncidentId && <><label className="text-sm">Role in this incident <span className="text-ink-muted">(optional)</span><input className={`${inputClass} mt-1`} maxLength={100} value={createAssociationRole} onChange={(event) => setCreateAssociationRole(event.target.value)} placeholder="For example: suspected perpetrator" /></label><label className="text-sm">Information source <span className="text-danger">*</span><input className={`${inputClass} mt-1`} name="source" required maxLength={255} placeholder="Where this association was reported" /></label><label className="text-sm">Evidence reference <span className="text-ink-muted">(optional)</span><input className={`${inputClass} mt-1`} name="evidence" maxLength={255} placeholder="Reference only; attachments not supported here" /></label></>}</div></details>
       <div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save profile</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div>
     </form></Card>}
     <Card title="Find an existing person or organization"><form onSubmit={(e) => { e.preventDefault(); setSearch(searchDraft.trim()); setPage(1); }} className="flex flex-wrap gap-2"><input className={`${inputClass} max-w-lg`} value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} placeholder={sensitive ? "Exact name, alias, identifier or profile ID" : "Profile ID"} /><button className={buttonPrimary}>Search</button><button type="button" className="rounded border px-3" onClick={() => { setSearch(""); setSearchDraft(""); setPage(1); }}>Clear</button></form></Card>

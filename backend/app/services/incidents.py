@@ -187,14 +187,14 @@ def _detail(
     associated_entities = []
     if include_entities:
         rows = db.execute(
-            select(IncidentEntity.entity_id, Entity.entity_ref, Entity.entity_type, IncidentEntity.association_status)
+            select(IncidentEntity.entity_id, Entity.entity_ref, Entity.entity_type, IncidentEntity.role, IncidentEntity.association_status)
             .join(Entity, Entity.id == IncidentEntity.entity_id)
             .where(IncidentEntity.incident_id == incident_id)
             .order_by(Entity.entity_ref)
         )
         associated_entities = [IncidentEntityAssociation(
-            entity_id=entity_id, entity_ref=entity_ref, entity_type=entity_type, association_status=association_status
-        ) for entity_id, entity_ref, entity_type, association_status in rows]
+            entity_id=entity_id, entity_ref=entity_ref, entity_type=entity_type, role=role, association_status=association_status
+        ) for entity_id, entity_ref, entity_type, role, association_status in rows]
 
     associated_indicators = []
     if include_indicators:

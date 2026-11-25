@@ -50,6 +50,7 @@ export interface IncidentEntityAssociation {
   entity_id: string;
   entity_ref: string;
   entity_type: string;
+  role: string | null;
   association_status: string;
 }
 

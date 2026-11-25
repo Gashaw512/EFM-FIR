@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, require_any_permission, require_permission
 from app.core.permissions import ENTITY_CREATE, ENTITY_EDIT, ENTITY_REVIEW, ENTITY_SENSITIVE_VIEW, ENTITY_VIEW, INDICATOR_REVEAL, INDICATOR_SEARCH
 from app.db.session import get_db
-from app.schemas.intelligence import EntityAssociationReview, EntityCreate, EntityDetail, EntityLinkCreate, EntityPage, EntitySearch, EntityUpdate
+from app.schemas.intelligence import EntityAssociationReview, EntityAssociationRoleUpdate, EntityCreate, EntityDetail, EntityLinkCreate, EntityPage, EntitySearch, EntityUpdate
 from app.services import entities as svc
 
 router = APIRouter(prefix="/entities", tags=["entities"])
@@ -68,6 +68,14 @@ def update_entity(entity_id: uuid.UUID, body: EntityUpdate, ctx: AuthContext = D
 def associate_incident(entity_id: uuid.UUID, incident_id: uuid.UUID, body: EntityLinkCreate,
                        ctx: AuthContext = Depends(require_permission(ENTITY_EDIT)), db: Session = Depends(get_db)):
     return svc.add_incident_association(db, entity_id, incident_id, body, ctx.user.id,
+        sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions, include_indicators=INDICATOR_SEARCH in ctx.permissions,
+        reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
+
+
+@router.patch("/{entity_id}/incidents/{incident_id}", response_model=EntityDetail)
+def update_incident_role(entity_id: uuid.UUID, incident_id: uuid.UUID, body: EntityAssociationRoleUpdate,
+                         ctx: AuthContext = Depends(require_permission(ENTITY_EDIT)), db: Session = Depends(get_db)):
+    return svc.update_incident_role(db, entity_id, incident_id, body, ctx.user.id,
         sensitive=ENTITY_SENSITIVE_VIEW in ctx.permissions, include_indicators=INDICATOR_SEARCH in ctx.permissions,
         reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
 

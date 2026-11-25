@@ -249,12 +249,33 @@ def link_entity(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data:
     entity.first_observed_date = min(entity.first_observed_date, observed) if entity.first_observed_date else observed
     entity.last_observed_date = max(entity.last_observed_date, observed) if entity.last_observed_date else observed
     record_audit(db, user_id=actor_id, action="ENTITY_INCIDENT_ASSOCIATED", record_type="entity",
-        record_ref=entity.entity_ref, new_value={"incident_ref": incident.incident_ref, "association_status": "Reported"})
+        record_ref=entity.entity_ref, new_value={"incident_ref": incident.incident_ref, "association_status": "Reported", "role": link.role})
 
 
 def add_incident_association(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool,
                               include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
     link_entity(db, entity_id, incident_id, data.model_dump(), actor_id)
+    db.commit()
+    return get_entity(db, entity_id, sensitive=sensitive, include_indicators=include_indicators,
+                      reveal_indicators=reveal_indicators)
+
+
+def update_incident_role(db: Session, entity_id: uuid.UUID, incident_id: uuid.UUID, data, actor_id: uuid.UUID, *, sensitive: bool,
+                         include_indicators: bool = False, reveal_indicators: bool = False) -> EntityDetail:
+    link = db.get(IncidentEntity, (incident_id, entity_id))
+    if link is None:
+        raise HTTPException(404, "Entity association not found")
+    entity = db.get(Entity, entity_id)
+    incident = db.get(Incident, incident_id)
+    next_role = _clean(data.role)
+    if link.role == next_role:
+        raise HTTPException(422, "The incident relationship role has not changed")
+    previous_role = link.role
+    link.role = next_role
+    record_audit(db, user_id=actor_id, action="ENTITY_INCIDENT_ROLE_UPDATED", record_type="entity",
+        record_ref=entity.entity_ref,
+        previous_value={"incident_ref": incident.incident_ref, "role": previous_role},
+        new_value={"incident_ref": incident.incident_ref, "role": next_role}, details=data.reason.strip())
     db.commit()
     return get_entity(db, entity_id, sensitive=sensitive, include_indicators=include_indicators,
                       reveal_indicators=reveal_indicators)

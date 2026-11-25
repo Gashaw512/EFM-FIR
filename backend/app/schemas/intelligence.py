@@ -72,6 +72,22 @@ class EntityLinkCreate(BaseModel):
     confidence: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
 
 
+class EntityAssociationRoleUpdate(BaseModel):
+    role: str | None = Field(default=None, max_length=100)
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("role", "reason", mode="before")
+    @classmethod
+    def trim_role_update_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_role_change(self):
+        if "role" not in self.model_fields_set:
+            raise ValueError("Provide the incident relationship role, or leave it blank to clear it")
+        return self
+
+
 class EntityAssociationReview(BaseModel):
     association_status: AssociationStatus
     reason: str = Field(min_length=5, max_length=1000)

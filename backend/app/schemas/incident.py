@@ -124,6 +124,7 @@ class IncidentEntityAssociation(BaseModel):
     entity_id: uuid.UUID
     entity_ref: str
     entity_type: str
+    role: str | None
     association_status: str
 
 
