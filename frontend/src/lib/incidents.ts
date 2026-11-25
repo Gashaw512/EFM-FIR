@@ -50,8 +50,11 @@ export interface IncidentEntityAssociation {
   entity_id: string;
   entity_ref: string;
   entity_type: string;
+  full_name: string | null;
+  full_name_restricted: boolean;
   role: string | null;
   association_status: string;
+  confidence: string | null;
 }
 
 export interface IncidentIndicatorAssociation {

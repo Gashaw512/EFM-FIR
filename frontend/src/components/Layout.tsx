@@ -15,26 +15,35 @@ export default function Layout() {
   const items = NAV_ITEMS.filter((n) => n.permission ? can(n.permission) : n.anyPermissions ? n.anyPermissions.some(can) : true);
   const current = NAV_ITEMS.find((n) => (n.path === "/" ? pathname === "/" : pathname.startsWith(n.path)));
   const crumb = current?.label ?? (pathname.startsWith("/status") ? "System Status" : "Page");
+  const groups = items.reduce<Array<{ label: string; items: typeof items }>>((result, item) => {
+    let group = result.find((entry) => entry.label === item.group);
+    if (!group) { group = { label: item.group, items: [] }; result.push(group); }
+    group.items.push(item);
+    return result;
+  }, []);
 
   const nav = (compact: boolean) => (
-    <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Primary">
-      {items.map(({ label, description, path, icon: Icon }) => (
-        <NavLink
-          key={path}
-          to={path}
-          end={path === "/"}
-          title={compact ? `${label}: ${description}` : undefined}
-          onClick={() => setMobileOpen(false)}
-          className={({ isActive }) =>
-            `flex items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
-              isActive ? "border-brand-accent bg-white/10 font-semibold text-white" : "border-transparent text-white/80 hover:bg-white/5"
-            }`
-          }
-        >
-          <Icon size={18} aria-hidden className="shrink-0" />
-          {compact ? <span className="sr-only">{label}: {description}</span> : <span className="min-w-0">{label}</span>}
-        </NavLink>
-      ))}
+    <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" aria-label="Primary">
+      {groups.map((group) => <section key={group.label} aria-label={group.label}>
+        <h2 className={`mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-white/45 ${compact ? "sr-only" : ""}`}>{group.label}</h2>
+        <div className="space-y-1">{group.items.map(({ label, description, path, icon: Icon }) => (
+          <NavLink
+            key={path}
+            to={path}
+            end={path === "/"}
+            title={compact ? `${label}: ${description}` : undefined}
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
+                isActive ? "border-brand-accent bg-white/10 font-semibold text-white" : "border-transparent text-white/80 hover:bg-white/5"
+              }`
+            }
+          >
+            <Icon size={18} aria-hidden className="shrink-0" />
+            {compact ? <span className="sr-only">{label}: {description}</span> : <span className="min-w-0">{label}</span>}
+          </NavLink>
+        ))}</div>
+      </section>)}
     </nav>
   );
 

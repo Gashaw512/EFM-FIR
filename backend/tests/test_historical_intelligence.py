@@ -102,7 +102,27 @@ def test_entity_can_be_reused_across_incidents_and_linking_is_authorized(client,
                          headers=actors["headers"]["officer"], json={"source": "Synthetic incident record"})
     assert linked.status_code == 201, linked.text
     assert {row["incident_ref"] for row in linked.json()["associations"]} == {first.incident_ref, second.incident_ref}
-    assert client.get(f"/api/incidents/{second.id}", headers=actors["headers"]["officer"]).json()["associated_entities"][0]["entity_ref"] == entity_ref
+    officer_detail = client.get(f"/api/incidents/{second.id}", headers=actors["headers"]["officer"])
+    assert officer_detail.status_code == 200, officer_detail.text
+    officer_association = officer_detail.json()["associated_entities"][0]
+    assert officer_association["entity_ref"] == entity_ref
+    assert officer_association["entity_type"] == "Individual"
+    assert officer_association["full_name"] == "Synthetic Reusable Entity 301"
+    assert officer_association["full_name_restricted"] is False
+    assert officer_association["association_status"] == "Reported"
+
+    manager_detail = client.get(f"/api/incidents/{second.id}", headers=actors["headers"]["manager"])
+    assert manager_detail.status_code == 200, manager_detail.text
+    manager_association = manager_detail.json()["associated_entities"][0]
+    assert manager_association["entity_ref"] == entity_ref
+    assert manager_association["full_name"] is None
+    assert manager_association["full_name_restricted"] is True
+
+    sensitive_view = db.scalar(select(AuditLog).where(
+        AuditLog.action == "ENTITY_SENSITIVE_VIEWED", AuditLog.record_ref == entity_ref,
+    ))
+    assert sensitive_view is not None
+    assert "Synthetic Reusable Entity 301" not in (sensitive_view.details or "")
     assert client.post(f"/api/entities/{entity_id}/incidents/{second.id}",
                        headers=actors["headers"]["officer"], json={"source": "Duplicate link"}).status_code == 409
     assert client.post(f"/api/entities/{entity_id}/incidents/{first.id}",

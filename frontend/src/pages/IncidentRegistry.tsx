@@ -198,8 +198,8 @@ export default function IncidentRegistry() {
     <div>
       <PageHeader
         title="Incident Registry"
-        description="Search and review registered incidents."
-        actions={can("incident.create") ? <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link> : undefined}
+        description="Register, update, and find fraud incidents. Open an incident to review its linked victims, people, organizations, indicators, and history."
+        actions={<div className="flex flex-wrap gap-2"><Link to="/intelligence" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Search historical records</Link>{can("incident.create") && <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link>}</div>}
       />
 
       {can("incident.create") && <details className="mb-5 rounded-lg border border-line bg-white">

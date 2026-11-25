@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, get_auth_context, require_any_permission, require_permission
 from app.core.permissions import (
     ENTITY_VIEW,
+    ENTITY_SENSITIVE_VIEW,
     INCIDENT_CREATE,
     INCIDENT_EDIT,
     INCIDENT_OVERSIGHT_VIEW,
@@ -253,6 +254,7 @@ def detail(
         incident_id,
         oversight=INCIDENT_VIEW not in ctx.permissions,
         include_entities=ENTITY_VIEW in ctx.permissions,
+        reveal_entities=ENTITY_SENSITIVE_VIEW in ctx.permissions,
         include_indicators=INDICATOR_SEARCH in ctx.permissions,
         reveal_indicators=INDICATOR_REVEAL in ctx.permissions,
         include_victims=bool(ctx.permissions.intersection({VICTIM_VIEW, VICTIM_SEARCH})),
@@ -268,6 +270,18 @@ def detail(
                 db, user_id=ctx.user.id, action="VICTIM_SENSITIVE_VIEWED",
                 record_type="victim", record_ref=victim.victim_ref,
                 details=f"Sensitive victim fields viewed through incident {result.incident_ref}",
+            )
+        db.commit()
+    viewed_entities = [item for item in result.associated_entities if item.full_name is not None]
+    if viewed_entities:
+        for entity in viewed_entities:
+            record_audit(
+                db,
+                user_id=ctx.user.id,
+                action="ENTITY_SENSITIVE_VIEWED",
+                record_type="entity",
+                record_ref=entity.entity_ref,
+                details=f"Sensitive profile name viewed through incident {result.incident_ref}",
             )
         db.commit()
     return result

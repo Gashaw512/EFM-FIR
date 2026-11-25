@@ -20,6 +20,7 @@ from app.models import (
     FraudType,
     Incident,
     IncidentEntity,
+    EntityIdentifier,
     IncidentIndicator,
     IncidentSource,
     IncidentStatus,
@@ -129,6 +130,7 @@ def _detail(
     *,
     oversight: bool = False,
     include_entities: bool = False,
+    reveal_entities: bool = False,
     include_indicators: bool = False,
     reveal_indicators: bool = False,
     include_victims: bool = False,
@@ -187,14 +189,30 @@ def _detail(
     associated_entities = []
     if include_entities:
         rows = db.execute(
-            select(IncidentEntity.entity_id, Entity.entity_ref, Entity.entity_type, IncidentEntity.role, IncidentEntity.association_status)
+            select(IncidentEntity.entity_id, Entity.entity_ref, Entity.entity_type, IncidentEntity.role,
+                   IncidentEntity.association_status, IncidentEntity.confidence)
             .join(Entity, Entity.id == IncidentEntity.entity_id)
             .where(IncidentEntity.incident_id == incident_id)
             .order_by(Entity.entity_ref)
-        )
+        ).all()
+        encrypted_names = dict(db.execute(
+            select(EntityIdentifier.entity_id, EntityIdentifier.value_encrypted)
+            .where(
+                EntityIdentifier.entity_id.in_([item[0] for item in rows]),
+                EntityIdentifier.identifier_type == "Full Name",
+                EntityIdentifier.is_current.is_(True),
+            )
+        ).all()) if rows else {}
         associated_entities = [IncidentEntityAssociation(
-            entity_id=entity_id, entity_ref=entity_ref, entity_type=entity_type, role=role, association_status=association_status
-        ) for entity_id, entity_ref, entity_type, role, association_status in rows]
+            entity_id=entity_id,
+            entity_ref=entity_ref,
+            entity_type=entity_type,
+            full_name=decrypt_field(encrypted_names[entity_id]) if reveal_entities and entity_id in encrypted_names else None,
+            full_name_restricted=not reveal_entities and entity_id in encrypted_names,
+            role=role,
+            association_status=association_status,
+            confidence=confidence,
+        ) for entity_id, entity_ref, entity_type, role, association_status, confidence in rows]
 
     associated_indicators = []
     if include_indicators:
@@ -624,12 +642,13 @@ def get_incident(
     *,
     oversight: bool = False,
     include_entities: bool = False,
+    reveal_entities: bool = False,
     include_indicators: bool = False,
     reveal_indicators: bool = False,
     include_victims: bool = False,
     reveal_victims: bool = False,
 ) -> IncidentDetail:
-    return _detail(db, incident_id, oversight=oversight, include_entities=include_entities,
+    return _detail(db, incident_id, oversight=oversight, include_entities=include_entities, reveal_entities=reveal_entities,
                    include_indicators=include_indicators, reveal_indicators=reveal_indicators,
                    include_victims=include_victims, reveal_victims=reveal_victims)
 

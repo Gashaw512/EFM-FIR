@@ -124,8 +124,11 @@ class IncidentEntityAssociation(BaseModel):
     entity_id: uuid.UUID
     entity_ref: str
     entity_type: str
+    full_name: str | None = None
+    full_name_restricted: bool = False
     role: str | None
     association_status: str
+    confidence: Decimal | None = None
 
 
 class IncidentIndicatorAssociation(BaseModel):

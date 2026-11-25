@@ -25,6 +25,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   INCIDENT_INDICATORS_VIEWED: "Indicators viewed",
   INCIDENT_IMPORTED: "Incident imported",
 };
+const ROUTINE_AUDIT_ACTIONS = new Set(["INCIDENT_INDICATORS_VIEWED"]);
 
 function auditActionLabel(action: string) {
   return AUDIT_ACTION_LABELS[action] ?? action.toLocaleLowerCase().replace(/_/g, " ").replace(/^[a-z]/, (letter: string) => letter.toLocaleUpperCase());
@@ -63,6 +64,7 @@ export default function IncidentDetails() {
   const [entityRole, setEntityRole] = useState("");
   const [entitySource, setEntitySource] = useState("");
   const [entityEvidence, setEntityEvidence] = useState("");
+  const [entityLinkNotice, setEntityLinkNotice] = useState("");
   const [victimSearchValue, setVictimSearchValue] = useState("");
   const [indicatorType, setIndicatorType] = useState("Bank Account");
   const [indicatorValue, setIndicatorValue] = useState("");
@@ -75,9 +77,10 @@ export default function IncidentDetails() {
     queryKey: ["incident-audit", incidentId, incident?.incident_ref],
     enabled: Boolean(incident && can("audit.view")),
     queryFn: async () => (await api.get<{ items: { id: string; occurred_at: string; actor: string | null; action: string; record_type: string; record_ref: string | null }[] }>("/audit", {
-      params: { record_ref: incident?.incident_ref, page: 1, page_size: 10 },
+      params: { record_ref: incident?.incident_ref, page: 1, page_size: 100 },
     })).data,
   });
+  const recentAuditEvents = auditEvents.data?.items.filter((entry) => !ROUTINE_AUDIT_ACTIONS.has(entry.action)).slice(0, 10) ?? [];
 
   useEffect(() => {
     if (incident) setForm(initialEdit(incident));
@@ -88,12 +91,14 @@ export default function IncidentDetails() {
     queryFn: () => incidentApi.types(selectedCategory || form?.fraud_category_id || ""),
     enabled: editing && !!(selectedCategory || form?.fraud_category_id),
   });
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
-    void queryClient.invalidateQueries({ queryKey: ["incidents"] });
-    void queryClient.invalidateQueries({ queryKey: ["dash-summary"] });
-    void queryClient.invalidateQueries({ queryKey: ["dash-charts"] });
-    void queryClient.invalidateQueries({ queryKey: ["dash-recent"] });
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["incident", incidentId] }),
+      queryClient.invalidateQueries({ queryKey: ["incidents"] }),
+      queryClient.invalidateQueries({ queryKey: ["dash-summary"] }),
+      queryClient.invalidateQueries({ queryKey: ["dash-charts"] }),
+      queryClient.invalidateQueries({ queryKey: ["dash-recent"] }),
+    ]);
   };
   const update = useMutation({
     mutationFn: async (values: EditValues) => api.patch(`/incidents/${incidentId}`, {
@@ -104,24 +109,24 @@ export default function IncidentDetails() {
       amount_involved: values.amount_involved || null, financial_loss: values.financial_loss || null,
       amount_recovered: values.amount_recovered || null, currency: values.currency || null,
     }),
-    onSuccess: () => { setEditing(false); setError(null); invalidate(); },
+    onSuccess: async () => { setEditing(false); setError(null); await invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const changeStatus = useMutation({
     mutationFn: async () => api.post(`/incidents/${incidentId}/status`, { status_id: nextStatus, reason: statusReason }),
-    onSuccess: () => { setStatusReason(""); setError(null); invalidate(); },
+    onSuccess: async () => { setStatusReason(""); setError(null); await invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const submitIncident = useMutation({
     mutationFn: async () => api.post(`/incidents/${incidentId}/submit`),
-    onSuccess: () => { setError(null); invalidate(); },
+    onSuccess: async () => { setError(null); await invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const confirm = useMutation({
     mutationFn: async () => api.post(`/incidents/${incidentId}/confirmation`, {
       is_confirmed_fraud: !incident?.is_confirmed_fraud, reason: confirmationReason,
     }),
-    onSuccess: () => { setConfirmationReason(""); setError(null); invalidate(); },
+    onSuccess: async () => { setConfirmationReason(""); setError(null); await invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const entityLookup = useMutation({
@@ -134,8 +139,18 @@ export default function IncidentDetails() {
     mutationFn: async (entityId: string) => api.post(`/entities/${entityId}/incidents/${incidentId}`, {
       role: entityRole.trim() || null, source: entitySource.trim(), evidence_reference: entityEvidence.trim() || null,
     }),
-    onSuccess: () => { setError(null); invalidate(); entityLookup.mutate(); },
-    onError: (reason) => setError(errorMessage(reason)),
+    onSuccess: async () => { setError(null); setEntityLinkNotice("Profile linked to this incident. The association and incident view have been refreshed."); await invalidate(); entityLookup.mutate(); },
+    onError: async (reason) => {
+      const message = errorMessage(reason);
+      if (message.toLocaleLowerCase().includes("already associated with this incident")) {
+        setError(null);
+        setEntityLinkNotice("This profile was already linked. The existing association has been refreshed below.");
+        await invalidate();
+        entityLookup.mutate();
+        return;
+      }
+      setError(message);
+    },
   });
   const victimLookup = useMutation({
     mutationFn: async () => (await api.post<{ items: { id: string; victim_ref: string; full_name: string | null; links: { incident_id: string }[] }[] }>(
@@ -145,17 +160,18 @@ export default function IncidentDetails() {
   });
   const linkVictim = useMutation({
     mutationFn: async (victimId: string) => api.post(`/victims/${victimId}/incidents/${incidentId}`),
-    onSuccess: () => { setError(null); invalidate(); victimLookup.mutate(); },
+    onSuccess: async () => { setError(null); await invalidate(); victimLookup.mutate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const unlinkVictim = useMutation({
     mutationFn: async (victimId: string) => api.delete(`/victims/${victimId}/incidents/${incidentId}`),
-    onSuccess: () => { setError(null); invalidate(); },
+    onSuccess: async () => { setError(null); await invalidate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
   const indicatorLookup = useMutation({
     mutationFn: async () => (await api.post<{
-      found: boolean; indicator_type: string; value: string | null; incident_count: number; incident_refs: string[];
+      found: boolean; indicator_id: string | null; indicator_type: string; value: string | null; incident_count: number; incident_refs: string[];
+      incident_links: { id: string; incident_ref: string; relationship_sources: string[] }[];
       first_observed_date: string | null; last_observed_date: string | null;
     }>("/indicators/search", { indicator_type: indicatorType, value: indicatorValue.trim() })).data,
     onMutate: () => setIndicatorLinkMessage(""),
@@ -165,7 +181,7 @@ export default function IncidentDetails() {
     mutationFn: async () => api.post("/indicators", {
       indicator_type: indicatorType, value: indicatorValue.trim(), incident_ids: [incidentId],
     }),
-    onSuccess: () => { setError(null); setIndicatorLinkMessage("Identifier linked to this incident."); invalidate(); indicatorLookup.mutate(); },
+    onSuccess: async () => { setError(null); setIndicatorLinkMessage("Identifier linked to this incident."); await invalidate(); indicatorLookup.mutate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
 
@@ -187,7 +203,7 @@ export default function IncidentDetails() {
       <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history"}
         actions={<div className="flex gap-2">{can("audit.view") && <Link to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`} className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">View audit history</Link>}<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link></div>} />
       {error && <div className="mb-4"><ErrorState message={error} /></div>}
-      <nav aria-label="Incident details sections" className="mb-4 flex flex-wrap gap-2 rounded-lg border border-line bg-white p-3 text-sm">
+      <nav aria-label="Incident details sections" className="sticky top-0 z-10 mb-4 flex flex-wrap gap-2 rounded-lg border border-line bg-white p-3 text-sm">
         <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#incident-information">Incident information</a>
         <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#financial-information">Financial information</a>
         {fullView && (can("victim.view") || can("victim.search")) && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#victims">Victims</a>}
@@ -197,7 +213,7 @@ export default function IncidentDetails() {
         {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#status-history">Status history</a>}
         {can("audit.view") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#audit-history">Audit history</a>}
       </nav>
-      <section id="incident-information" className="scroll-mt-4 rounded-lg border border-line bg-white">
+      <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div className="flex items-center gap-3"><StatusBadge status={incident.status ?? "Incomplete import"} />
             <span className={`rounded px-2 py-1 text-xs font-semibold ${incident.is_confirmed_fraud ? "bg-success/10 text-success" : "bg-surface-alt text-ink-muted"}`}>
@@ -264,7 +280,7 @@ export default function IncidentDetails() {
         )}
       </section>
 
-      <section id="financial-information" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white p-5">
+      <section id="financial-information" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white p-5">
         <h2 className="mb-4 text-sm font-semibold text-ink-strong">Financial information</h2>
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Detail label="Currency" value={importedValue("currency", incident.currency)} />
@@ -275,20 +291,25 @@ export default function IncidentDetails() {
         </dl>
       </section>
 
-      {fullView && can("entity.view") && <section id="people-organizations" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
+      {fullView && can("entity.view") && <section id="people-organizations" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">People and organizations associated with this incident</h2>
           <p className="mt-1 text-xs text-ink-muted">Each relationship is recorded for this incident. A reported or suspected association is not proof of wrongdoing.</p>
         </div>
-        {incident.associated_entities.length ? <ul className="divide-y divide-line px-5">{incident.associated_entities.map((entity) => <li key={entity.entity_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-          <div><Link className="font-medium text-ink-strong hover:underline" to={`/entities/${entity.entity_id}`}>{entity.entity_ref}</Link><div className="text-xs text-ink-muted">Incident role: {entity.role ?? "Not specified"}</div></div>
-          <span className="text-sm text-ink-muted">{entity.entity_type} · {entity.association_status} association</span>
-        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No profiles are linked to this incident.</p>}
+        {incident.associated_entities.length ? <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Person or organization", "Type", "Role in incident", "Association", "Confidence", "Actions"].map((label) => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead><tbody>{incident.associated_entities.map((entity) => <tr key={entity.entity_id} className="border-t border-line align-top">
+          <td className="px-4 py-3"><Link className="font-medium text-brand underline" to={`/entities/${entity.entity_id}`}>{entity.full_name ?? (entity.full_name_restricted ? "Name restricted" : "Name not recorded")}</Link><div className="text-xs text-ink-muted">{entity.entity_ref}</div></td>
+          <td className="px-4 py-3">{entity.entity_type}</td>
+          <td className="px-4 py-3">{entity.role ?? <span className="text-ink-muted">Not specified</span>}</td>
+          <td className="px-4 py-3">{entity.association_status}</td>
+          <td className="px-4 py-3">{entity.confidence === null ? "Not assessed" : `${entity.confidence}%`}</td>
+          <td className="px-4 py-3"><Link className="font-medium text-brand underline" to={`/entities/${entity.entity_id}`}>Review profile and relationship history</Link></td>
+        </tr>)}</tbody></table></div> : <p className="px-5 py-4 text-sm text-ink-muted">No profiles are linked to this incident.</p>}
+        {entityLinkNotice && <p role="status" className="border-t border-line bg-success/5 px-5 py-3 text-sm text-success">{entityLinkNotice}</p>}
         {can("entity.edit") && <div className="border-t border-line p-5">
           <h3 className="text-sm font-semibold text-ink-strong">Find and link an existing profile</h3>
           <p className="mt-1 text-xs text-ink-muted">Search by an authorized exact identifier. Record the person or organization’s role in this incident; association does not establish guilt. If the person is unidentified, add an Unknown profile without inventing identity details.</p>
           <form onSubmit={(event) => { event.preventDefault(); entityLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
-            <input required aria-label="Entity identifier search" className={inputClass} value={entitySearchValue} onChange={(event) => setEntitySearchValue(event.target.value)} placeholder="Identifier or contact reference" />
+            <input required aria-label="Entity identifier search" className={inputClass} value={entitySearchValue} onChange={(event) => { setEntitySearchValue(event.target.value); setEntityLinkNotice(""); entityLookup.reset(); }} placeholder="Identifier or contact reference" />
             <button className={buttonSecondary} disabled={entityLookup.isPending}>{entityLookup.isPending ? "Searching" : "Find profiles"}</button>
           </form>
           {entityLookup.data && entityLookup.data.items.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -297,10 +318,10 @@ export default function IncidentDetails() {
             <label className="text-sm">Evidence reference (optional)<input className={`${inputClass} mt-1`} value={entityEvidence} onChange={(event) => setEntityEvidence(event.target.value)} /></label>
           </div>}
           {entityLookup.data && <ul className="mt-3 divide-y divide-line rounded-md border border-line">{entityLookup.data.items.length ? entityLookup.data.items.map((entity) => {
-            const alreadyLinked = incident.associated_entities.some((item) => item.entity_id === entity.id);
+            const existingAssociation = incident.associated_entities.find((item) => item.entity_id === entity.id);
             return <li key={entity.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
               <span>{entity.entity_ref}{entity.full_name ? ` · ${entity.full_name}` : ""} · {entity.entity_type} · {entity.association_status} association</span>
-              {alreadyLinked ? <span className="text-ink-muted">Already linked</span> : <button type="button" className={buttonSecondary} disabled={linkEntity.isPending || !entitySource.trim()} onClick={() => linkEntity.mutate(entity.id)}>Link to incident</button>}
+              {existingAssociation ? <span className="flex flex-wrap items-center gap-2"><span className="text-ink-muted">Already linked · {existingAssociation.role ?? "Role not specified"} · {existingAssociation.association_status}</span><Link className="font-medium text-brand underline" to={`/entities/${entity.id}`}>View association</Link></span> : <button type="button" className={buttonSecondary} disabled={linkEntity.isPending || !entitySource.trim()} onClick={() => linkEntity.mutate(entity.id)}>Link to incident</button>}
             </li>;
           }) : <li className="px-3 py-2 text-sm text-ink-muted">No matching profile found. You can add one and link it if useful, or continue without a profile.</li>}</ul>}
           {entityLookup.data && entityLookup.data.items.length > 0 && !entitySource.trim() && <p className="mt-2 text-xs text-ink-muted">Enter an information source to enable linking. You can leave the profiles unlinked.</p>}
@@ -308,7 +329,7 @@ export default function IncidentDetails() {
         </div>}
       </section>}
 
-      {fullView && (can("victim.view") || can("victim.search")) && <section id="victims" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
+      {fullView && (can("victim.view") || can("victim.search")) && <section id="victims" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated victims</h2>
           <p className="mt-1 text-xs text-ink-muted">Victim links are optional. Personal details are shown only when your access permits; association records do not duplicate incident financial figures.</p>
@@ -333,23 +354,23 @@ export default function IncidentDetails() {
             </form>
             {victimLookup.data && <ul className="mt-3 divide-y divide-line rounded-md border border-line">{victimLookup.data.items.length ? victimLookup.data.items.map((victim) => {
               const linked = incident.associated_victims.some((item) => item.victim_id === victim.id);
-              return <li key={victim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"><span>{victim.victim_ref}{victim.full_name ? ` · ${victim.full_name}` : " · Personal details restricted"}</span>{linked ? <span className="text-ink-muted">Already linked</span> : can("victim.create") || can("victim.edit") ? <button type="button" className={buttonSecondary} disabled={linkVictim.isPending} onClick={() => linkVictim.mutate(victim.id)}>Link to incident</button> : null}</li>;
+              return <li key={victim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"><span>{victim.victim_ref}{victim.full_name ? ` · ${victim.full_name}` : " · Personal details restricted"}</span>{linked ? <span className="flex items-center gap-2 text-ink-muted">Already linked <Link className="font-medium text-brand underline" to={`/victims/${victim.id}`}>View victim profile</Link></span> : can("victim.create") || can("victim.edit") ? <button type="button" className={buttonSecondary} disabled={linkVictim.isPending} onClick={() => linkVictim.mutate(victim.id)}>Link to incident</button> : null}</li>;
             }) : <li className="px-3 py-2 text-sm text-ink-muted">No matching victim found.</li>}</ul>}
           </>}
           {can("victim.create") && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/victims?incidentId=${incidentId}`}>Add a new victim and link to this incident</Link>}
         </div>}
       </section>}
 
-      {fullView && can("indicator.search") && <section id="indicators" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
+      {fullView && can("indicator.search") && <section id="indicators" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated identifiers and indicators</h2>
           <p className="mt-1 text-xs text-ink-muted">Reusable account, contact, device, and transaction references directly linked to this incident. Related incidents may also connect through a shared profile. These links are historical references, not findings of ownership or wrongdoing.</p>
         </div>
-        {incident.associated_indicators.length ? <ul className="divide-y divide-line px-5">{incident.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-          <span><Link className="font-medium text-brand underline" to={`/indicators/${indicator.indicator_id}`}>{indicator.indicator_type}</Link>{indicator.role && <span className="ml-2 text-xs text-ink-muted">{indicator.role}</span>}</span><span className="text-ink-muted">{indicator.value}</span>
-        </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No indicators are linked to this incident.</p>}
+        {incident.associated_indicators.length ? <><h3 className="px-5 pt-4 text-sm font-semibold text-ink-strong">Indicators already linked to this incident</h3><ul className="divide-y divide-line px-5">{incident.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+          <span><Link className="font-medium text-brand underline" to={`/indicators/${indicator.indicator_id}`}>{indicator.indicator_type}</Link>{indicator.role && <span className="ml-2 text-xs text-ink-muted">{indicator.role}</span>}<span className="ml-2 text-xs text-ink-muted">· <Link className="underline" to={`/indicators/${indicator.indicator_id}`}>Review indicator history</Link></span></span><span className="text-ink-muted">{indicator.value}</span>
+        </li>)}</ul></> : <p className="px-5 py-4 text-sm text-ink-muted">No indicators are linked to this incident.</p>}
         {can("indicator.create") && <div className="border-t border-line p-5">
-          <h3 className="text-sm font-semibold text-ink-strong">Find or add an indicator</h3>
+          <h3 className="text-sm font-semibold text-ink-strong">Find an existing indicator</h3>
           <form onSubmit={(event) => { event.preventDefault(); indicatorLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[220px_1fr_auto]">
             <select aria-label="Indicator type" className={inputClass} value={indicatorType} onChange={(event) => { setIndicatorType(event.target.value); setIndicatorLinkMessage(""); indicatorLookup.reset(); }}>
               {["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"].map((type) => <option key={type}>{type}</option>)}
@@ -362,19 +383,21 @@ export default function IncidentDetails() {
             {indicatorLookup.data.found ? <>
               <p><span className="font-medium">Existing historical value found.</span> {indicatorLookup.data.incident_count} incident(s) are associated with it. This is a reference match, not a fraud finding.</p>
               <p className="mt-1 text-xs text-ink-muted">{indicatorLookup.data.value ?? "Value restricted"} · First seen {indicatorLookup.data.first_observed_date ?? "not recorded"} · Last seen {indicatorLookup.data.last_observed_date ?? "not recorded"}</p>
-              {indicatorLookup.data.incident_refs.includes(incident.incident_ref)
-                ? <p className="mt-2 text-xs font-medium text-success">Already associated with this incident.</p>
-                : <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Linking" : "Link existing value to incident"}</button>}
+            {indicatorLookup.data.incident_links.some((item) => item.id === incidentId && item.relationship_sources.includes("Direct incident link"))
+                ? <p className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-success">Already directly linked to this incident.{indicatorLookup.data.indicator_id && <Link className="text-brand underline" to={`/indicators/${indicatorLookup.data.indicator_id}`}>View indicator profile</Link>}</p>
+                : <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Linking" : indicatorLookup.data.incident_links.some((item) => item.id === incidentId) ? "Link indicator directly to this incident" : "Link existing value to incident"}</button>}
               {indicatorLookup.data.incident_refs.length > 0 && <p className="mt-2 text-xs text-ink-muted">Related incidents: {indicatorLookup.data.incident_refs.join(", ")}</p>}
             </> : <>
               <p>No matching value was found.</p>
-              <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Adding" : "Add value and link to incident"}</button>
+              <p className="mt-3 text-sm font-medium text-ink-strong">Add a new reusable indicator</p>
+              <p className="mt-1 text-xs text-ink-muted">No exact historical match was found. Add the value only if it is relevant to this incident.</p>
+              <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Adding" : "Add new indicator and link"}</button>
             </>}
           </div>}
         </div>}
       </section>}
 
-      {fullView && (can("entity.view") || can("indicator.search") || can("victim.view") || can("victim.search")) && <section id="related-incidents" className="mt-5 scroll-mt-4 rounded-lg border border-line bg-white">
+      {fullView && (can("entity.view") || can("indicator.search") || can("victim.view") || can("victim.search")) && <section id="related-incidents" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4"><h2 className="text-sm font-semibold text-ink-strong">Related historical incidents</h2><p className="mt-1 text-xs text-ink-muted">These links show shared profiles, victims, indicators, or an explicit incident relationship. A historical connection is not a finding of wrongdoing.</p></div>
         {incident.related_historical_incidents.length ? <ul className="divide-y divide-line px-5">{incident.related_historical_incidents.map((related) => <li key={related.incident_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
           <Link className="font-medium text-ink-strong hover:underline" to={`/incidents/${related.incident_id}`}>{related.incident_ref}</Link><span className="text-ink-muted">{related.relationship}</span>
@@ -403,16 +426,16 @@ export default function IncidentDetails() {
         </section>
       )}
 
-      {fullView && <section id="status-history" className="mt-5 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-white">
+      {fullView && <section id="status-history" className="mt-5 scroll-mt-16 overflow-hidden rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Status history</h2>
         {incident.status_history.length ? <ol className="divide-y divide-line">{incident.status_history.map((entry, index) => <li key={`${entry.changed_at}-${index}`} className="grid gap-1 px-5 py-4 sm:grid-cols-[1fr_auto]">
           <div className="text-sm text-ink"><span className="font-medium">{entry.from_status ?? "Created"}</span> → <span className="font-medium">{entry.to_status}</span>{entry.reason && <p className="mt-1 text-xs text-ink-muted">{entry.reason}</p>}</div>
           <div className="text-xs text-ink-muted">{entry.changed_by} · {new Date(entry.changed_at).toLocaleString()}</div>
         </li>)}</ol> : <p className="px-5 py-5 text-sm text-ink-muted">No status history is available.</p>}
       </section>}
-      {can("audit.view") && <section id="audit-history" className="mt-5 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-white">
-        <div className="flex items-center justify-between border-b border-line px-5 py-4"><div><h2 className="text-sm font-semibold text-ink-strong">Audit history</h2><p className="mt-1 text-xs text-ink-muted">Recent actions recorded for this incident. Sensitive field values are omitted.</p></div><Link className="text-sm font-medium text-brand underline" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Open full Audit Trail</Link></div>
-        {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : auditEvents.data?.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{auditEvents.data.items.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{auditActionLabel(entry.action)}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No audit entries are available for this incident.</p>}
+      {can("audit.view") && <section id="audit-history" className="mt-5 scroll-mt-16 overflow-hidden rounded-lg border border-line bg-white">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4"><div><h2 className="text-sm font-semibold text-ink-strong">Recent audit activity</h2><p className="mt-1 text-xs text-ink-muted">Recent incident changes. Routine indicator-view events are omitted here and remain in the full Audit Trail.</p></div><Link className="text-sm font-medium text-brand underline" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Open full Audit Trail</Link></div>
+        {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : recentAuditEvents.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{recentAuditEvents.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{auditActionLabel(entry.action)}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No recent incident changes are available. Routine access events remain in the full Audit Trail.</p>}
       </section>}
       {types.error && editing && <div className="mt-4"><ErrorState message={errorMessage(types.error)} onRetry={() => void types.refetch()} /></div>}
     </div>

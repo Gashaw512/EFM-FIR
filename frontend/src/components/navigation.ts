@@ -16,6 +16,7 @@ import {
 export interface NavItem {
   label: string;
   description: string;
+  group: string;
   path: string;
   icon: LucideIcon;
   permission?: string;
@@ -24,15 +25,15 @@ export interface NavItem {
 
 // Items are shown only when the signed-in user holds the permission. The backend enforces the same rules independently.
 export const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", description: "Incident volumes and financial overview", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
-  { label: "Fraud Incident Registry", description: "Register, update and find incidents", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
-  { label: "Historical Intelligence", description: "Search incidents and linked records", path: "/intelligence", icon: Search, anyPermissions: ["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"] },
-  { label: "People & Organizations", description: "Reusable profiles linked to incidents", path: "/entities", icon: UserRound, permission: "entity.view" },
-  { label: "Victim Registry", description: "People or customers affected by incidents", path: "/victims", icon: Users, anyPermissions: ["victim.view", "victim.search"] },
-  { label: "Identifiers & Indicators", description: "Reusable identifiers linked to records", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },
-  { label: "Reports & Analytics", description: "Management and operational summaries", path: "/reports", icon: BarChart3, permission: "report.view" },
-  { label: "Reference Data", description: "Maintain approved form and report values", path: "/references", icon: ListChecks, permission: "reference.manage" },
-  { label: "Audit Trail", description: "Recorded user and data changes", path: "/audit", icon: ScrollText, permission: "audit.view" },
-  { label: "User and Role Management", description: "Manage accounts and role assignments", path: "/admin", icon: Settings, permission: "user.manage" },
-  { label: "System Status", description: "Application and database availability", path: "/status", icon: ShieldCheck },
+  { group: "Workspace", label: "Dashboard", description: "Incident volumes and financial overview", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
+  { group: "Incident Work", label: "Incident Registry", description: "Register, update, and find fraud incidents", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
+  { group: "Historical Records", label: "Historical Intelligence", description: "Search incidents and connected records", path: "/intelligence", icon: Search, anyPermissions: ["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"] },
+  { group: "Historical Records", label: "People & Organizations", description: "Maintain reusable individual and organization profiles", path: "/entities", icon: UserRound, permission: "entity.view" },
+  { group: "Historical Records", label: "Victim Registry", description: "Records of people or customers affected by fraud", path: "/victims", icon: Users, anyPermissions: ["victim.view", "victim.search"] },
+  { group: "Historical Records", label: "Identifiers & Indicators", description: "Manage reusable identifiers and review their recorded history", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },
+  { group: "Management", label: "Reports & Analytics", description: "Approved incident and historical summaries", path: "/reports", icon: BarChart3, permission: "report.view" },
+  { group: "Administration", label: "Reference Data", description: "Maintain approved incident form values", path: "/references", icon: ListChecks, permission: "reference.manage" },
+  { group: "Administration", label: "Audit Trail", description: "Review recorded user and data changes", path: "/audit", icon: ScrollText, permission: "audit.view" },
+  { group: "Administration", label: "User and Role Management", description: "Manage user accounts and role assignments", path: "/admin", icon: Settings, permission: "user.manage" },
+  { group: "Administration", label: "System Status", description: "Check application service availability", path: "/status", icon: ShieldCheck },
 ];

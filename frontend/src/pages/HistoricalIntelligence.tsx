@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -25,8 +25,16 @@ function relationshipLabel(source: string) {
 
 export default function HistoricalIntelligence() {
   const { can } = useAuth();
-  const [kind, setKind] = useState(() => can("incident.view") || can("incident.oversight.view") ? "incident"
-    : can("entity.view") ? "entity" : can("victim.view") || can("victim.search") ? "victim" : "indicator");
+  const [searchParams] = useSearchParams();
+  const [kind, setKind] = useState(() => {
+    const requested = searchParams.get("kind");
+    if (requested === "incident" && (can("incident.view") || can("incident.oversight.view"))) return requested;
+    if (requested === "entity" && can("entity.view")) return requested;
+    if (requested === "victim" && (can("victim.view") || can("victim.search"))) return requested;
+    if (requested === "indicator" && can("indicator.search")) return requested;
+    return can("incident.view") || can("incident.oversight.view") ? "incident"
+      : can("entity.view") ? "entity" : can("victim.view") || can("victim.search") ? "victim" : "indicator";
+  });
   const [value, setValue] = useState("");
   const [indicatorType, setIndicatorType] = useState(INDICATOR_TYPES[0]);
   const [dateFrom, setDateFrom] = useState("");
@@ -85,7 +93,8 @@ export default function HistoricalIntelligence() {
     : Boolean(value.trim());
 
   return <div className="space-y-5">
-    <PageHeader title="Historical Intelligence" description="Search recorded incidents and authorized historical associations. A recorded link is not a finding of wrongdoing." />
+    <PageHeader title="Historical Intelligence" description="Choose a record type to find incidents, people, organizations, victims, or exact indicator matches. Open a result to review its recorded links; an association is not a finding of wrongdoing."
+      actions={can("indicator.search") ? <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/indicators">Open identifier register</Link> : undefined} />
     <Card title="Search historical records">
       <form onSubmit={(event) => { event.preventDefault(); if (canSearch && !dateRangeInvalid) { setPage(1); search.mutate(1); } }} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <label className="text-sm font-medium text-ink">Record type<select className={`${inputClass} mt-1`} value={kind} onChange={(event) => { clearResults(); setValue(""); setKind(event.target.value); }}>
@@ -107,7 +116,10 @@ export default function HistoricalIntelligence() {
         <div className="flex items-end gap-2"><button type="submit" className={`${buttonPrimary} inline-flex items-center gap-2`} disabled={!canSearch || search.isPending || Boolean(dateRangeInvalid)}><Search size={16} />{search.isPending ? "Searching" : "Search records"}</button><button type="button" className="rounded-md border border-line px-3 py-2 text-sm" onClick={() => { setValue(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setSubtypeId(""); setBranchId(""); setStatusId(""); clearResults(); }}>Reset</button></div>
       </form>
       {dateRangeInvalid && <p role="alert" className="mt-3 text-sm text-danger">The start date must be on or before the end date.</p>}
-      {kind !== "incident" && <p className="mt-3 text-xs text-ink-muted">Profile and indicator searches use only the search methods permitted for your role. Sensitive identifiers are matched exactly using protected lookup.</p>}
+      {kind === "indicator" && <p className="mt-3 text-xs text-ink-muted">Use this workspace to discover an indicator's connections across records. For the indicator profile, registration, and detailed association management, use the Identifiers &amp; Indicators register. Sensitive values are matched exactly using protected lookup.</p>}
+      {kind === "entity" && <p className="mt-3 text-xs text-ink-muted">Use People &amp; Organizations to maintain reusable profiles. This search helps find profiles and the incidents associated with them.</p>}
+      {kind === "victim" && <p className="mt-3 text-xs text-ink-muted">Use Victim Registry to maintain affected customer records. Searches and displayed personal details follow your access permissions.</p>}
+      {kind === "incident" && <p className="mt-3 text-xs text-ink-muted">Use Incident Registry to register and maintain incidents. This search helps locate historical incidents and their connected records.</p>}
       {search.error && <div className="mt-4"><ErrorState message={errorMessage(search.error)} /></div>}
     </Card>
     {search.isPending && <LoadingState label="Searching authorized historical records" />}

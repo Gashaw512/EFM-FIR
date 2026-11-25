@@ -139,7 +139,7 @@ export default function EntityRegistry() {
       bank_account_references: (entity.identifiers["Bank Account"] ?? []).join("\n"), address: entity.identifiers.Address?.[0] ?? "",
       country_region: entity.identifiers["Country/Region"]?.[0] ?? "", notes: entity.notes ?? "" }); setEditing(true); };
     return <div className="space-y-5">
-      <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to entities</Link>} />
+      <PageHeader title={entity.entity_ref} description={`${entity.entity_type} · ${entity.association_status}`} actions={<div className="flex flex-wrap gap-2"><Link to="/intelligence?kind=entity" className="rounded-md border border-line px-3 py-2 text-sm">Search historical records</Link><Link to="/entities" className="rounded-md border border-line px-3 py-2 text-sm">Back to people &amp; organizations</Link></div>} />
       {error && <ErrorState message={error} />}
       {associationNotice && <p role="status" className="rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success">{associationNotice}</p>}
       <Card title="Person or organization profile">
@@ -187,7 +187,7 @@ export default function EntityRegistry() {
   }
 
   return <div className="space-y-5">
-    <PageHeader title="People & Organizations" description="Reusable profiles linked to reported incidents. An association is not a finding of wrongdoing." actions={canCreateEntity ? <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateAssociationRole(""); setCreateOpen((v) => !v); }}>Add person or organization</button> : undefined} />
+    <PageHeader title="People & Organizations" description="Find and maintain reusable profiles for individuals and organizations linked to incidents. One profile can appear in multiple incidents; an association is not a finding of wrongdoing." actions={<div className="flex flex-wrap gap-2"><Link to="/intelligence?kind=entity" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink">Search historical records</Link>{canCreateEntity && <button className={buttonPrimary} onClick={() => { setForm(EMPTY); setCreateAssociationRole(""); setCreateOpen((v) => !v); }}>Add person or organization</button>}</div>} />
     {error && <ErrorState message={error} />}
     {createOpen && <Card title="Add person or organization"><p className="mb-3 text-sm text-ink-muted">Search existing profiles before adding a new one. A matching name alone may refer to a different person or organization. An association records reported information; it does not establish wrongdoing. Select Unknown if the person or organization has not been identified.</p><form onSubmit={onCreate} className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm">Entity type<select className={inputClass} {...bind("entity_type")}><option>Individual</option><option>Organization</option><option>Unknown</option></select></label>
