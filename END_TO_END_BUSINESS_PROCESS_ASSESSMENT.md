@@ -149,3 +149,24 @@ Use `CASE_MANAGEMENT_REQUIREMENTS_WORKSHOP.md` and `BUSINESS_DECISIONS_FOR_ACCEP
 - No database or migration, role/grant, or production record changed. The victim detail response has an additive `associated_indicators` field.
 - `npm run build` (TypeScript plus Vite production build): passed before the victim-profile addition; rerun after the final source changes is pending. `git diff --check`: previously passed; rerun after final source/doc changes is pending.
 - Added an API regression for masked/revealed linked indicators and audit behavior. Backend tests were not run because the fixture destructively rebuilds PostgreSQL schema and a verified isolated test database is unavailable. Browser walkthrough, responsive/keyboard interaction, named-role visibility, API execution, and UAT reconciliation remain unverified.
+
+## Follow-up: indicator access verification (25 November 2026)
+
+The standalone sidebar item is absent, but `/indicators` and `/indicators/{indicator_id}` remain implemented routes. Current workflows verified against the route, screen, API, service, model, and permission implementations:
+
+| Activity | Where users perform it | Permission / limitation |
+|---|---|---|
+| Register a reusable indicator | Historical Intelligence > **Manage indicator records** > **Add identifier or indicator**. Incident Details can add-and-link; entity and victim profiles can check and add/link in context. | `indicator.create`; adding profile links also requires the existing entity/victim edit or create permission. |
+| Link existing indicator to incident | Incident Details > Identifiers & connections > exact type/value lookup > link existing value. | `indicator.create`; exact typed lookup is protected. |
+| Associate to person/organization | Entity profile > Linked identifiers and indicators > exact-match check; or indicator profile > Associate an existing profile. | `indicator.create` + `entity.edit`; duplicate links are rejected. |
+| Associate to victim | Victim profile > Associated identifiers and indicators > exact-match check > Associate existing value. | `indicator.create` + `victim.create` or `victim.edit`; same type/HMAC record is reused. Values remain masked without `indicator.reveal`. |
+| Search across historical incidents | Historical Intelligence > **Identifier or indicator** > type + exact value. | `indicator.search`; exact lookup only, not unrestricted encrypted-value search. |
+| View associated incidents and profiles | Open indicator history from a Historical Intelligence result or linked indicator on incident/entity/victim detail. | Results include incident relationship sources, entity and victim profiles, and related indicators subject to existing permissions. |
+| Update/deactivate indicator | Not available in the current application. | The model has no active/deactivated state and the API has no update/deactivate operation. A lifecycle and audit policy requires approval before implementation. |
+
+### Runtime verification limits
+
+- Started Vite locally and received HTTP 200 SPA-shell responses for `/intelligence`, `/indicators`, and `/indicators/test-id`. This verifies route fallback, not authenticated UI completion.
+- The local backend OpenAPI endpoint responded. Unauthenticated requests to indicator detail, exact search, and create returned HTTP 401, confirming these APIs reject unauthenticated callers without modifying records.
+- No authorized test session was available; the create/link/search/profile workflows were not completed in the running UI. Permission details above are source-verified, not role-runtime-verified. No database content was read or modified.
+- Vite was stopped after route checks. Database-backed tests were not run because a verified isolated PostgreSQL database was unavailable.

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { Card, EmptyState, ErrorState, inputClass, LoadingState, PageHeader, buttonPrimary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -29,6 +29,7 @@ function relationshipLabel(source: string) {
 export default function IndicatorSearch() {
   const { can } = useAuth();
   const { indicatorId } = useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [type, setType] = useState<(typeof TYPES)[number]>("Bank Account");
   const [value, setValue] = useState("");
@@ -40,6 +41,7 @@ export default function IndicatorSearch() {
   const [entityId, setEntityId] = useState("");
   const [victimId, setVictimId] = useState("");
   const [role, setRole] = useState("");
+  const [createCheckKey, setCreateCheckKey] = useState("");
   const [error, setError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
   const [linkEntityId, setLinkEntityId] = useState("");
@@ -54,6 +56,12 @@ export default function IndicatorSearch() {
     queryFn: async () => (await api.get<{ items: Ref[] }>("/entities", { params: { page: 1, page_size: 100 } })).data.items });
   const search = useMutation({ mutationFn: async () => (await api.post<Result>("/indicators/search", { indicator_type: type, value })).data,
     onSuccess: (data) => { setError(""); setResult(data); }, onError: (e) => setError(errorMessage(e)) });
+  const createLookup = useMutation({
+    mutationFn: async (request: { indicator_type: string; value: string }) =>
+      (await api.post<Result>("/indicators/search", request)).data,
+    onSuccess: (_data, request) => { setError(""); setCreateCheckKey(`${request.indicator_type}:${request.value}`); },
+    onError: (e) => setError(errorMessage(e)),
+  });
   useEffect(() => {
     if (!indicatorId) return;
     let active = true;
@@ -63,10 +71,15 @@ export default function IndicatorSearch() {
       .finally(() => { if (active) setProfileLoading(false); });
     return () => { active = false; };
   }, [indicatorId]);
-  const create = useMutation({ mutationFn: async () => api.post("/indicators", {
+  const create = useMutation({ mutationFn: async () => api.post<{ id: string }>("/indicators", {
       indicator_type: createType, value: createValue, incident_ids: incidentId ? [incidentId] : [],
       entity_ids: entityId ? [entityId] : [], victim_ids: victimId ? [victimId] : [], role: role || null,
-    }), onSuccess: () => { setError(""); setCreateOpen(false); setCreateValue(""); setIncidentId(""); setEntityId(""); setVictimId(""); },
+    }), onSuccess: async (response) => {
+      setError(""); setCreateOpen(false); setCreateValue(""); setIncidentId(""); setEntityId(""); setVictimId("");
+      setCreateCheckKey(""); createLookup.reset();
+      await queryClient.invalidateQueries({ queryKey: ["indicator"] });
+      navigate(`/indicators/${response.data.id}`);
+    },
     onError: (e) => setError(errorMessage(e)) });
   const associateEntity = useMutation({
     mutationFn: async () => {
@@ -85,13 +98,27 @@ export default function IndicatorSearch() {
     onError: (e) => setError(errorMessage(e)),
   });
   const submitSearch = (e: FormEvent) => { e.preventDefault(); if (!value.trim()) return; setError(""); setResult(null); search.mutate(); };
+  const createKey = `${createType}:${createValue.trim()}`;
+  const createWasChecked = Boolean(createValue.trim()) && createCheckKey === createKey && createLookup.data;
+  const submitCreate = (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    if (!createWasChecked) {
+      setCreateCheckKey("");
+      createLookup.mutate({ indicator_type: createType, value: createValue.trim() });
+      return;
+    }
+    create.mutate();
+  };
 
   return <div className="space-y-5">
     <PageHeader title="Identifiers & Indicators" description="Register reusable account, contact, device, and transaction references; open an indicator to review its linked incidents and profiles. Historical links are not findings of ownership or wrongdoing."
       actions={<div className="flex flex-wrap gap-2"><Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/intelligence">Search all historical records</Link>{can("indicator.create") && <button className={buttonPrimary} onClick={() => setCreateOpen((x) => !x)}>Add identifier or indicator</button>}</div>} />
     {error && <ErrorState message={error} />}
-    {createOpen && <Card title="Add identifier or indicator"><form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Type<select className={inputClass} value={createType} onChange={(e) => setCreateType(e.target.value as (typeof TYPES)[number])}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Value<input required className={inputClass} value={createValue} onChange={(e) => setCreateValue(e.target.value)} /></label><label className="text-sm">Related incident<select className={inputClass} value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">No direct incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select></label><label className="text-sm">Associated entity<select className={inputClass} value={entityId} onChange={(e) => setEntityId(e.target.value)}><option value="">None</option>{entities.data?.map((x) => <option key={x.id} value={x.id}>{x.entity_ref}</option>)}</select></label>{can("victim.search") && <label className="text-sm">Associated victim<select className={inputClass} value={victimId} onChange={(e) => setVictimId(e.target.value)}><option value="">None</option>{victims.data?.map((x) => <option key={x.id} value={x.id}>{x.victim_ref}</option>)}</select></label>}<label className="text-sm">Relationship note<input maxLength={100} className={inputClass} value={role} onChange={(e) => setRole(e.target.value)} /></label><div className="sm:col-span-2 flex gap-2"><button className={buttonPrimary} disabled={create.isPending}>Save identifier</button><button type="button" className="rounded border px-3" onClick={() => setCreateOpen(false)}>Cancel</button></div></form></Card>}
-    <Card title="Exact indicator lookup"><p className="mb-3 text-xs text-ink-muted">Use this page to look up one known value and review its indicator history. Use Historical Intelligence to search across different record types.</p><form onSubmit={submitSearch} className="grid gap-3 sm:grid-cols-[220px_1fr_auto]"><label className="text-sm">Indicator type<select className={inputClass} value={type} onChange={(e) => { setType(e.target.value as (typeof TYPES)[number]); if (!indicatorId) setResult(null); }}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact value<input required className={inputClass} autoComplete="off" value={value} onChange={(e) => { setValue(e.target.value); if (!indicatorId) setResult(null); }} /></label><button className={`${buttonPrimary} self-end`} disabled={search.isPending}>{search.isPending ? "Searching" : "Search history"}</button></form></Card>
+    {createOpen && <Card title="Register or link an identifier"><p className="mb-3 text-sm text-ink-muted">Check the exact type and value first. If it is already registered, EFM-FIR reuses that record when you confirm the selected links. If no record exists, you can register it and link it in the same step.</p><form onSubmit={submitCreate} className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Identifier type<select className={inputClass} value={createType} onChange={(e) => { setCreateType(e.target.value as (typeof TYPES)[number]); setCreateCheckKey(""); createLookup.reset(); }}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact identifier value<input required autoComplete="off" className={inputClass} value={createValue} onChange={(e) => { setCreateValue(e.target.value); setCreateCheckKey(""); createLookup.reset(); }} /></label><label className="text-sm">Link to incident (optional)<select className={inputClass} value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">No direct incident</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select></label><label className="text-sm">Link to person or organization (optional)<select className={inputClass} value={entityId} onChange={(e) => setEntityId(e.target.value)}><option value="">No profile selected</option>{entities.data?.map((x) => <option key={x.id} value={x.id}>{x.entity_ref} · {x.entity_type}</option>)}</select></label>{can("victim.search") && <label className="text-sm">Link to victim profile (optional)<select className={inputClass} value={victimId} onChange={(e) => setVictimId(e.target.value)}><option value="">No victim selected</option>{victims.data?.map((x) => <option key={x.id} value={x.id}>{x.victim_ref}</option>)}</select></label>}<label className="text-sm">Relationship note (optional)<input maxLength={100} className={inputClass} value={role} onChange={(e) => setRole(e.target.value)} /></label>
+      {createWasChecked && <div role="status" className="rounded-md border border-line bg-surface-alt p-3 text-sm sm:col-span-2">{createLookup.data.found ? <><p className="font-medium">An exact historical value is already recorded.</p>{createLookup.data.indicator_id ? <p>EFM-FIR will reuse the existing indicator record and add only the selected relationships that are not already present.</p> : <p>The exact value appears in an existing profile, but no reusable indicator profile exists yet. Confirm to create the reusable record and link it.</p>}{createLookup.data.incident_links.length > 0 && <p className="mt-2">Linked incidents: {createLookup.data.incident_links.map((item) => item.incident_ref).join(", ")}</p>}{createLookup.data.entities.length > 0 && <p>Linked people/organizations: {createLookup.data.entities.map((item) => `${item.entity_ref} (${item.entity_type})`).join(", ")}</p>}{createLookup.data.victim_profiles.length > 0 && <p>Linked victim profiles: {createLookup.data.victim_profiles.map((item) => item.victim_ref).join(", ")}</p>}</> : <p>No exact match found. Confirm to register a reusable indicator and add the selected links.</p>}<p className="mt-2 text-xs text-ink-muted">A recorded association is historical reference information; it does not establish ownership or wrongdoing.</p></div>}
+      <div className="sm:col-span-2 flex flex-wrap gap-2"><button className={buttonPrimary} disabled={create.isPending || createLookup.isPending}>{createLookup.isPending ? "Checking exact value" : create.isPending ? "Saving links" : createWasChecked ? createLookup.data.found ? "Confirm reuse and link" : "Confirm register and link" : "Check for existing value"}</button><button type="button" className="rounded border px-3" onClick={() => { setCreateOpen(false); setCreateCheckKey(""); createLookup.reset(); }}>Cancel</button></div></form></Card>}
+    <Card title="Search identifier history"><p className="mb-3 text-xs text-ink-muted">Search one known identifier by its type and exact value. Use Historical Intelligence to search incidents, people, organizations, victims, and indicators together.</p><form onSubmit={submitSearch} className="grid gap-3 sm:grid-cols-[220px_1fr_auto]"><label className="text-sm">Identifier type<select className={inputClass} value={type} onChange={(e) => { setType(e.target.value as (typeof TYPES)[number]); if (!indicatorId) setResult(null); }}>{TYPES.map((v) => <option key={v}>{v}</option>)}</select></label><label className="text-sm">Exact value<input required className={inputClass} autoComplete="off" value={value} onChange={(e) => { setValue(e.target.value); if (!indicatorId) setResult(null); }} /></label><button className={`${buttonPrimary} self-end`} disabled={search.isPending}>{search.isPending ? "Searching" : "Search identifier history"}</button></form></Card>
     {(search.isPending || profileLoading) && <LoadingState label={profileLoading ? "Loading indicator history" : "Searching recorded indicators"} />}
     {result && (result.found ? <div className="grid gap-4 xl:grid-cols-2">
       <Card title="Historical indicator"><dl className="grid gap-3 sm:grid-cols-2">
