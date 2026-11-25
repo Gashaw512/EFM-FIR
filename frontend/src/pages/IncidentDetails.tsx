@@ -76,6 +76,7 @@ export default function IncidentDetails() {
   const incident = query.data;
   const importedValue = (field: string, value: string | null | undefined) => value ?? (incident?.imported_from_excel && incident.import_missing_fields.includes(field) ? "Imported with no value" : "Not recorded");
   const financialValue = (field: string, value: string | null) => value === null ? importedValue(field, value) : `${incident?.currency ?? "Currency not recorded"} ${moneyText(value)}`;
+  const financialAmount = (field: string, value: string | null) => value === null ? importedValue(field, value) : moneyText(value);
   const auditEvents = useQuery({
     queryKey: ["incident-audit", incidentId, incident?.incident_ref],
     enabled: Boolean(incident && can("audit.view")),
@@ -208,8 +209,8 @@ export default function IncidentDetails() {
     setForm((current) => current ? { ...current, [key]: event.target.value } : current);
 
   return (
-    <div className="max-w-6xl">
-      <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history"}
+    <div className="max-w-7xl">
+      <PageHeader title={incident.incident_ref} description={incident.brief_description || (incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history")}
         actions={<div className="flex gap-2">{can("audit.view") && <Link to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`} className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">View audit history</Link>}<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link></div>} />
       {error && <div className="mb-4"><ErrorState message={error} /></div>}
       <section aria-label="Incident summary" className="mb-4 rounded-lg border border-line bg-white px-4 py-3">
@@ -245,14 +246,14 @@ export default function IncidentDetails() {
       </nav>
       <div id="incident-panel-overview" role="tabpanel" aria-labelledby="incident-tab-overview" hidden={activeTab !== "overview"}>
       <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
-        <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Incident information</h2>
+        <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">{editing ? "Edit incident" : "Incident information"}</h2>
         {incident.imported_from_excel && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">Imported from Excel{incident.import_source_row ? ` · source row ${incident.import_source_row}` : ""}{incident.import_batch_id ? ` · batch ${incident.import_batch_id}` : ""}. The authenticated importer is shown as Registered by; the original source registrar is separate. Missing source text is shown as “Imported with no value.”</p>}
         {incident.imported_from_excel && incident.import_missing_fields.length > 0 && <p className="border-b border-warning/20 bg-warning/5 px-5 py-3 text-sm text-warning">Incomplete historical record. Missing source fields: {incident.import_missing_fields.map((field) => field.replace(/_/g, " ")).join(", ")}.</p>}
         {incident.imported_from_excel && incident.import_outcome === "incomplete" && incident.imported_source_status && <p className="border-b border-line px-5 py-3 text-sm text-ink-muted">Status recorded in the source workbook: {incident.imported_source_status}. It is retained as source history and was not applied to the EFM-FIR workflow because this imported record is incomplete.</p>}
         {incident.status === "Draft" && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">This draft has not been submitted. The registering user can submit it when the required information is ready.</p>}
 
         {editing && form ? (
-          <form className="space-y-5 p-5" onSubmit={(event) => { event.preventDefault(); if (form) update.mutate(form); }}>
+        <form className="space-y-4 p-4 sm:p-5" onSubmit={(event) => { event.preventDefault(); if (form) update.mutate(form); }}>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {editField("Detection date", "date_detected", <input id="edit-date_detected" type="date" value={form.date_detected} onChange={setValue("date_detected")} className={inputClass} />)}
               {editField("Channel", "channel", <input id="edit-channel" maxLength={100} value={form.channel} onChange={setValue("channel")} className={inputClass} />)}
@@ -301,16 +302,18 @@ export default function IncidentDetails() {
         )}
       </section>
 
-      <section id="financial-information" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white p-5">
-        <h2 className="mb-4 text-sm font-semibold text-ink-strong">Financial information</h2>
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Detail label="Currency" value={importedValue("currency", incident.currency)} />
-          <Detail label="Amount involved" value={financialValue("amount_involved", incident.amount_involved)} />
-          <Detail label="Financial loss" value={financialValue("financial_loss", incident.financial_loss)} />
-          <Detail label="Amount recovered" value={financialValue("amount_recovered", incident.amount_recovered)} />
-          <Detail label="Net loss" value={incident.net_loss === null ? "Not available" : financialValue("net_loss", incident.net_loss)} />
+      {!editing && <section id="financial-information" className="mt-4 scroll-mt-16 rounded-lg border border-line bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <h2 className="text-sm font-semibold text-ink-strong">Financial impact</h2>
+          <span className="rounded bg-surface-alt px-2 py-1 text-xs font-semibold text-ink-muted">Currency: {importedValue("currency", incident.currency)}</span>
+        </div>
+        <dl className="grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-4 sm:divide-y-0">
+          <FinancialFact label="Amount involved" value={financialAmount("amount_involved", incident.amount_involved)} />
+          <FinancialFact label="Financial loss" value={financialAmount("financial_loss", incident.financial_loss)} />
+          <FinancialFact label="Amount recovered" value={financialAmount("amount_recovered", incident.amount_recovered)} />
+          <FinancialFact label="Net loss" value={incident.net_loss === null ? "Not available" : financialAmount("net_loss", incident.net_loss)} prominent />
         </dl>
-      </section>
+      </section>}
       </div>
 
       <div id="incident-panel-parties" role="tabpanel" aria-labelledby="incident-tab-parties" hidden={activeTab !== "parties"}>
@@ -476,4 +479,8 @@ function Detail({ label, value }: { label: string; value: string | null | undefi
 
 function SummaryFact({ label, value }: { label: string; value: string }) {
   return <div><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 truncate font-medium text-ink" title={value}>{value}</dd></div>;
+}
+
+function FinancialFact({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
+  return <div className={`min-w-0 px-4 py-3 ${prominent ? "bg-brand/5" : ""}`}><dt className="text-xs text-ink-muted">{label}</dt><dd className={`mt-1 break-words tabular-nums ${prominent ? "font-semibold text-ink-strong" : "font-medium text-ink"}`}>{value}</dd></div>;
 }

@@ -80,6 +80,23 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert audit.record_ref == incident["incident_ref"]
 
 
+def test_optional_amounts_remain_null_and_do_not_block_submission(client, actors, db):
+    category, subtype = _reference_pair(db)
+    headers = actors["headers"]["officer"]
+    draft = _create(client, headers, category, subtype, action="save", amount_involved=None, amount_recovered=None)
+
+    assert draft["amount_involved"] is None
+    assert draft["amount_recovered"] is None
+    assert draft["net_loss"] is None
+
+    submitted = client.post(f"/api/incidents/{draft['id']}/submit", headers=headers)
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["status"] == "Submitted"
+    assert submitted.json()["amount_involved"] is None
+    assert submitted.json()["amount_recovered"] is None
+    assert submitted.json()["net_loss"] is None
+
+
 def test_registration_requires_configured_incident_type_code_but_allows_missing_subtype(client, actors, db):
     category = db.scalar(select(FraudType).where(FraudType.name == "Card Linkage Change"))
     category.code = None

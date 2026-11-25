@@ -1,15 +1,26 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileUp, Plus, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, Pagination, StatusBadge } from "../components/ui";
+import { EmptyState, ErrorState, inputClass, LoadingState, Pagination, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { dateText, incidentApi, moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 const PAGE_SIZE = 20;
 const SEVERITIES = ["Low", "Medium", "High", "Critical"];
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  date_detected: "detection date", channel: "reporting channel", category: "fraud category", fraud_type: "fraud type",
+  severity: "severity", brief_description: "description", branch: "responsible branch", currency: "currency",
+  financial_loss: "financial loss", amount_recovered: "recovered amount", net_loss: "net loss", status: "status",
+  control_gap: "control gap",
+};
+
+interface RegistryFilters {
+  search: string; dateFrom: string; dateTo: string; categoryId: string; typeId: string; severity: string;
+  statusId: string; channel: string; branchId: string; incompleteImports: boolean; sortBy: string; sortOrder: string;
+}
 
 interface ImportPreview {
   total_rows: number;
@@ -40,20 +51,29 @@ export default function IncidentRegistry() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = searchParams.get("search") ?? "";
   const initialStatusId = searchParams.get("status_id") ?? "";
+  const initialFilters: RegistryFilters = {
+    search: initialSearch, dateFrom: searchParams.get("date_from") ?? "", dateTo: searchParams.get("date_to") ?? "",
+    categoryId: searchParams.get("category_id") ?? "", typeId: searchParams.get("type_id") ?? "",
+    severity: searchParams.get("severity") ?? "", statusId: initialStatusId, channel: searchParams.get("channel") ?? "",
+    branchId: searchParams.get("branch_unassigned") === "true" ? "__unassigned" : searchParams.get("branch_id") ?? "",
+    incompleteImports: searchParams.get("incomplete_imports") === "true",
+    sortBy: searchParams.get("sort_by") ?? "date_detected", sortOrder: searchParams.get("sort_order") ?? "desc",
+  };
   const queryClient = useQueryClient();
   const [searchDraft, setSearchDraft] = useState(initialSearch);
-  const [search, setSearch] = useState(initialSearch);
-  const [dateFrom, setDateFrom] = useState(searchParams.get("date_from") ?? "");
-  const [dateTo, setDateTo] = useState(searchParams.get("date_to") ?? "");
-  const [categoryId, setCategoryId] = useState(searchParams.get("category_id") ?? "");
-  const [typeId, setTypeId] = useState(searchParams.get("type_id") ?? "");
-  const [severity, setSeverity] = useState(searchParams.get("severity") ?? "");
-  const [statusId, setStatusId] = useState(initialStatusId);
-  const [channel, setChannel] = useState(searchParams.get("channel") ?? "");
-  const [branchId, setBranchId] = useState(searchParams.get("branch_unassigned") === "true" ? "__unassigned" : searchParams.get("branch_id") ?? "");
-  const [incompleteImports, setIncompleteImports] = useState(searchParams.get("incomplete_imports") === "true");
-  const [sortBy, setSortBy] = useState("date_detected");
-  const [sortOrder, setSortOrder] = useState("desc");
+  const [appliedFilters, setAppliedFilters] = useState(initialFilters);
+  const [dateFrom, setDateFrom] = useState(initialFilters.dateFrom);
+  const [dateTo, setDateTo] = useState(initialFilters.dateTo);
+  const [categoryId, setCategoryId] = useState(initialFilters.categoryId);
+  const [typeId, setTypeId] = useState(initialFilters.typeId);
+  const [severity, setSeverity] = useState(initialFilters.severity);
+  const [statusId, setStatusId] = useState(initialFilters.statusId);
+  const [channel, setChannel] = useState(initialFilters.channel);
+  const [branchId, setBranchId] = useState(initialFilters.branchId);
+  const [incompleteImports, setIncompleteImports] = useState(initialFilters.incompleteImports);
+  const [sortBy, setSortBy] = useState(initialFilters.sortBy);
+  const [sortOrder, setSortOrder] = useState(initialFilters.sortOrder);
+  const [importOpen, setImportOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [currencyOverride, setCurrencyOverride] = useState("");
@@ -91,29 +111,58 @@ export default function IncidentRegistry() {
   const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<{ id: string; name: string }[]>("/reference/branches")).data });
   const types = useQuery({ queryKey: ["incident-types", categoryId], queryFn: () => incidentApi.types(categoryId), enabled: !!categoryId });
   const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
-  const params: Record<string, string | number> = { page, page_size: PAGE_SIZE, sort_by: sortBy, sort_order: sortOrder };
-  if (search.trim()) params.search = search.trim();
-  if (dateFrom) params.date_from = dateFrom;
-  if (dateTo) params.date_to = dateTo;
-  if (categoryId) params.category_id = categoryId;
-  if (typeId) params.type_id = typeId;
-  if (severity) params.severity = severity;
-  if (statusId) params.status_id = statusId;
-  if (channel) params.channel = channel;
-  if (branchId && branchId !== "__unassigned") params.branch_id = branchId;
-  if (branchId === "__unassigned") params.branch_unassigned = "true";
-  if (incompleteImports) params.incomplete_imports = "true";
+  const params: Record<string, string | number> = { page, page_size: PAGE_SIZE, sort_by: appliedFilters.sortBy, sort_order: appliedFilters.sortOrder };
+  if (appliedFilters.search) params.search = appliedFilters.search;
+  if (appliedFilters.dateFrom) params.date_from = appliedFilters.dateFrom;
+  if (appliedFilters.dateTo) params.date_to = appliedFilters.dateTo;
+  if (appliedFilters.categoryId) params.category_id = appliedFilters.categoryId;
+  if (appliedFilters.typeId) params.type_id = appliedFilters.typeId;
+  if (appliedFilters.severity) params.severity = appliedFilters.severity;
+  if (appliedFilters.statusId) params.status_id = appliedFilters.statusId;
+  if (appliedFilters.channel) params.channel = appliedFilters.channel;
+  if (appliedFilters.branchId && appliedFilters.branchId !== "__unassigned") params.branch_id = appliedFilters.branchId;
+  if (appliedFilters.branchId === "__unassigned") params.branch_unassigned = "true";
+  if (appliedFilters.incompleteImports) params.incomplete_imports = "true";
   const incidents = useQuery({
     queryKey: ["incidents", params],
     queryFn: () => incidentApi.list(params),
-    enabled: !invalidDateRange,
-    placeholderData: (previous) => incompleteImports ? undefined : previous,
+    placeholderData: (previous) => appliedFilters.incompleteImports ? undefined : previous,
   });
 
+  const toQueryParams = (filters: RegistryFilters): Record<string, string> => ({
+    ...(filters.search ? { search: filters.search } : {}),
+    ...(filters.dateFrom ? { date_from: filters.dateFrom } : {}),
+    ...(filters.dateTo ? { date_to: filters.dateTo } : {}),
+    ...(filters.categoryId ? { category_id: filters.categoryId } : {}),
+    ...(filters.typeId ? { type_id: filters.typeId } : {}),
+    ...(filters.severity ? { severity: filters.severity } : {}),
+    ...(filters.statusId ? { status_id: filters.statusId } : {}),
+    ...(filters.channel ? { channel: filters.channel } : {}),
+    ...(filters.branchId === "__unassigned" ? { branch_unassigned: "true" } : filters.branchId ? { branch_id: filters.branchId } : {}),
+    ...(filters.incompleteImports ? { incomplete_imports: "true" } : {}),
+    ...(filters.sortBy !== "date_detected" ? { sort_by: filters.sortBy } : {}),
+    ...(filters.sortOrder !== "desc" ? { sort_order: filters.sortOrder } : {}),
+  });
+  const applyFilters = (event: FormEvent) => {
+    event.preventDefault();
+    if (invalidDateRange) return;
+    const next: RegistryFilters = { search: searchDraft.trim(), dateFrom, dateTo, categoryId, typeId, severity, statusId, channel, branchId, incompleteImports, sortBy, sortOrder };
+    setAppliedFilters(next);
+    setPage(1);
+    setSearchParams(toQueryParams(next));
+  };
   const reset = () => {
-    setSearch(""); setSearchDraft(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId("");
+    setSearchDraft(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId("");
     setSeverity(""); setStatusId(""); setChannel(""); setBranchId(""); setIncompleteImports(false); setPage(1);
+    const cleared: RegistryFilters = { search: "", dateFrom: "", dateTo: "", categoryId: "", typeId: "", severity: "", statusId: "", channel: "", branchId: "", incompleteImports: false, sortBy: "date_detected", sortOrder: "desc" };
+    setSortBy(cleared.sortBy); setSortOrder(cleared.sortOrder); setAppliedFilters(cleared);
     setSearchParams({});
+  };
+  const showImportResults = (incompleteOnly: boolean) => {
+    const next: RegistryFilters = { search: "", dateFrom: "", dateTo: "", categoryId: "", typeId: "", severity: "", statusId: "", channel: "", branchId: "", incompleteImports: incompleteOnly, sortBy: "date_detected", sortOrder: "desc" };
+    setSearchDraft(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setTypeId(""); setSeverity(""); setStatusId("");
+    setChannel(""); setBranchId(""); setIncompleteImports(incompleteOnly); setSortBy(next.sortBy); setSortOrder(next.sortOrder);
+    setAppliedFilters(next); setPage(1); setSearchParams(toQueryParams(next));
   };
   const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error;
 
@@ -193,17 +242,33 @@ export default function IncidentRegistry() {
       setSelectedTemplateName("");
     } catch { setImportError("The saved mapping template could not be removed from this browser."); }
   };
+  const activeFilterLabels = [
+    appliedFilters.search ? `Search: ${appliedFilters.search}` : "",
+    appliedFilters.dateFrom ? `From ${dateText(appliedFilters.dateFrom)}` : "",
+    appliedFilters.dateTo ? `To ${dateText(appliedFilters.dateTo)}` : "",
+    appliedFilters.categoryId ? categories.data?.find((item) => item.id === appliedFilters.categoryId)?.name ?? "Fraud category" : "",
+    appliedFilters.typeId ? "Fraud type selected" : "",
+    appliedFilters.severity,
+    appliedFilters.statusId ? statuses.data?.find((item) => item.id === appliedFilters.statusId)?.name ?? "Status" : "",
+    appliedFilters.channel,
+    appliedFilters.branchId === "__unassigned" ? "Branch not specified" : appliedFilters.branchId ? branches.data?.find((item) => item.id === appliedFilters.branchId)?.name ?? "Branch" : "",
+    appliedFilters.incompleteImports ? "Imported records needing completion" : "",
+  ].filter(Boolean);
+  const activeFilterCount = activeFilterLabels.length;
 
   return (
     <div>
-      <PageHeader
-        title="Incident Registry"
-        description="Register, update, and find fraud incidents. Open an incident to review its linked victims, people, organizations, indicators, and history."
-        actions={<div className="flex flex-wrap gap-2"><Link to="/intelligence" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Search historical records</Link>{can("incident.create") && <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} /> Register incident</Link>}</div>}
-      />
+      <header className="mb-6 flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div><p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Incident work</p><h1 className="text-2xl font-semibold tracking-tight text-ink-strong">Incident Registry</h1><p className="mt-1 max-w-2xl text-sm text-ink-muted">Register and find historical fraud incidents, then open a record to review its information and relationships.</p></div>
+        <div className="flex flex-wrap gap-2">
+          {can("incident.create") && <Link to="/incidents/new" className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90"><Plus size={16} aria-hidden />Register incident</Link>}
+          {can("incident.create") && <button type="button" onClick={() => setImportOpen((open) => !open)} className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt"><FileUp size={16} aria-hidden />Import historical records</button>}
+          <Link to="/intelligence" className="inline-flex items-center gap-2 rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt"><Search size={16} aria-hidden />Historical search</Link>
+        </div>
+      </header>
 
-      {can("incident.create") && <details className="mb-5 rounded-lg border border-line bg-white">
-        <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel records</summary>
+      {can("incident.create") && <details open={importOpen} onToggle={(event) => setImportOpen(event.currentTarget.open)} className="mb-5 rounded-lg border border-line bg-white">
+        <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel or CSV records</summary>
         <div className="space-y-4 border-t border-line p-4">
           <p className="max-w-4xl text-sm text-ink-muted">Upload earlier incidents from Excel or CSV. Original Incident IDs and registrar names are retained, and your account is recorded as the importer. Review the results before importing.</p>
           <div className="grid gap-3 md:grid-cols-[minmax(16rem,2fr)_minmax(12rem,1fr)_auto] md:items-end">
@@ -213,7 +278,7 @@ export default function IncidentRegistry() {
           </div>
           <p className="text-xs text-ink-muted">Use a currency on each row for multi-currency files. A blank currency remains unknown unless you deliberately provide a one-currency override. Missing dates and amounts are preserved; malformed values and unsupported references are rejected.</p>
           {importError && <ErrorState message={importError} />}
-          {importResult !== null && <div role="status" className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-ink"><p className="flex items-center gap-2 font-semibold text-success"><CheckCircle2 size={17} aria-hidden />Import completed</p><p>{importResult.complete_count} complete · {importResult.incomplete_count} incomplete · {importResult.rejected_count} rejected · {importResult.imported_count} added</p>{importResult.rows.some((row) => row.outcome === "rejected") && <ul className="max-h-36 list-inside list-disc overflow-y-auto text-xs">{importResult.rows.filter((row) => row.outcome === "rejected").map((row) => <li key={row.row}>Excel row {row.row}{row.incident_id ? ` (${row.incident_id})` : ""}: {row.reasons.join("; ")}</li>)}</ul>}<div className="flex gap-4"><button type="button" className="underline" onClick={() => downloadImportSummary(importResult.rows)}>Download import results</button><button type="button" className="underline" onClick={() => { setIncompleteImports(false); setSearch(""); setSearchDraft(""); setPage(1); }}>View registry</button>{importResult.incomplete_count > 0 && <button type="button" className="underline" onClick={() => { setIncompleteImports(true); setSearch(""); setSearchDraft(""); setPage(1); }}>Review incomplete imports</button>}</div></div>}
+          {importResult !== null && <div role="status" className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-ink"><p className="flex items-center gap-2 font-semibold text-success"><CheckCircle2 size={17} aria-hidden />Import completed</p><p>{importResult.complete_count} complete · {importResult.incomplete_count} incomplete · {importResult.rejected_count} rejected · {importResult.imported_count} added</p>{importResult.rows.some((row) => row.outcome === "rejected") && <ul className="max-h-36 list-inside list-disc overflow-y-auto text-xs">{importResult.rows.filter((row) => row.outcome === "rejected").map((row) => <li key={row.row}>Excel row {row.row}{row.incident_id ? ` (${row.incident_id})` : ""}: {row.reasons.join("; ")}</li>)}</ul>}<div className="flex flex-wrap gap-4"><button type="button" className="underline" onClick={() => downloadImportSummary(importResult.rows)}>Download import results</button><button type="button" className="underline" onClick={() => showImportResults(false)}>View incident registry</button>{importResult.incomplete_count > 0 && <button type="button" className="underline" onClick={() => showImportResults(true)}>Review incomplete imports</button>}</div></div>}
           {importPreview && <div className="space-y-3" aria-live="polite">
             <section className="space-y-3 rounded-md border border-line p-3" aria-label="Excel column mapping">
               <div><h3 className="text-sm font-semibold text-ink-strong">Match Excel columns to incident fields</h3><p className="mt-1 text-xs text-ink-muted">Suggested matches are based on column headings. Review every populated source column. Unmapped columns will only be excluded after you explicitly confirm.</p></div>
@@ -235,44 +300,51 @@ export default function IncidentRegistry() {
         </div>
       </details>}
 
-      <form onSubmit={(event) => { event.preventDefault(); const value = searchDraft.trim(); setSearch(value); setPage(1); setSearchParams(value ? { search: value } : {}); }} className="mb-5 grid gap-3 rounded-lg border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative lg:col-span-2">
-          <label htmlFor="search" className="mb-1 block text-xs font-medium text-ink-muted">Search</label>
-          <Search size={16} aria-hidden className="absolute left-3 top-9 text-ink-muted" />
-          <input id="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Incident ID, EFM Alert ID, or description" className={`${inputClass} pl-9`} />
+      <form onSubmit={applyFilters} className="mb-5 space-y-3 rounded-lg border border-line bg-white p-4">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <div><label htmlFor="search" className="mb-1 block text-xs font-medium text-ink-muted">Search incidents</label><div className="relative"><Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" /><input id="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Incident ID, EFM Alert ID, or description" className={`${inputClass} pl-9`} /></div></div>
+          <p className="pb-2 text-xs text-ink-muted">Search applies with the selected filters.</p>
         </div>
-        <div><label htmlFor="from" className="mb-1 block text-xs font-medium text-ink-muted">Detection date from</label><input id="from" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} className={inputClass} /></div>
-        <div><label htmlFor="to" className="mb-1 block text-xs font-medium text-ink-muted">Detection date to</label><input id="to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} className={inputClass} /></div>
-        <div><label htmlFor="category" className="mb-1 block text-xs font-medium text-ink-muted">Fraud category</label><select id="category" value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setTypeId(""); setPage(1); }} className={inputClass}><option value="">All categories</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-        <div><label htmlFor="type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud type</label><select id="type" value={typeId} disabled={!categoryId} onChange={(event) => { setTypeId(event.target.value); setPage(1); }} className={inputClass}><option value="">All types</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-        <div><label htmlFor="severity" className="mb-1 block text-xs font-medium text-ink-muted">Severity</label><select id="severity" value={severity} onChange={(event) => { setSeverity(event.target.value); setPage(1); }} className={inputClass}><option value="">All severities</option>{SEVERITIES.map((item) => <option key={item}>{item}</option>)}</select></div>
-        <div><label htmlFor="status" className="mb-1 block text-xs font-medium text-ink-muted">Status</label><select id="status" value={statusId} onChange={(event) => { setStatusId(event.target.value); setPage(1); }} className={inputClass}><option value="">All statuses</option>{statuses.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-        <div><label htmlFor="channel" className="mb-1 block text-xs font-medium text-ink-muted">Channel</label><select id="channel" value={channel} onChange={(event) => { setChannel(event.target.value); setPage(1); }} className={inputClass}><option value="">All channels</option>{channels.data?.map((item) => <option key={item}>{item}</option>)}</select></div>
-        <div><label htmlFor="branch" className="mb-1 block text-xs font-medium text-ink-muted">Responsible branch</label><select id="branch" value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className={inputClass}><option value="">All branches</option><option value="__unassigned">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-        <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={incompleteImports} onChange={(event) => { setIncompleteImports(event.target.checked); setPage(1); }} className="accent-brand" />Imported records needing completion</label>
-        <div><label htmlFor="sort" className="mb-1 block text-xs font-medium text-ink-muted">Sort by</label><select id="sort" value={sortBy} onChange={(event) => { setSortBy(event.target.value); setPage(1); }} className={inputClass}><option value="date_detected">Detection date</option><option value="incident_ref">Incident ID</option><option value="severity">Severity</option><option value="financial_loss">Financial loss</option><option value="status">Status</option><option value="created_at">Registration time</option></select></div>
-        <div className="flex items-end gap-2"><label htmlFor="sort-order" className="sr-only">Sort order</label><select id="sort-order" value={sortOrder} onChange={(event) => { setSortOrder(event.target.value); setPage(1); }} className={inputClass}><option value="desc">Descending</option><option value="asc">Ascending</option></select><button type="button" onClick={reset} className="shrink-0 rounded-md border border-line px-3 py-2 text-sm text-ink hover:bg-surface-alt">Reset</button></div>
+        <details className="rounded-md border border-line">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-ink"><span>More filters</span><span className="rounded-full bg-surface-alt px-2 py-0.5 text-xs text-ink-muted">{activeFilterCount} active</span></summary>
+          <div className="grid gap-x-5 gap-y-4 border-t border-line p-3 md:grid-cols-2 xl:grid-cols-4">
+            <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Detection date</legend><label className="block text-xs text-ink-muted">From<input aria-label="Detection date from" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className={`${inputClass} mt-1`} /></label><label className="block text-xs text-ink-muted">To<input aria-label="Detection date to" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className={`${inputClass} mt-1`} /></label></fieldset>
+            <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Classification</legend><label className="block text-xs text-ink-muted">Fraud category<select aria-label="Fraud category" value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setTypeId(""); }} className={`${inputClass} mt-1`}><option value="">All categories</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="block text-xs text-ink-muted">Fraud type<select aria-label="Fraud type" value={typeId} disabled={!categoryId} onChange={(event) => setTypeId(event.target.value)} className={`${inputClass} mt-1`}><option value="">All types</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="block text-xs text-ink-muted">Severity<select aria-label="Severity" value={severity} onChange={(event) => setSeverity(event.target.value)} className={`${inputClass} mt-1`}><option value="">All severities</option>{SEVERITIES.map((item) => <option key={item}>{item}</option>)}</select></label></fieldset>
+            <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Workflow</legend><label className="block text-xs text-ink-muted">Incident status<select aria-label="Incident status" value={statusId} onChange={(event) => setStatusId(event.target.value)} className={`${inputClass} mt-1`}><option value="">All statuses</option>{statuses.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="flex items-center gap-2 pt-1 text-sm text-ink"><input type="checkbox" checked={incompleteImports} onChange={(event) => setIncompleteImports(event.target.checked)} className="accent-brand" />Imported records needing completion</label></fieldset>
+            <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Source and location</legend><label className="block text-xs text-ink-muted">Reporting channel<select aria-label="Reporting channel" value={channel} onChange={(event) => setChannel(event.target.value)} className={`${inputClass} mt-1`}><option value="">All channels</option>{channels.data?.map((item) => <option key={item}>{item}</option>)}</select></label><label className="block text-xs text-ink-muted">Responsible branch<select aria-label="Responsible branch" value={branchId} onChange={(event) => setBranchId(event.target.value)} className={`${inputClass} mt-1`}><option value="">All branches</option><option value="__unassigned">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></fieldset>
+            <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">Sort results</legend><label className="block text-xs text-ink-muted">Sort by<select aria-label="Sort by" value={sortBy} onChange={(event) => setSortBy(event.target.value)} className={`${inputClass} mt-1`}><option value="date_detected">Detection date</option><option value="incident_ref">Incident ID</option><option value="severity">Severity</option><option value="financial_loss">Financial loss</option><option value="status">Status</option><option value="created_at">Registration time</option></select></label><label className="block text-xs text-ink-muted">Order<select aria-label="Sort order" value={sortOrder} onChange={(event) => setSortOrder(event.target.value)} className={`${inputClass} mt-1`}><option value="desc">Newest / highest first</option><option value="asc">Oldest / lowest first</option></select></label></fieldset>
+          </div>
+        </details>
+        {invalidDateRange && <p role="alert" className="text-sm text-danger">The start date must be on or before the end date.</p>}
+        {activeFilterLabels.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Active filters">{activeFilterLabels.map((label) => <span key={label} className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-ink-muted">{label}</span>)}</div>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3"><p className="text-xs text-ink-muted">{activeFilterCount ? `${activeFilterCount} filter${activeFilterCount === 1 ? "" : "s"} applied` : "Showing all incidents"}</p><div className="flex gap-2"><button type="button" onClick={reset} className="rounded-md border border-line px-3 py-2 text-sm text-ink hover:bg-surface-alt">Reset</button><button type="submit" disabled={invalidDateRange} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong hover:bg-brand/90 disabled:opacity-50">Apply filters</button></div></div>
       </form>
 
-      {invalidDateRange && <p role="alert" className="-mt-3 mb-4 text-sm text-danger">The start date must be on or before the end date.</p>}
-
-      {invalidDateRange ? <div className="rounded-lg border border-line bg-white"><EmptyState title="Update the date range" description="Choose a start date on or before the end date to view results." /></div> : loadError ? <ErrorState message={errorMessage(loadError)} onRetry={() => void incidents.refetch()} /> : incidents.isLoading || !incidents.data ? <LoadingState label="Loading incidents" /> : incidents.data.items.length === 0 ? <div className="rounded-lg border border-line bg-white"><EmptyState title="No incidents found" description="Try changing your filters or register an incident." /></div> : (
+      {loadError ? <ErrorState message={errorMessage(loadError)} onRetry={() => void incidents.refetch()} /> : incidents.isLoading || !incidents.data ? <LoadingState label="Loading incidents" /> : incidents.data.items.length === 0 ? <div className="rounded-lg border border-line bg-white"><EmptyState title={appliedFilters.incompleteImports ? "No incomplete imported incidents found" : "No incidents found"} description={appliedFilters.incompleteImports ? "No imported records currently match these filters." : "Try changing your filters or register an incident."} /></div> : (
         <section className="overflow-hidden rounded-lg border border-line bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3"><div><h2 className="text-sm font-semibold text-ink-strong">Registered incidents</h2><p className="text-xs text-ink-muted">{incidents.data.total.toLocaleString()} matching record{incidents.data.total === 1 ? "" : "s"}</p></div>{appliedFilters.incompleteImports && <span className="rounded-full bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning">Imported records needing completion</span>}</div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1300px] text-left text-sm">
+            <table className="w-full min-w-[1050px] text-left text-sm">
               <thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>
-                {["Incident ID", "Detection Date", "Channel", "Fraud Category", "Fraud Type", "Severity", "Brief Description", "Responsible Branch", "Financial Loss", "Recovered", "Net Loss", "Status", "Registered By"].map((label) => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}
+                {["Incident ID", "Detection date", "Fraud category / type", "Severity", "Brief description", "Responsible branch", "Financial loss", "Incident status", "Registered by"].map((label) => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}
               </tr></thead>
-              <tbody>{incidents.data.items.map((item) => <tr key={item.id} className="border-t border-line hover:bg-surface/70">
-                <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} className="text-ink-strong underline-offset-2 hover:underline">{item.incident_ref}</Link></td>
-                <td className="whitespace-nowrap px-3 py-3">{item.date_detected ? dateText(item.date_detected) : item.imported_from_excel && item.import_missing_fields.includes("date_detected") ? "Imported with no value" : "Not recorded"}</td><td className="px-3 py-3">{item.channel ?? (item.imported_from_excel && item.import_missing_fields.includes("channel") ? "Imported with no value" : "Not recorded")}</td>
-                <td className="px-3 py-3">{item.fraud_category ?? (item.imported_from_excel && item.import_missing_fields.includes("category") ? "Imported with no value" : "Not recorded")}</td><td className="px-3 py-3">{item.fraud_type ?? (item.imported_from_excel && item.import_missing_fields.includes("fraud_type") ? "Imported with no value" : "Not recorded")}</td>
-                <td className="px-3 py-3">{item.severity ?? (item.imported_from_excel && item.import_missing_fields.includes("severity") ? "Imported with no value" : "Not recorded")}</td><td className="max-w-xs truncate px-3 py-3" title={item.brief_description ?? undefined}>{item.brief_description ?? (item.imported_from_excel && item.import_missing_fields.includes("brief_description") ? "Imported with no value" : "Not recorded")}</td><td className="px-3 py-3">{item.responsible_branch ?? (item.imported_from_excel && item.import_missing_fields.includes("branch") ? "Imported with no value" : "Not specified")}</td>
-                <td className="whitespace-nowrap px-3 py-3 text-right">{item.financial_loss === null ? item.imported_from_excel && item.import_missing_fields.includes("financial_loss") ? "Imported with no value" : "Not recorded" : `${item.currency ?? "Currency not recorded"} ${moneyText(item.financial_loss)}`}</td>
-                <td className="whitespace-nowrap px-3 py-3 text-right">{item.amount_recovered === null ? item.imported_from_excel && item.import_missing_fields.includes("amount_recovered") ? "Imported with no value" : "Not recorded" : `${item.currency ?? "Currency not recorded"} ${moneyText(item.amount_recovered)}`}</td>
-                <td className="whitespace-nowrap px-3 py-3 text-right">{item.net_loss === null ? "Not available" : `${item.currency ?? "Currency not recorded"} ${moneyText(item.net_loss)}`}</td>
-                <td className="px-3 py-3">{item.status ? <StatusBadge status={item.status} /> : item.imported_from_excel && item.import_missing_fields.includes("status") ? "Imported with no value" : "Not recorded"}{item.import_outcome === "incomplete" && <span className="ml-2 rounded bg-warning/10 px-2 py-1 text-xs text-warning">Incomplete import</span>}</td><td className="whitespace-nowrap px-3 py-3">{item.registered_by}</td>
-              </tr>)}</tbody>
+              <tbody>{incidents.data.items.map((item) => {
+                const missingLabels = item.import_missing_fields.map((field) => MISSING_FIELD_LABELS[field] ?? field.replace(/_/g, " "));
+                const incomplete = item.imported_from_excel && item.import_outcome === "incomplete";
+                const severityStyle = item.severity === "Critical" ? "bg-danger/10 text-danger" : item.severity === "High" ? "bg-warning/10 text-warning" : item.severity === "Medium" ? "bg-info/10 text-info" : "bg-surface-alt text-ink-muted";
+                const valueOrMissing = (value: string | null, field: string, empty = "Not recorded") => value ?? (item.imported_from_excel && item.import_missing_fields.includes(field) ? "Imported with no value" : empty);
+                return <tr key={item.id} className={`border-t border-line align-top hover:bg-surface/70 ${incomplete ? "bg-warning/[0.035]" : ""}`}>
+                  <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} aria-label={`Open incident ${item.incident_ref}`} className="text-brand underline-offset-2 hover:underline">{item.incident_ref}</Link>{item.imported_from_excel && <span className="mt-1 block text-[11px] font-normal text-ink-muted">Historical import</span>}</td>
+                  <td className="whitespace-nowrap px-3 py-3">{item.date_detected ? dateText(item.date_detected) : valueOrMissing(null, "date_detected")}</td>
+                  <td className="px-3 py-3"><div className="font-medium text-ink">{valueOrMissing(item.fraud_category, "category")}</div><div className="mt-0.5 text-xs text-ink-muted">{valueOrMissing(item.fraud_type, "fraud_type")}</div></td>
+                  <td className="px-3 py-3">{item.severity ? <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${severityStyle}`}>{item.severity}</span> : valueOrMissing(null, "severity")}</td>
+                  <td className="max-w-xs px-3 py-3"><p className="max-w-xs truncate" title={item.brief_description ?? undefined}>{valueOrMissing(item.brief_description, "brief_description")}</p>{incomplete && <p title={missingLabels.join(", ")} className="mt-1 max-w-xs truncate text-xs font-medium text-warning">Needs completion{missingLabels.length ? ` · ${missingLabels.join(", ")}` : ""}</p>}</td>
+                  <td className="px-3 py-3">{valueOrMissing(item.responsible_branch, "branch", "Not specified")}</td>
+                  <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{item.financial_loss === null ? valueOrMissing(null, "financial_loss") : <span className="font-medium">{item.currency ?? "Currency not recorded"} {moneyText(item.financial_loss)}</span>}</td>
+                  <td className="px-3 py-3">{item.status ? <StatusBadge status={item.status} /> : valueOrMissing(null, "status")}{incomplete && <span className="mt-1 block w-fit rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Incomplete import</span>}</td>
+                  <td className="whitespace-nowrap px-3 py-3">{item.registered_by}</td>
+                </tr>;
+              })}</tbody>
             </table>
           </div>
           <Pagination page={page} pageSize={PAGE_SIZE} total={incidents.data.total} onChange={setPage} />

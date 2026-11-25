@@ -832,8 +832,6 @@ def submit_incident(db: Session, incident_id: uuid.UUID, actor_id: uuid.UUID) ->
         missing.append("Currency")
     if not financial or financial.actual_loss is None:
         missing.append("Financial loss")
-    if not financial or financial.recovered_amount is None:
-        missing.append("Amount recovered")
     if missing:
         raise HTTPException(422, "Complete the required information before submission: " + ", ".join(missing))
     incident.status_id = target.id

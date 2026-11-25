@@ -21,9 +21,9 @@ class IncidentCreate(BaseModel):
     brief_description: str = Field(min_length=1, max_length=500)
     detailed_description: str | None = Field(default=None, max_length=50000)
     control_gap_identified: str | None = Field(default=None, max_length=10000)
-    amount_involved: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
-    financial_loss: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
-    amount_recovered: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
+    amount_involved: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    financial_loss: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+    amount_recovered: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     action: CreateAction = "save"
 
@@ -34,7 +34,7 @@ class IncidentCreate(BaseModel):
 
     @model_validator(mode="after")
     def _recovery_cannot_exceed_loss(self):
-        if self.amount_recovered > self.financial_loss:
+        if self.amount_recovered is not None and self.amount_recovered > self.financial_loss:
             raise ValueError("Amount recovered cannot exceed financial loss")
         return self
 
