@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_any_permission, require_permission
 from app.core.permissions import (
-    INCIDENT_VIEW,
+    INCIDENT_VIEW, INDICATOR_REVEAL, INDICATOR_SEARCH,
     VICTIM_CREATE, VICTIM_EDIT, VICTIM_REVIEW, VICTIM_SEARCH, VICTIM_SENSITIVE_VIEW, VICTIM_VIEW,
 )
 from app.db.session import get_db
@@ -43,7 +43,10 @@ def create_victim(body: VictimCreate, ctx: AuthContext = Depends(require_permiss
 
 @router.get("/{victim_id}", response_model=VictimListItem)
 def victim_detail(victim_id: uuid.UUID, ctx: AuthContext = Depends(_PROFILE_READ), db: Session = Depends(get_db)):
-    return svc.get_victim(db, victim_id, sensitive=VICTIM_SENSITIVE_VIEW in ctx.permissions, actor_id=ctx.user.id)
+    result = svc.get_victim(db, victim_id, sensitive=VICTIM_SENSITIVE_VIEW in ctx.permissions,
+        actor_id=ctx.user.id, include_indicators=INDICATOR_SEARCH in ctx.permissions,
+        reveal_indicators=INDICATOR_REVEAL in ctx.permissions)
+    return result
 
 
 @router.patch("/{victim_id}", response_model=VictimListItem)

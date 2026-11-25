@@ -5,8 +5,8 @@ from fastapi import HTTPException
 from sqlalchemy import BigInteger, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import AppUser, Branch, FinancialImpact, Incident, IncidentVictim, Victim
-from app.schemas.intelligence import VictimCreate, VictimLinkItem, VictimListItem, VictimPage, VictimReview, VictimUpdate
+from app.models import AppUser, Branch, FinancialImpact, HistoricalIndicator, Incident, IncidentVictim, Victim, VictimIndicator
+from app.schemas.intelligence import VictimCreate, VictimIndicatorAssociation, VictimLinkItem, VictimListItem, VictimPage, VictimReview, VictimUpdate
 from app.services.audit import record_audit
 from app.services.field_crypto import decrypt_field, encrypt_field, lookup_hmac
 
@@ -31,7 +31,8 @@ def _link_items(db: Session, victim_id: uuid.UUID) -> list[VictimLinkItem]:
     return result
 
 
-def _item(db: Session, victim: Victim, *, sensitive: bool) -> VictimListItem:
+def _item(db: Session, victim: Victim, *, sensitive: bool, include_indicators: bool = False,
+          reveal_indicators: bool = False) -> VictimListItem:
     if sensitive:
         name = decrypt_field(victim.full_name_encrypted)
         customer_ref = decrypt_field(victim.customer_reference_encrypted) or victim.customer_reference
@@ -51,12 +52,26 @@ def _item(db: Session, victim: Victim, *, sensitive: bool) -> VictimListItem:
         contact = "[restricted]" if victim.contact_reference_encrypted else None
         notes = None
     branch = db.get(Branch, victim.branch_id).name if victim.branch_id and db.get(Branch, victim.branch_id) else None
+    associated_indicators = []
+    if include_indicators:
+        rows = db.execute(
+            select(HistoricalIndicator)
+            .join(VictimIndicator, VictimIndicator.indicator_id == HistoricalIndicator.id)
+            .where(VictimIndicator.victim_id == victim.id)
+            .order_by(HistoricalIndicator.indicator_type, HistoricalIndicator.id)
+        ).scalars()
+        associated_indicators = [VictimIndicatorAssociation(
+            indicator_id=item.id,
+            indicator_type=item.indicator_type,
+            value=decrypt_field(item.value_encrypted) if reveal_indicators else "[restricted]",
+        ) for item in rows]
     return VictimListItem(id=victim.id, victim_ref=victim.victim_ref, full_name=name,
         customer_reference=customer_ref, account_reference=account, telephone_number=phone,
         email=email, address=address, contact_reference=contact, notes=notes, branch=branch,
         branch_id=victim.branch_id,
         customer_segment=victim.customer_segment, claim_status=victim.claim_status,
-        notification_status=victim.notification_status, links=_link_items(db, victim.id))
+        notification_status=victim.notification_status, links=_link_items(db, victim.id),
+        associated_indicators=associated_indicators)
 
 
 def _hashes(data: dict) -> dict[str, str | None]:
@@ -169,14 +184,22 @@ def search_victims(db: Session, value: str, *, sensitive: bool, actor_id: uuid.U
     return VictimPage(items=[_item(db, row, sensitive=sensitive) for row in rows], total=count, page=page, page_size=page_size)
 
 
-def get_victim(db: Session, victim_id: uuid.UUID, *, sensitive: bool, actor_id: uuid.UUID | None = None) -> VictimListItem:
+def get_victim(db: Session, victim_id: uuid.UUID, *, sensitive: bool, actor_id: uuid.UUID | None = None,
+               include_indicators: bool = False, reveal_indicators: bool = False) -> VictimListItem:
     victim = db.get(Victim, victim_id)
     if victim is None:
         raise HTTPException(404, "Victim not found")
     if sensitive and actor_id:
         record_audit(db, user_id=actor_id, action="VICTIM_SENSITIVE_VIEWED", record_type="victim", record_ref=victim.victim_ref)
         db.commit()
-    return _item(db, victim, sensitive=sensitive)
+    result = _item(db, victim, sensitive=sensitive, include_indicators=include_indicators,
+                   reveal_indicators=reveal_indicators)
+    if include_indicators and result.associated_indicators and actor_id:
+        record_audit(db, user_id=actor_id, action="VICTIM_INDICATORS_VIEWED", record_type="victim",
+                     record_ref=victim.victim_ref,
+                     details=f"Viewed {len(result.associated_indicators)} linked indicator association(s); values_revealed={reveal_indicators}")
+        db.commit()
+    return result
 
 
 def update_victim(db: Session, victim_id: uuid.UUID, data: VictimUpdate, actor_id: uuid.UUID, *, sensitive: bool) -> VictimListItem:

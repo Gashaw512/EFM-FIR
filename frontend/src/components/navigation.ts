@@ -1,7 +1,6 @@
 import {
   BarChart3,
   FileText,
-  Fingerprint,
   LayoutDashboard,
   ListChecks,
   Search,
@@ -30,7 +29,7 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Historical Records", label: "Historical Intelligence", description: "Search incidents and connected records", path: "/intelligence", icon: Search, anyPermissions: ["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"] },
   { group: "Historical Records", label: "People & Organizations", description: "Maintain reusable individual and organization profiles", path: "/entities", icon: UserRound, permission: "entity.view" },
   { group: "Historical Records", label: "Victim Registry", description: "Records of people or customers affected by fraud", path: "/victims", icon: Users, anyPermissions: ["victim.view", "victim.search"] },
-  { group: "Historical Records", label: "Identifiers & Indicators", description: "Manage reusable identifiers and review their recorded history", path: "/indicators", icon: Fingerprint, permission: "indicator.search" },
+  // Identifier search is part of Historical Intelligence; the register remains available from its contextual links.
   { group: "Management", label: "Reports & Analytics", description: "Approved incident and historical summaries", path: "/reports", icon: BarChart3, permission: "report.view" },
   { group: "Administration", label: "Reference Data", description: "Maintain approved incident form values", path: "/references", icon: ListChecks, permission: "reference.manage" },
   { group: "Administration", label: "Audit Trail", description: "Review recorded user and data changes", path: "/audit", icon: ScrollText, permission: "audit.view" },

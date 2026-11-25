@@ -250,6 +250,12 @@ class VictimLinkItem(BaseModel):
     net_loss: str | None
 
 
+class VictimIndicatorAssociation(BaseModel):
+    indicator_id: uuid.UUID
+    indicator_type: str
+    value: str
+
+
 class VictimListItem(BaseModel):
     id: uuid.UUID
     victim_ref: str
@@ -267,6 +273,7 @@ class VictimListItem(BaseModel):
     claim_status: str | None
     notification_status: str | None
     links: list[VictimLinkItem]
+    associated_indicators: list[VictimIndicatorAssociation] = Field(default_factory=list)
 
 
 class VictimPage(BaseModel):

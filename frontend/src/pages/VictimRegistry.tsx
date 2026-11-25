@@ -8,13 +8,16 @@ import { moneyText } from "../lib/incidents";
 import { useAuth } from "../lib/auth";
 
 interface LinkItem { incident_id: string; incident_ref: string; currency: string | null; reported_exposure: string | null; actual_loss: string | null; recovered_amount: string | null; net_loss: string | null }
-interface Victim { id: string; victim_ref: string; full_name: string | null; customer_reference: string | null; account_reference: string | null; telephone_number: string | null; email: string | null; address: string | null; contact_reference: string | null; notes: string | null; branch: string | null; branch_id: string | null; customer_segment: string | null; claim_status: string | null; notification_status: string | null; links: LinkItem[] }
+interface VictimIndicator { indicator_id: string; indicator_type: string; value: string }
+interface IndicatorLookup { found: boolean; indicator_id: string | null; indicator_type: string; value: string | null; incident_count: number; incident_refs: string[] }
+interface Victim { id: string; victim_ref: string; full_name: string | null; customer_reference: string | null; account_reference: string | null; telephone_number: string | null; email: string | null; address: string | null; contact_reference: string | null; notes: string | null; branch: string | null; branch_id: string | null; customer_segment: string | null; claim_status: string | null; notification_status: string | null; links: LinkItem[]; associated_indicators: VictimIndicator[] }
 interface VictimPage { items: Victim[]; total: number; page: number; page_size: number }
 interface Ref { id: string; name: string }
 interface IncidentRef { id: string; incident_ref: string }
 interface VictimForm { full_name: string; customer_reference: string; account_reference: string; telephone_number: string; email: string; address: string; branch_id: string; customer_segment: string; contact_reference: string; notes: string }
 const EMPTY: VictimForm = { full_name: "", customer_reference: "", account_reference: "", telephone_number: "", email: "", address: "", branch_id: "", customer_segment: "", contact_reference: "", notes: "" };
 const PAGE_SIZE = 20;
+const INDICATOR_TYPES = ["Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier", "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other"] as const;
 const linkedMoneyText = (value: string | null) => value === null ? "Not recorded" : moneyText(value);
 
 export default function VictimRegistry() {
@@ -36,6 +39,9 @@ export default function VictimRegistry() {
   const [notificationStatus, setNotificationStatus] = useState("");
   const [reviewReason, setReviewReason] = useState("");
   const [editReason, setEditReason] = useState("");
+  const [indicatorType, setIndicatorType] = useState<(typeof INDICATOR_TYPES)[number]>(INDICATOR_TYPES[0]);
+  const [indicatorValue, setIndicatorValue] = useState("");
+  const [indicatorNotice, setIndicatorNotice] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (incidentFromQuery && can("victim.create")) {
@@ -48,7 +54,7 @@ export default function VictimRegistry() {
     queryFn: async () => search && can("victim.search")
       ? (await api.post<VictimPage>("/victims/search", { value: search }, { params: { page, page_size: PAGE_SIZE } })).data
       : (await api.get<VictimPage>("/victims", { params: { ...(search ? { search } : {}), page, page_size: PAGE_SIZE } })).data });
-  const detail = useQuery({ queryKey: ["victim", victimId], enabled: !!victimId,
+  const detail = useQuery({ queryKey: ["victim", victimId, can("indicator.search"), can("indicator.reveal")], enabled: !!victimId,
     queryFn: async () => (await api.get<Victim>(`/victims/${victimId}`)).data });
   const branches = useQuery({ queryKey: ["ref-branches"], enabled: showCreate || !!victimId,
     queryFn: async () => (await api.get<Ref[]>("/reference/branches")).data });
@@ -74,6 +80,23 @@ export default function VictimRegistry() {
   const review = useMutation({ mutationFn: async () => api.patch(`/victims/${victimId}/review`, { claim_status: claimStatus || undefined,
       notification_status: notificationStatus || undefined, reason: reviewReason }),
     onSuccess: () => { setError(""); setReviewReason(""); void qc.invalidateQueries({ queryKey: ["victim", victimId] }); }, onError: (e) => setError(errorMessage(e)) });
+  const indicatorLookup = useMutation({
+    mutationFn: async () => (await api.post<IndicatorLookup>("/indicators/search", { indicator_type: indicatorType, value: indicatorValue.trim() })).data,
+    onMutate: () => { setError(""); setIndicatorNotice(""); },
+    onError: (e) => setError(errorMessage(e)),
+  });
+  const linkIndicator = useMutation({
+    mutationFn: async () => {
+      if (!victimId || !indicatorValue.trim()) throw new Error("Enter the exact identifier value to check.");
+      return api.post("/indicators", { indicator_type: indicatorType, value: indicatorValue.trim(), victim_ids: [victimId] });
+    },
+    onSuccess: async () => {
+      setError(""); setIndicatorNotice("The reusable identifier is now associated with this victim profile.");
+      await Promise.all([qc.invalidateQueries({ queryKey: ["victim", victimId] }), qc.invalidateQueries({ queryKey: ["incident"] })]);
+      indicatorLookup.reset(); setIndicatorValue("");
+    },
+    onError: (e) => setError(errorMessage(e)),
+  });
   const applySearch = (e: FormEvent) => { e.preventDefault(); setSearch(draft.trim()); setPage(1); };
   const updateForm = (key: keyof VictimForm) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
@@ -97,6 +120,30 @@ export default function VictimRegistry() {
       {error && <ErrorState message={error} />}
       <Card title="Victim profile">{sensitive && editing ? <>{profileForm(true)}<button type="button" onClick={() => setEditing(false)} className="mt-2 rounded border px-3 py-2 text-sm">Cancel</button></> : <div className="grid gap-3 sm:grid-cols-2"><div><span className="text-xs text-ink-muted">Customer name</span><p>{victim.full_name}</p></div><div><span className="text-xs text-ink-muted">Customer reference</span><p>{victim.customer_reference}</p></div><div><span className="text-xs text-ink-muted">Account reference</span><p>{victim.account_reference}</p></div><div><span className="text-xs text-ink-muted">Telephone</span><p>{victim.telephone_number}</p></div><div><span className="text-xs text-ink-muted">Branch</span><p>{victim.branch ?? "—"}</p></div><div><span className="text-xs text-ink-muted">Customer segment</span><p>{victim.customer_segment ?? "—"}</p></div>{sensitive && <><div><span className="text-xs text-ink-muted">Email</span><p>{victim.email ?? "—"}</p></div><div><span className="text-xs text-ink-muted">Address</span><p>{victim.address ?? "—"}</p></div><div><span className="text-xs text-ink-muted">Contact reference</span><p>{victim.contact_reference ?? "—"}</p></div><div className="sm:col-span-2"><span className="text-xs text-ink-muted">Notes</span><p>{victim.notes ?? "—"}</p></div></>}{!sensitive && <p className="text-xs text-ink-muted sm:col-span-2">Some personal details are hidden based on your access.</p>}{can("victim.edit") && sensitive && <button type="button" className="w-fit rounded border px-3 py-2 text-sm" onClick={() => { setForm({ full_name: victim.full_name ?? "", customer_reference: victim.customer_reference ?? "", account_reference: victim.account_reference ?? "", telephone_number: victim.telephone_number ?? "", email: victim.email ?? "", address: victim.address ?? "", branch_id: victim.branch_id ?? "", customer_segment: victim.customer_segment ?? "", contact_reference: victim.contact_reference ?? "", notes: victim.notes ?? "" }); setEditReason(""); setEditing(true); }}>Edit victim profile</button>}</div>}</Card>
       <Card title="Associated incidents"><div className="mb-3 text-xs text-ink-muted">Financial figures below are read from the linked incident, grouped by its original currency; they are not stored as duplicate victim totals.</div>{(can("victim.create") || can("victim.edit")) && <form onSubmit={(e) => { e.preventDefault(); link.mutate(); }} className="mb-4 flex gap-2"><select required className={inputClass} value={selectedIncident} onChange={(e) => setSelectedIncident(e.target.value)}><option value="">Select incident to associate</option>{incidents.data?.map((i) => <option key={i.id} value={i.id}>{i.incident_ref}</option>)}</select><button className={buttonPrimary} disabled={link.isPending}>Associate</button></form>}{victim.links.length === 0 ? <EmptyState title="No associated incidents" description="Link this victim to an incident to display its history." /> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Incident", "Currency", "Financial loss", "Recovered", "Net loss"].map((x, index) => <th key={x} className={`px-3 py-2 ${index > 1 ? "text-right" : ""}`}>{x}</th>)}</tr></thead><tbody>{victim.links.map((l) => <tr className="border-t border-line" key={l.incident_id}><td className="px-3 py-2"><Link className="text-ink-strong" to={`/incidents/${l.incident_id}`}>{l.incident_ref}</Link></td><td className="px-3 py-2">{l.currency ?? "Unspecified"}</td><td className="px-3 py-2 text-right tabular-nums">{linkedMoneyText(l.actual_loss)}</td><td className="px-3 py-2 text-right tabular-nums">{linkedMoneyText(l.recovered_amount)}</td><td className="px-3 py-2 text-right tabular-nums">{linkedMoneyText(l.net_loss)}</td></tr>)}</tbody></table></div>}</Card>
+      {can("indicator.search") && <Card title="Associated identifiers and indicators">
+        <p className="mb-3 text-sm text-ink-muted">These are reusable historical references connected to this victim record. An association does not prove ownership or wrongdoing; values are shown only when your role permits.</p>
+        {victim.associated_indicators.length ? <ul className="mb-4 divide-y divide-line">{victim.associated_indicators.map((indicator) => <li key={indicator.indicator_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span><span className="font-medium text-ink-strong">{indicator.indicator_type}</span><span className="ml-2 text-ink-muted">{indicator.value}</span></span><Link className="text-brand underline" to={`/indicators/${indicator.indicator_id}`}>Review indicator history</Link></li>)}</ul> : <EmptyState title="No reusable indicators linked" description="No reusable historical indicator is associated with this victim profile." />}
+        {indicatorNotice && <p role="status" className="mb-3 text-sm text-success">{indicatorNotice}</p>}
+        {can("indicator.create") && (can("victim.create") || can("victim.edit")) && <>
+          <h3 className="text-sm font-semibold text-ink-strong">Find or associate an identifier</h3>
+          <p className="mt-1 text-xs text-ink-muted">Enter a known exact value to check historical records. A new reusable indicator is created only after you choose to associate it.</p>
+          <form onSubmit={(event) => { event.preventDefault(); indicatorLookup.mutate(); }} className="mt-3 grid gap-2 sm:grid-cols-[220px_1fr_auto]">
+            <select aria-label="Identifier type" className={inputClass} value={indicatorType} onChange={(event) => { setIndicatorType(event.target.value as (typeof INDICATOR_TYPES)[number]); setIndicatorNotice(""); indicatorLookup.reset(); }}>
+              {INDICATOR_TYPES.map((type) => <option key={type}>{type}</option>)}
+            </select>
+            <input aria-label="Exact identifier value" autoComplete="off" required className={inputClass} value={indicatorValue} onChange={(event) => { setIndicatorValue(event.target.value); setIndicatorNotice(""); indicatorLookup.reset(); }} placeholder="Enter an exact value" />
+            <button type="submit" className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink" disabled={indicatorLookup.isPending}>{indicatorLookup.isPending ? "Checking" : "Check history"}</button>
+          </form>
+          {indicatorLookup.data && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3 text-sm">
+            {indicatorLookup.data.found ? <>
+              <p><span className="font-medium">Historical value found.</span> {indicatorLookup.data.incident_count} related incident(s). {indicatorLookup.data.value ?? "Value restricted"}</p>
+              {indicatorLookup.data.indicator_id && victim.associated_indicators.some((item) => item.indicator_id === indicatorLookup.data?.indicator_id)
+                ? <p className="mt-2 flex flex-wrap items-center gap-2 text-success">Already associated with this profile.<Link className="text-brand underline" to={`/indicators/${indicatorLookup.data.indicator_id}`}>Open indicator profile</Link></p>
+                : <button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Associating" : "Associate existing value"}</button>}
+            </> : <><p>No exact historical match was found.</p><button type="button" className={`${buttonPrimary} mt-2`} disabled={linkIndicator.isPending} onClick={() => linkIndicator.mutate()}>{linkIndicator.isPending ? "Registering" : "Register and associate value"}</button></>}
+          </div>}
+        </>}
+      </Card>}
       {can("victim.review") && <Card title="Claim and notification review"><form onSubmit={(e) => { e.preventDefault(); review.mutate(); }} className="grid gap-3 sm:grid-cols-3"><label className="text-sm">Claim status<input className={inputClass} value={claimStatus} onChange={(e) => setClaimStatus(e.target.value)} placeholder={victim.claim_status ?? "Enter approved status"} /></label><label className="text-sm">Notification status<input className={inputClass} value={notificationStatus} onChange={(e) => setNotificationStatus(e.target.value)} placeholder={victim.notification_status ?? "Enter approved status"} /></label><label className="text-sm">Reason<input required minLength={5} className={inputClass} value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><button className={buttonPrimary}>Save review</button></form></Card>}
     </div>;
   }

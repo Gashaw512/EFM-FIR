@@ -94,7 +94,7 @@ export default function HistoricalIntelligence() {
 
   return <div className="space-y-5">
     <PageHeader title="Historical Intelligence" description="Choose a record type to find incidents, people, organizations, victims, or exact indicator matches. Open a result to review its recorded links; an association is not a finding of wrongdoing."
-      actions={can("indicator.search") ? <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/indicators">Open identifier register</Link> : undefined} />
+      actions={can("indicator.search") ? <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/indicators">Manage indicator records</Link> : undefined} />
     <Card title="Search historical records">
       <form onSubmit={(event) => { event.preventDefault(); if (canSearch && !dateRangeInvalid) { setPage(1); search.mutate(1); } }} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <label className="text-sm font-medium text-ink">Record type<select className={`${inputClass} mt-1`} value={kind} onChange={(event) => { clearResults(); setValue(""); setKind(event.target.value); }}>
@@ -116,7 +116,7 @@ export default function HistoricalIntelligence() {
         <div className="flex items-end gap-2"><button type="submit" className={`${buttonPrimary} inline-flex items-center gap-2`} disabled={!canSearch || search.isPending || Boolean(dateRangeInvalid)}><Search size={16} />{search.isPending ? "Searching" : "Search records"}</button><button type="button" className="rounded-md border border-line px-3 py-2 text-sm" onClick={() => { setValue(""); setDateFrom(""); setDateTo(""); setCategoryId(""); setSubtypeId(""); setBranchId(""); setStatusId(""); clearResults(); }}>Reset</button></div>
       </form>
       {dateRangeInvalid && <p role="alert" className="mt-3 text-sm text-danger">The start date must be on or before the end date.</p>}
-      {kind === "indicator" && <p className="mt-3 text-xs text-ink-muted">Use this workspace to discover an indicator's connections across records. For the indicator profile, registration, and detailed association management, use the Identifiers &amp; Indicators register. Sensitive values are matched exactly using protected lookup.</p>}
+      {kind === "indicator" && <p className="mt-3 text-xs text-ink-muted">Use Historical Intelligence to discover cross-record connections. Open Manage indicator records for registration and profile maintenance. Sensitive values are matched exactly using protected lookup.</p>}
       {kind === "entity" && <p className="mt-3 text-xs text-ink-muted">Use People &amp; Organizations to maintain reusable profiles. This search helps find profiles and the incidents associated with them.</p>}
       {kind === "victim" && <p className="mt-3 text-xs text-ink-muted">Use Victim Registry to maintain affected customer records. Searches and displayed personal details follow your access permissions.</p>}
       {kind === "incident" && <p className="mt-3 text-xs text-ink-muted">Use Incident Registry to register and maintain incidents. This search helps locate historical incidents and their connected records.</p>}

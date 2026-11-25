@@ -2,6 +2,20 @@
 
 This checklist tracks source-verified improvements for the existing incident-centered historical registry. It does not approve business-policy changes or production use.
 
+## End-to-end business process assessment (2026-11-25)
+
+- [x] Inspect current navigation destinations, protected routes, permission catalog, incident lifecycle APIs/services, entity/victim/indicator models and links, dashboard, reports, audit, references, users, system status, and the existing case-coordination workshop.
+- [x] Document source-backed module purpose, current capabilities, overlaps, workflow map, role baseline, and registry-versus-case-coordination boundary in `END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md`.
+- [x] Retain separate People & Organizations and Victim Registry models and permissions; record why their roles and privacy requirements differ.
+- [x] Keep the indicator registry/API and historical exact search; remove only the duplicate sidebar destination and provide contextual access.
+- [x] Organize Incident Details around compact summary and permission-filtered panels; retain the existing functions and service contracts.
+- [x] Connect the existing VictimIndicator relationship to victim profile display and exact-check/link actions using existing permissions; preserve masked values and record indicator association viewing without storing values.
+- [x] Add a synthetic backend regression for the victim-to-indicator relationship and reveal permissions.
+- [ ] Execute the victim-indicator API regression against a verified isolated PostgreSQL test database and complete role-based browser UAT.
+- [ ] Obtain EFM/Records/Information Security/IAM approval for financial unknown-versus-zero semantics, date meanings, self-review/closure authority, department/task scope, evidence, and overdue escalation before implementing new case-coordination data or permissions.
+- [ ] Complete browser and named-role UAT for navigation, incident panels, sensitive fields, relationships, and responsive/keyboard behavior.
+- [ ] Implement department assignment, response/review, evidence, and overdue escalation only after approved workflow, access, records, and notification requirements are specified.
+
 ## Baseline and evidence
 
 - [x] Inspect relevant API routes, services, schemas, permissions, models, frontend pages/routes, tests, migrations, and project documentation.

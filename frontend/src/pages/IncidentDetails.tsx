@@ -36,6 +36,8 @@ type EditValues = {
   amount_involved: string; financial_loss: string; amount_recovered: string; currency: string;
 };
 
+type IncidentTab = "overview" | "parties" | "connections" | "history";
+
 function initialEdit(item: IncidentDetail): EditValues {
   return {
     date_detected: item.date_detected ?? "", channel: item.channel ?? "", fraud_category_id: item.fraud_category_id ?? "", fraud_type_id: item.fraud_type_id ?? "",
@@ -55,6 +57,7 @@ export default function IncidentDetails() {
   const statuses = useQuery({ queryKey: ["incident-statuses"], queryFn: incidentApi.statuses });
   const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<{ id: string; name: string }[]>("/reference/branches")).data });
   const [editing, setEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<IncidentTab>("overview");
   const [form, setForm] = useState<EditValues | null>(null);
   const [selectedCategory, setSelectedCategory] = useState("");
   const [nextStatus, setNextStatus] = useState("");
@@ -192,6 +195,12 @@ export default function IncidentDetails() {
   const fullView = incident.view_scope === "full";
   const canEdit = fullView && can("incident.edit");
   const canReview = fullView && can("incident.review");
+  const tabs: { id: IncidentTab; label: string }[] = [
+    { id: "overview", label: "Overview & finances" },
+    ...(fullView && (can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "parties" as const, label: "People & victims" }] : []),
+    ...(fullView && (can("indicator.search") || can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "connections" as const, label: "Identifiers & connections" }] : []),
+    ...(fullView || can("audit.view") ? [{ id: "history" as const, label: "History & review" }] : []),
+  ];
   const editField = (label: string, key: keyof EditValues, control: ReactNode, required = false) => (
     <div><label htmlFor={`edit-${key}`} className="mb-1 block text-sm font-medium text-ink">{label}{required && " *"}</label>{control}</div>
   );
@@ -199,32 +208,44 @@ export default function IncidentDetails() {
     setForm((current) => current ? { ...current, [key]: event.target.value } : current);
 
   return (
-    <div className="max-w-5xl">
+    <div className="max-w-6xl">
       <PageHeader title={incident.incident_ref} description={incident.view_scope === "oversight" ? "Incident overview" : "Incident details and history"}
         actions={<div className="flex gap-2">{can("audit.view") && <Link to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`} className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">View audit history</Link>}<Link to="/incidents" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-ink hover:bg-surface-alt">Back to registry</Link></div>} />
       {error && <div className="mb-4"><ErrorState message={error} /></div>}
-      <nav aria-label="Incident details sections" className="sticky top-0 z-10 mb-4 flex flex-wrap gap-2 rounded-lg border border-line bg-white p-3 text-sm">
-        <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#incident-information">Incident information</a>
-        <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#financial-information">Financial information</a>
-        {fullView && (can("victim.view") || can("victim.search")) && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#victims">Victims</a>}
-        {fullView && can("entity.view") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#people-organizations">People and organizations</a>}
-        {fullView && can("indicator.search") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#indicators">Identifiers and indicators</a>}
-        {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#related-incidents">Related incidents</a>}
-        {fullView && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#status-history">Status history</a>}
-        {can("audit.view") && <a className="rounded px-3 py-2 text-brand hover:bg-surface-alt" href="#audit-history">Audit history</a>}
-      </nav>
-      <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="flex items-center gap-3"><StatusBadge status={incident.status ?? "Incomplete import"} />
-            <span className={`rounded px-2 py-1 text-xs font-semibold ${incident.is_confirmed_fraud ? "bg-success/10 text-success" : "bg-surface-alt text-ink-muted"}`}>
-              {incident.is_confirmed_fraud ? "Confirmed by review" : "Not confirmed"}
-            </span>
-          </div>
-          <div className="flex gap-2">
-            {can("incident.create") && incident.status === "Draft" && incident.registered_by_user_id === user?.id && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
-            {canEdit && !editing && <button type="button" onClick={() => { setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Edit incident</button>}
+      <section aria-label="Incident summary" className="mb-4 rounded-lg border border-line bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line pb-3">
+          <StatusBadge status={incident.status ?? "Incomplete import"} />
+          <span className="text-sm font-medium text-ink-strong">{incident.fraud_category ?? "Category not recorded"}{incident.fraud_type ? ` · ${incident.fraud_type}` : ""}</span>
+          <span className="rounded bg-surface-alt px-2 py-1 text-xs text-ink-muted">{incident.severity ?? "Severity not recorded"}</span>
+          {incident.is_confirmed_fraud && <span className="rounded bg-success/10 px-2 py-1 text-xs font-medium text-success">Confirmed by review</span>}
+          <div className="ml-auto flex gap-2">
+            {can("incident.review") && fullView && <button type="button" onClick={() => setActiveTab("history")} className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface-alt">Review status</button>}
+            {canEdit && !editing && <button type="button" onClick={() => { setActiveTab("overview"); setEditing(true); setForm(initialEdit(incident)); setSelectedCategory(""); }} className={buttonSecondary}>Edit incident</button>}
+            {can("incident.create") && incident.status === "Draft" && incident.registered_by_user_id === user?.id && <button type="button" disabled={submitIncident.isPending} onClick={() => submitIncident.mutate()} className={buttonPrimary}>{submitIncident.isPending ? "Submitting" : "Submit incident"}</button>}
           </div>
         </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pt-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+          <SummaryFact label="Detected" value={incident.date_detected ? dateText(incident.date_detected) : "Not recorded"} />
+          <SummaryFact label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : "Not recorded"} />
+          {fullView && <SummaryFact label="Responsible branch" value={incident.responsible_branch ?? "Not specified"} />}
+          {fullView && <SummaryFact label="Assigned officer" value={incident.assigned_officer ?? "Not assigned"} />}
+          <SummaryFact label="Financial loss" value={financialValue("financial_loss", incident.financial_loss)} />
+          {fullView && <SummaryFact label="Clari5 Alert ID" value={incident.external_reference ?? "Not provided"} />}
+        </dl>
+      </section>
+      <nav aria-label="Incident details sections" role="tablist" className="sticky top-0 z-10 mb-4 flex gap-1 overflow-x-auto rounded-lg border border-line bg-white p-2 text-sm">
+        {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" tabIndex={activeTab === tab.id ? 0 : -1} id={`incident-tab-${tab.id}`} aria-selected={activeTab === tab.id} aria-controls={`incident-panel-${tab.id}`} onKeyDown={(event) => {
+          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+            event.preventDefault();
+            const nextIndex = (index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+            setActiveTab(tabs[nextIndex].id);
+            document.getElementById(`incident-tab-${tabs[nextIndex].id}`)?.focus();
+          }
+        }} onClick={() => setActiveTab(tab.id)} className={`shrink-0 rounded-md px-3 py-2 font-medium ${activeTab === tab.id ? "bg-brand text-ink-strong" : "text-ink-muted hover:bg-surface-alt hover:text-ink"}`}>{tab.label}</button>)}
+      </nav>
+      <div id="incident-panel-overview" role="tabpanel" aria-labelledby="incident-tab-overview" hidden={activeTab !== "overview"}>
+      <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
+        <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">Incident information</h2>
         {incident.imported_from_excel && <p className="border-b border-line bg-surface-alt px-5 py-3 text-sm text-ink-muted">Imported from Excel{incident.import_source_row ? ` · source row ${incident.import_source_row}` : ""}{incident.import_batch_id ? ` · batch ${incident.import_batch_id}` : ""}. The authenticated importer is shown as Registered by; the original source registrar is separate. Missing source text is shown as “Imported with no value.”</p>}
         {incident.imported_from_excel && incident.import_missing_fields.length > 0 && <p className="border-b border-warning/20 bg-warning/5 px-5 py-3 text-sm text-warning">Incomplete historical record. Missing source fields: {incident.import_missing_fields.map((field) => field.replace(/_/g, " ")).join(", ")}.</p>}
         {incident.imported_from_excel && incident.import_outcome === "incomplete" && incident.imported_source_status && <p className="border-b border-line px-5 py-3 text-sm text-ink-muted">Status recorded in the source workbook: {incident.imported_source_status}. It is retained as source history and was not applied to the EFM-FIR workflow because this imported record is incomplete.</p>}
@@ -290,7 +311,9 @@ export default function IncidentDetails() {
           <Detail label="Net loss" value={incident.net_loss === null ? "Not available" : financialValue("net_loss", incident.net_loss)} />
         </dl>
       </section>
+      </div>
 
+      <div id="incident-panel-parties" role="tabpanel" aria-labelledby="incident-tab-parties" hidden={activeTab !== "parties"}>
       {fullView && can("entity.view") && <section id="people-organizations" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">People and organizations associated with this incident</h2>
@@ -360,7 +383,9 @@ export default function IncidentDetails() {
           {can("victim.create") && <Link className="mt-3 inline-block text-sm font-medium text-brand underline" to={`/victims?incidentId=${incidentId}`}>Add a new victim and link to this incident</Link>}
         </div>}
       </section>}
+      </div>
 
+      <div id="incident-panel-connections" role="tabpanel" aria-labelledby="incident-tab-connections" hidden={activeTab !== "connections"}>
       {fullView && can("indicator.search") && <section id="indicators" className="mt-5 scroll-mt-16 rounded-lg border border-line bg-white">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink-strong">Associated identifiers and indicators</h2>
@@ -403,7 +428,9 @@ export default function IncidentDetails() {
           <Link className="font-medium text-ink-strong hover:underline" to={`/incidents/${related.incident_id}`}>{related.incident_ref}</Link><span className="text-ink-muted">{related.relationship}</span>
         </li>)}</ul> : <p className="px-5 py-4 text-sm text-ink-muted">No related incidents were found through linked profiles or indicators.</p>}
       </section>}
+      </div>
 
+      <div id="incident-panel-history" role="tabpanel" aria-labelledby="incident-tab-history" hidden={activeTab !== "history"}>
       {canReview && (
         <section className="mt-5 grid gap-4 lg:grid-cols-2">
           <div className="rounded-lg border border-line bg-white p-5">
@@ -437,6 +464,7 @@ export default function IncidentDetails() {
         <div className="flex items-center justify-between border-b border-line px-5 py-4"><div><h2 className="text-sm font-semibold text-ink-strong">Recent audit activity</h2><p className="mt-1 text-xs text-ink-muted">Recent incident changes. Routine indicator-view events are omitted here and remain in the full Audit Trail.</p></div><Link className="text-sm font-medium text-brand underline" to={`/audit?search=${encodeURIComponent(incident.incident_ref)}`}>Open full Audit Trail</Link></div>
         {auditEvents.isLoading ? <div className="p-5"><LoadingState label="Loading incident audit history" /></div> : auditEvents.error ? <div className="p-5"><ErrorState message={errorMessage(auditEvents.error)} onRetry={() => void auditEvents.refetch()} /></div> : recentAuditEvents.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["Date and time", "User", "Action", "Record"].map((label) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead><tbody>{recentAuditEvents.map((entry) => <tr key={entry.id} className="border-t border-line"><td className="whitespace-nowrap px-4 py-3">{new Date(entry.occurred_at).toLocaleString()}</td><td className="px-4 py-3">{entry.actor ?? "System"}</td><td className="px-4 py-3 font-medium">{auditActionLabel(entry.action)}</td><td className="px-4 py-3">{entry.record_type}{entry.record_ref ? ` · ${entry.record_ref}` : ""}</td></tr>)}</tbody></table></div> : <p className="px-5 py-5 text-sm text-ink-muted">No recent incident changes are available. Routine access events remain in the full Audit Trail.</p>}
       </section>}
+      </div>
       {types.error && editing && <div className="mt-4"><ErrorState message={errorMessage(types.error)} onRetry={() => void types.refetch()} /></div>}
     </div>
   );
@@ -444,4 +472,8 @@ export default function IncidentDetails() {
 
 function Detail({ label, value }: { label: string; value: string | null | undefined }) {
   return <div><dt className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-strong">{value?.trim() || "Not recorded"}</dd></div>;
+}
+
+function SummaryFact({ label, value }: { label: string; value: string }) {
+  return <div><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 truncate font-medium text-ink" title={value}>{value}</dd></div>;
 }

@@ -10,6 +10,7 @@ Phase 5 business acceptance scenarios and decisions awaiting EFM/records-owner a
 The Phase 5.3 registrar-identity correction is source/build verified; backend lifecycle tests and dashboard/report reconciliation still require authorized isolated-database and named-role UAT execution.
 The incomplete-import list query's correlated financial subquery has been corrected in source and an API regression case added; endpoint runtime verification remains pending because the isolated test PostgreSQL endpoint is unavailable.
 The source-based module workflow review is in [PHASE_5_BUSINESS_REVIEW.md](PHASE_5_BUSINESS_REVIEW.md).
+The broader source-verified end-to-end capability assessment, current workflow map, and approved-decision backlog are in [END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md](END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md). The present implementation is an incident registry with historical lookup and review status changes, not a complete departmental task-coordination platform.
 
 **Production deployment is not approved.** Before live use, complete role/workflow decisions, security review, deployment controls, recovery planning, and business acceptance listed in [DEPLOYMENT_READINESS.md](DEPLOYMENT_READINESS.md). Use synthetic records until the bank authorizes live use.
 

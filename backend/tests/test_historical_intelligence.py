@@ -486,3 +486,36 @@ def test_victim_create_fails_safely_when_sensitive_protection_key_is_unavailable
         assert response.json() == {"detail": "Sensitive data protection is unavailable"}
         assert "synthetic-test-" not in response.text
         assert db.query(Victim).count() == before
+
+
+def test_victim_profile_shows_linked_indicators_with_existing_reveal_permissions(client, actors, db):
+    created = client.post("/api/victims", headers=actors["headers"]["officer"], json={
+        "full_name": "Synthetic Indicator-Linked Victim",
+        "account_reference": "SYN-UAT-VICTIM-IND-901",
+    })
+    assert created.status_code == 201, created.text
+    victim_id = created.json()["id"]
+    indicator = client.post("/api/indicators", headers=actors["headers"]["officer"], json={
+        "indicator_type": "Bank Account", "value": "SYN-UAT-VICTIM-IND-901", "victim_ids": [victim_id],
+    })
+    assert indicator.status_code == 201, indicator.text
+
+    manager_detail = client.get(f"/api/victims/{victim_id}", headers=actors["headers"]["manager"])
+    assert manager_detail.status_code == 200, manager_detail.text
+    assert manager_detail.json()["associated_indicators"] == [{
+        "indicator_id": indicator.json()["id"], "indicator_type": "Bank Account", "value": "[restricted]",
+    }]
+
+    officer_detail = client.get(f"/api/victims/{victim_id}", headers=actors["headers"]["officer"])
+    assert officer_detail.status_code == 200, officer_detail.text
+    assert officer_detail.json()["associated_indicators"][0]["value"] == "[restricted]"
+
+    supervisor_detail = client.get(f"/api/victims/{victim_id}", headers=actors["headers"]["supervisor"])
+    assert supervisor_detail.status_code == 200, supervisor_detail.text
+    assert supervisor_detail.json()["associated_indicators"][0]["value"] == "SYN-UAT-VICTIM-IND-901"
+    assert db.scalar(select(AuditLog).where(
+        AuditLog.action == "VICTIM_INDICATORS_VIEWED", AuditLog.record_ref == created.json()["victim_ref"],
+    )) is not None
+
+    denied = client.get(f"/api/victims/{victim_id}", headers=actors["headers"]["readonly"])
+    assert denied.status_code == 403
