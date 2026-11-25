@@ -33,12 +33,12 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     date_detected: Mapped[date | None] = mapped_column(Date)
     date_reported: Mapped[date | None] = mapped_column(Date)
 
-    fraud_type_id: Mapped[uuid.UUID] = mapped_column(
+    fraud_type_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("fraud_types.id"), nullable=True, index=True
     )
     fraud_subtype_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_subtypes.id"))
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("incident_sources.id"))
-    status_id: Mapped[uuid.UUID] = mapped_column(
+    status_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incident_statuses.id"), nullable=True, index=True
     )
     branch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), index=True)

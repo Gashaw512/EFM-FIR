@@ -1,4 +1,4 @@
-"""Exercise the 0004 -> 0005 upgrade against a disposable local test database only.
+﻿"""Exercise fresh migration 0001 -> 0007 and preservation from revision 0004.
 
 Run from backend/ with TEST_DATABASE_URL naming an empty, isolated *_test or *_uat database.
 The script refuses the configured application database and non-loopback PostgreSQL hosts.
@@ -32,7 +32,7 @@ def _test_url():
     return test_url
 
 
-def _create_0004_fixture(test_url) -> tuple[set[str], str]:
+def _create_mid_chain_fixture(test_url) -> tuple[set[str], str]:
     os.environ["DATABASE_URL"] = test_url.render_as_string(hide_password=False)
     get_settings.cache_clear()
     cfg = Config("alembic.ini")
@@ -65,30 +65,6 @@ def _create_0004_fixture(test_url) -> tuple[set[str], str]:
             VALUES (:id, :incident_id, 'ETB', 1000, 1000, 1000, 900, 100)"""),
             {"id": uuid.uuid4(), "incident_id": incident_id})
 
-        # Model metadata in 0001 represents a current fresh install. Remove only the 0005
-        # additions here to reconstruct the pre-0005 schema for this isolated test.
-        for table in ("entity_association_history", "incident_indicators", "entity_indicators",
-                      "victim_indicators", "historical_indicators"):
-            conn.execute(text(f'DROP TABLE IF EXISTS "{table}" CASCADE'))
-        check_names = conn.execute(text("""SELECT conrelid::regclass::text, conname
-            FROM pg_constraint WHERE contype='c'
-              AND conrelid::regclass::text IN ('incident_entities', 'incident_victims')""")).all()
-        for table, name in check_names:
-            if any(token in name for token in ("entity_confidence_range", "entity_association_status_valid",
-                    "victim_exposure_nonneg", "victim_loss_nonneg", "victim_recovery_nonneg", "victim_recovery_within_loss")):
-                conn.execute(text(f'ALTER TABLE "{table}" DROP CONSTRAINT "{name}"'))
-        for table, col in (
-            ("incident_entities", "association_status"), ("incident_entities", "source"),
-            ("incident_entities", "evidence_reference"), ("incident_entities", "confidence"),
-            ("incident_entities", "reviewed_by_id"), ("incident_entities", "reviewed_at"),
-            ("incident_entities", "review_reason"), ("entity_identifiers", "is_current"),
-            ("victims", "customer_reference_encrypted"), ("victims", "customer_reference_hmac"),
-            ("victims", "email_encrypted"), ("victims", "email_hmac"), ("victims", "address_encrypted"),
-            ("victims", "contact_reference_encrypted"), ("victims", "internal_notes_encrypted"),
-            ("incident_victims", "currency"),
-        ):
-            conn.execute(text(f'ALTER TABLE "{table}" DROP COLUMN IF EXISTS "{col}" CASCADE'))
-
         table_names = set(inspect(conn).get_table_names(schema="public"))
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004"
         assert conn.execute(text("SELECT count(*) FROM incidents WHERE incident_ref=:ref"), {"ref": incident_ref}).scalar_one() == 1
@@ -97,7 +73,7 @@ def _create_0004_fixture(test_url) -> tuple[set[str], str]:
 
 def main() -> None:
     test_url = _test_url()
-    before_tables, incident_ref = _create_0004_fixture(test_url)
+    before_tables, incident_ref = _create_mid_chain_fixture(test_url)
     command.upgrade(Config("alembic.ini"), "head")
     engine = create_engine(test_url)
     inspector = inspect(engine)
@@ -111,12 +87,12 @@ def main() -> None:
     assert inspector.get_foreign_keys("incident_indicators")
     assert inspector.get_indexes("incident_indicators")
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0007"
         assert conn.execute(text("SELECT count(*) FROM incidents WHERE incident_ref=:ref"), {"ref": incident_ref}).scalar_one() == 1
         assert conn.execute(text("SELECT actual_loss, recovered_amount FROM financial_impacts f JOIN incidents i ON i.id=f.incident_id WHERE i.incident_ref=:ref"),
                             {"ref": incident_ref}).one() == (900, 100)
-    print("Migration 0004 -> 0005 passed on isolated PostgreSQL: tables, foreign keys, indexes, and synthetic incident preserved.")
-    print("0005 is forward-only; recovery is restore-from-backup or a corrective forward migration, not downgrade.")
+    print("Migration 0001 -> 0007 passed on isolated PostgreSQL: schema, revision head, and synthetic incident preservation verified.")
+    print("Revisions 0005-0007 are forward-only; use backup restore or a corrective forward migration, not downgrade.")
 
 
 if __name__ == "__main__":

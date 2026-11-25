@@ -29,8 +29,15 @@ def upgrade() -> None:
             op.create_unique_constraint(name, table, columns)
 
     def add_check(table: str, name: str, expression: str) -> None:
-        if name not in {item.get("name") for item in inspect(bind).get_check_constraints(table)}:
-            op.create_check_constraint(name, table, expression)
+        # The model's explicit names already include the table prefix, and the configured
+        # `ck` convention adds it again. Check both the explicit and rendered names; the
+        # rendered name is what live-metadata installs already created and what this call
+        # will create on the frozen baseline.
+        rendered = f"ck_{table}_{name}"
+        existing = {item.get("name") for item in inspect(bind).get_check_constraints(table)}
+        if name in existing or rendered in existing:
+            return
+        op.create_check_constraint(name, table, expression)
 
     add_column("fraud_types", sa.Column("code", sa.String(length=10), nullable=True))
     add_column("fraud_types", sa.Column("description", sa.Text(), nullable=True))

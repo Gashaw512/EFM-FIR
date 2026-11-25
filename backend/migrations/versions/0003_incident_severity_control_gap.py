@@ -17,8 +17,8 @@ def _incident_columns() -> set[str]:
 
 
 def upgrade() -> None:
-    # Revision 0001 creates tables from current model metadata on a fresh install.
-    # Make this additive revision safe both for that path and databases at 0002.
+    # The guards also accommodate legacy databases whose 0001 schema was initialized
+    # from a newer model snapshot before this additive revision was applied.
     columns = _incident_columns()
     if "severity" not in columns:
         op.add_column("incidents", sa.Column("severity", sa.String(length=20), nullable=True))

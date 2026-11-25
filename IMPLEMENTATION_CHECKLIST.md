@@ -260,3 +260,14 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Reject ambiguous normalized matches and do not create or infer reference values.
 - [x] Add synthetic regression coverage for hyphen variants of an approved category and status.
 - [ ] Run import API tests against a verified isolated PostgreSQL database; no destructive fixture was run in this increment.
+
+## Alembic migration chain reproducibility
+
+- [x] Freeze revision `0001` as baseline DDL from its original revision instead of importing live ORM metadata.
+- [x] Freeze revision `0005` DDL for tables created by that revision; retain guarded column/constraint/index additions.
+- [x] Correct revision `0006` constraint-name detection for SQLAlchemy naming-convention expansion; preserve both named uniqueness and check rules.
+- [x] Align ORM nullability annotations for fraud type/status references with migration `0007` nullable historical values.
+- [x] Add schema comparison coverage for tables, columns/nullability, PK/unique/check/FK/indexes, revision head and duplicate constraint names.
+- [x] Add disposable PostgreSQL chain verification with synthetic record preservation from revision `0004`.
+- [x] Compile Python and inspect Alembic history/head (`0007`). Isolated PostgreSQL 18 migration chain completed to head; runtime-role connectivity and API health endpoints passed.
+- [ ] Verify on PostgreSQL 16 UAT-equivalent before release. Full backend suite was executed but is not green (109 passed, 9 pre-existing functional expectation/fixture failures); see `PHASE_STATUS.md` for details.

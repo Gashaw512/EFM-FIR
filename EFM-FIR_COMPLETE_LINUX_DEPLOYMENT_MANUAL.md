@@ -1100,7 +1100,7 @@ The inspected source tree contains:
 
 The source's current latest migration is `0007`, but always verify `alembic heads` from the exact release. A target database's current revision is not necessarily the same.
 
-Migrations 0005, 0006 and 0007 contain forward-only downgrade behavior. Do not use `alembic downgrade` as a rollback plan.
+Revision 0001 is a frozen forward-only baseline; 0005, 0006 and 0007 also reject downgrade. Do not use `alembic downgrade` as a rollback plan.
 
 ## 12.3 Securely inject migration credentials
 
@@ -1588,7 +1588,7 @@ Field encryption and HMAC keys require strict access control and secure recovery
 
 Application rollback means switching the `current` symlink to a previously approved release and restarting only EFM-FIR. This is safe only if the old application code is compatible with the already-migrated schema.
 
-Database rollback is different. Migrations 0005, 0006 and 0007 are forward-only. Do not run downgrade. Recovery may require restoring the pre-change backup into a controlled database or applying a reviewed corrective forward migration. A restore may lose writes after the backup point and requires an explicit decision.
+Database rollback is different. Revision 0001 is forward-only, as are migrations 0005, 0006 and 0007. Do not run downgrade. Recovery may require restoring the pre-change backup into a controlled database or applying a reviewed corrective forward migration. A restore may lose writes after the backup point and requires an explicit decision.
 
 ---
 

@@ -807,9 +807,9 @@ alembic current
 ```
 
 Expected current revision: 0007. Never run automatically on API startup.
-Do not run against any other app database. Migrations 0005--0007 have
-forward-only downgrade behavior; do not use `alembic downgrade` as a
-rollback plan.
+Do not run against any other app database. Revision 0001 is a frozen,
+forward-only baseline; revisions 0005--0007 also reject downgrade. Do not
+use `alembic downgrade` as a rollback plan.
 
 **Critical seed mismatch:** `backend/scripts/seed_uat_data.py` requires
 exactly revision `0005` and explicitly refuses the configured
@@ -1112,7 +1112,7 @@ together.
 
 Application rollback can switch `current` to a prior approved release
 and restart only EFM-FIR. It does not reverse schema changes. Migrations
-0005--0007 are forward-only; do not use `alembic downgrade`.
+0001 is forward-only, as are 0005--0007; do not use `alembic downgrade`.
 DBA/application owner must choose a tested forward fix or approved
 restore. Restore can lose writes after backup.
 

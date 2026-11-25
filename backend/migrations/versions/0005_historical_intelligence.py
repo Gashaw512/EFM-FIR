@@ -12,8 +12,6 @@ from alembic import op
 from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import UUID
 
-from app.models.parties import EntityAssociationHistory, EntityIndicator, HistoricalIndicator, IncidentIndicator, VictimIndicator
-
 revision = "0005"
 down_revision = "0004"
 branch_labels = None
@@ -39,6 +37,102 @@ def _add_constraint(table: str, name: str, *conditions: str, not_valid: bool = F
 def _add_index(table: str, name: str, column: str) -> None:
     if name not in {i["name"] for i in inspect(op.get_bind()).get_indexes(table)}:
         op.create_index(name, table, [column])
+
+
+# Frozen DDL for tables introduced by this revision. Do not import live model tables here:
+# a later model edit must not change what an upgrade from 0004 creates.
+_NEW_TABLES = {
+    "historical_indicators": (
+        """CREATE TABLE historical_indicators (
+            indicator_type VARCHAR(40) NOT NULL,
+            value_encrypted BYTEA NOT NULL,
+            lookup_hmac VARCHAR(64) NOT NULL,
+            first_observed_date DATE,
+            last_observed_date DATE,
+            created_by_id UUID NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+            id UUID NOT NULL,
+            CONSTRAINT pk_historical_indicators PRIMARY KEY (id),
+            CONSTRAINT uq_historical_indicator_type_hmac UNIQUE (indicator_type, lookup_hmac),
+            CONSTRAINT fk_historical_indicators_created_by_id_app_users
+                FOREIGN KEY (created_by_id) REFERENCES app_users (id)
+        )""",
+        "CREATE INDEX ix_historical_indicators_lookup_hmac ON historical_indicators (lookup_hmac)",
+    ),
+    "incident_indicators": (
+        """CREATE TABLE incident_indicators (
+            incident_id UUID NOT NULL,
+            indicator_id UUID NOT NULL,
+            role VARCHAR(100),
+            created_by_id UUID NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+            CONSTRAINT pk_incident_indicators PRIMARY KEY (incident_id, indicator_id),
+            CONSTRAINT fk_incident_indicators_incident_id_incidents
+                FOREIGN KEY (incident_id) REFERENCES incidents (id) ON DELETE CASCADE,
+            CONSTRAINT fk_incident_indicators_indicator_id_historical_indicators
+                FOREIGN KEY (indicator_id) REFERENCES historical_indicators (id) ON DELETE CASCADE,
+            CONSTRAINT fk_incident_indicators_created_by_id_app_users
+                FOREIGN KEY (created_by_id) REFERENCES app_users (id)
+        )""",
+        "CREATE INDEX ix_incident_indicators_indicator_id ON incident_indicators (indicator_id)",
+    ),
+    "entity_indicators": (
+        """CREATE TABLE entity_indicators (
+            entity_id UUID NOT NULL,
+            indicator_id UUID NOT NULL,
+            CONSTRAINT pk_entity_indicators PRIMARY KEY (entity_id, indicator_id),
+            CONSTRAINT fk_entity_indicators_entity_id_entities
+                FOREIGN KEY (entity_id) REFERENCES entities (id) ON DELETE CASCADE,
+            CONSTRAINT fk_entity_indicators_indicator_id_historical_indicators
+                FOREIGN KEY (indicator_id) REFERENCES historical_indicators (id) ON DELETE CASCADE
+        )""",
+        "CREATE INDEX ix_entity_indicators_indicator_id ON entity_indicators (indicator_id)",
+    ),
+    "victim_indicators": (
+        """CREATE TABLE victim_indicators (
+            victim_id UUID NOT NULL,
+            indicator_id UUID NOT NULL,
+            CONSTRAINT pk_victim_indicators PRIMARY KEY (victim_id, indicator_id),
+            CONSTRAINT fk_victim_indicators_victim_id_victims
+                FOREIGN KEY (victim_id) REFERENCES victims (id) ON DELETE CASCADE,
+            CONSTRAINT fk_victim_indicators_indicator_id_historical_indicators
+                FOREIGN KEY (indicator_id) REFERENCES historical_indicators (id) ON DELETE CASCADE
+        )""",
+        "CREATE INDEX ix_victim_indicators_indicator_id ON victim_indicators (indicator_id)",
+    ),
+    "entity_association_history": (
+        """CREATE TABLE entity_association_history (
+            incident_id UUID NOT NULL,
+            entity_id UUID NOT NULL,
+            previous_status VARCHAR(20),
+            new_status VARCHAR(20) NOT NULL,
+            reason TEXT NOT NULL,
+            evidence_reference VARCHAR(255),
+            changed_by_id UUID NOT NULL,
+            changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+            id UUID NOT NULL,
+            CONSTRAINT pk_entity_association_history PRIMARY KEY (id),
+            CONSTRAINT fk_entity_association_history_incident_id_incidents
+                FOREIGN KEY (incident_id) REFERENCES incidents (id) ON DELETE CASCADE,
+            CONSTRAINT fk_entity_association_history_entity_id_entities
+                FOREIGN KEY (entity_id) REFERENCES entities (id) ON DELETE CASCADE,
+            CONSTRAINT fk_entity_association_history_changed_by_id_app_users
+                FOREIGN KEY (changed_by_id) REFERENCES app_users (id)
+        )""",
+        "CREATE INDEX ix_entity_association_history_entity_id ON entity_association_history (entity_id)",
+        "CREATE INDEX ix_entity_association_history_incident_id ON entity_association_history (incident_id)",
+    ),
+}
+
+
+def _create_new_tables() -> None:
+    existing = set(inspect(op.get_bind()).get_table_names())
+    for table, statements in _NEW_TABLES.items():
+        if table in existing:
+            continue
+        for statement in statements:
+            op.execute(statement)
+        existing.add(table)
 
 
 def upgrade() -> None:
@@ -69,10 +163,9 @@ def upgrade() -> None:
     _add_constraint("incident_victims", "victim_recovery_nonneg", "recovered_amount IS NULL OR recovered_amount >= 0", not_valid=True)
     _add_constraint("incident_victims", "victim_recovery_within_loss", "recovered_amount IS NULL OR actual_loss IS NULL OR recovered_amount <= actual_loss", not_valid=True)
 
-    bind = op.get_bind()
-    for model in (HistoricalIndicator, IncidentIndicator, EntityIndicator, VictimIndicator, EntityAssociationHistory):
-        model.__table__.create(bind, checkfirst=True)
+    _create_new_tables()
 
+    bind = op.get_bind()
     permissions = {
         "entity.view": "View masked entity profiles and incident associations",
         "entity.sensitive.view": "View decrypted entity profile identifiers",

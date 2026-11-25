@@ -1,12 +1,12 @@
-"""Auth and dashboard support: revoked_tokens, app_users.last_login_at, incidents.is_confirmed_fraud
+"""Compatibility guard for initial authentication and dashboard schema objects.
 
 Revision ID: 0002
 Revises: 0001
 Create Date: 2026-11-06
 
-Migration 0001 builds the schema from the live model metadata, so on a brand-new database it already
-contains these objects when the models include them. Each step therefore checks before creating,
-which keeps 0002 correct both for databases created at Phase 1 and for fresh installs.
+The frozen 0001 baseline from the original revision already contains these objects. Keep
+the guarded checks for databases initialized by older partial schemas; on a fresh canonical
+install this compatibility revision is intentionally a no-op.
 """
 import sqlalchemy as sa
 from alembic import op
@@ -45,8 +45,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_incidents_is_confirmed_fraud", table_name="incidents")
-    op.drop_column("incidents", "is_confirmed_fraud")
-    op.drop_column("app_users", "last_login_at")
-    op.drop_index("ix_revoked_tokens_expires_at", table_name="revoked_tokens")
-    op.drop_table("revoked_tokens")
+    # These objects are part of the canonical 0001 baseline. Removing them here would
+    # make a database at revision 0001 inconsistent with that baseline.
+    pass
