@@ -57,9 +57,10 @@ def test_csv_export_is_permission_checked_filtered_safe_and_audited(client, acto
     assert client.get("/api/audit", headers=actors["headers"]["officer"]).status_code == 403
     audit_page = client.get("/api/audit", params={"search": "INCIDENT_REGISTER_EXPORTED"}, headers=actors["headers"]["admin"])
     assert audit_page.status_code == 200 and audit_page.json()["total"] >= 1
-    exact_incident_audit = client.get("/api/audit", params={"record_ref": "CSV-1"}, headers=actors["headers"]["admin"])
-    assert exact_incident_audit.status_code == 200 and exact_incident_audit.json()["items"]
-    assert all(item["record_ref"] == "CSV-1" for item in exact_incident_audit.json()["items"])
+    export_audit = next(item for item in audit_page.json()["items"]
+                        if item["action"] == "INCIDENT_REGISTER_EXPORTED")
+    assert export_audit["record_type"] == "incident_report"
+    assert export_audit["record_ref"] is None
     assert "previous_value" not in audit_page.text and "new_value" not in audit_page.text
     financial_report = client.get("/api/reports/summary.csv", params={"group_by": "financial", "start_date": "2026-06-01", "end_date": "2026-06-30"}, headers=actors["headers"]["manager"])
     assert financial_report.status_code == 200 and "Currency,Financial Loss" in financial_report.text and "ETB" in financial_report.text

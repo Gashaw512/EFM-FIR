@@ -60,6 +60,7 @@ def test_summary_calculations(client, actors, db):
     assert s["financial_totals_by_currency"] == [{
         "currency": "ETB", "total_financial_exposure": "3360.50", "financial_loss": "1610.25",
         "amount_recovered": "605.00", "outstanding_loss": "1005.25", "recovery_rate": "37.57",
+        "incomplete_amount_records": 0,
     }]
 
 
@@ -92,9 +93,11 @@ def test_dashboard_keeps_financial_totals_separate_by_currency(client, actors, d
     assert response.status_code == 200
     assert response.json()["financial_totals_by_currency"] == [
         {"currency": "ETB", "total_financial_exposure": "150.00", "financial_loss": "100.00",
-         "amount_recovered": "25.00", "outstanding_loss": "75.00", "recovery_rate": "25.00"},
+         "amount_recovered": "25.00", "outstanding_loss": "75.00", "recovery_rate": "25.00",
+         "incomplete_amount_records": 0},
         {"currency": "USD", "total_financial_exposure": "75.00", "financial_loss": "50.00",
-         "amount_recovered": "10.00", "outstanding_loss": "40.00", "recovery_rate": "20.00"},
+         "amount_recovered": "10.00", "outstanding_loss": "40.00", "recovery_rate": "20.00",
+         "incomplete_amount_records": 0},
     ]
     charts = client.get("/api/dashboard/charts", headers=actors["headers"]["manager"])
     assert charts.status_code == 200

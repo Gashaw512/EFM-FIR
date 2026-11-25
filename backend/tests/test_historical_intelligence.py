@@ -247,9 +247,14 @@ def test_entity_indicator_direct_link_is_reusable_audited_and_permission_checked
 
     entity_detail = client.get(f"/api/entities/{entity.json()['id']}", headers=actors["headers"]["officer"])
     assert entity_detail.status_code == 200
-    assert entity_detail.json()["associated_indicators"] == [{
-        "indicator_id": indicator.json()["id"], "indicator_type": "Beneficiary Account", "value": "[restricted]",
-    }]
+    # The profile has one indicator linked directly to it and a second indicator
+    # linked to its incident. Both relationships are intentionally reusable and
+    # visible from the profile; neither establishes ownership or wrongdoing.
+    assert {(row["indicator_id"], row["indicator_type"], row["value"])
+            for row in entity_detail.json()["associated_indicators"]} == {
+        (indicator.json()["id"], "Beneficiary Account", "[restricted]"),
+        (created_with_profile.json()["id"], "Telephone Number", "[restricted]"),
+    }
     indicator_detail = client.get(f"/api/indicators/{indicator.json()['id']}", headers=actors["headers"]["officer"])
     assert indicator_detail.status_code == 200
     assert indicator_detail.json()["entities"][0]["id"] == entity.json()["id"]

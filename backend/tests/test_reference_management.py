@@ -71,14 +71,14 @@ def test_business_fraud_type_code_accepts_weg_prefix_without_double_prefixing_id
     admin = actors["headers"]["admin"]
     officer = actors["headers"]["officer"]
     created = client.post("/api/reference/fraud-types", json={
-        "name": "Synthetic Social Engineering Fraud", "code": "weg-sc",
+        "name": "Synthetic Social Engineering Fraud", "code": "weg-xt",
     }, headers=admin)
     assert created.status_code == 201, created.text
     category = created.json()
     # The stored/API code remains the suffix used by the existing allocator.
-    assert category["code"] == "SC"
+    assert category["code"] == "XT"
     duplicate_suffix = client.post("/api/reference/fraud-types", json={
-        "name": "Synthetic Duplicate Social Engineering", "code": "SC",
+        "name": "Synthetic Duplicate Social Engineering", "code": "XT",
     }, headers=admin)
     assert duplicate_suffix.status_code == 409
     invalid = client.post("/api/reference/fraud-types", json={
@@ -87,7 +87,7 @@ def test_business_fraud_type_code_accepts_weg_prefix_without_double_prefixing_id
     assert invalid.status_code == 422
     preview = client.get(f"/api/reference/fraud-types/{category['id']}/incident-id-preview", headers=officer)
     assert preview.status_code == 200
-    assert preview.json()["preview"] == "WEG-SC-001"
+    assert preview.json()["preview"] == "WEG-XT-001"
 
     updated = client.patch(f"/api/reference/fraud-types/{category['id']}", json={"code": "WEG-SCR"}, headers=admin)
     assert updated.status_code == 200

@@ -27,7 +27,7 @@ def _payload(category, subtype, **overrides):
         "date_detected": "2026-10-12",
         "channel": "Mobile Banking",
         "fraud_category_id": str(category.id),
-        "fraud_type_id": str(subtype.id),
+        "fraud_type_id": str(subtype.id) if subtype else None,
         "severity": "High",
         "brief_description": "Synthetic account takeover incident",
         "control_gap_identified": "",
@@ -68,7 +68,7 @@ def test_incident_registration_id_validation_references_and_audit(client, actors
     assert incident["severity"] == "High" and incident["control_gap_identified"] is None
     assert incident["financial_loss"] == "1000.50"
     assert incident["amount_recovered"] == "50.25" and incident["net_loss"] == "950.25"
-    assert incident["amount_involved"] == "0.00"
+    assert incident["amount_involved"] is None
     assert incident["currency"] == "ETB" and incident["status"] == "Submitted"
     assert incident["registered_by"] == actors["users"]["officer"].full_name
     assert incident["is_confirmed_fraud"] is False
@@ -243,7 +243,7 @@ def test_incident_registry_filters_pagination_sorting_and_details(client, actors
 
 
 def test_incident_details_keep_branch_history_and_masked_relationships(client, actors, db):
-    category, subtype = _reference_pair()
+    category, subtype = _reference_pair(db)
     officer = actors["headers"]["officer"]
     branch = Branch(name="Synthetic Details Branch", code="SYN-DETAILS")
     db.add(branch)
@@ -289,7 +289,7 @@ def test_incident_details_keep_branch_history_and_masked_relationships(client, a
     assert empty_body["responsible_branch"] is None and empty_body["branch_id"] is None
     assert empty_body["external_reference"] is None and empty_body["channel"] is None
     assert empty_body["control_gap_identified"] is None and empty_body["detailed_description"] is None
-    assert empty_body["amount_involved"] == "0.00"
+    assert empty_body["amount_involved"] is None
     assert empty_body["associated_victims"] == [] and empty_body["associated_entities"] == []
     assert empty_body["associated_indicators"] == [] and empty_body["status_history"]
     assert empty_body["imported_from_excel"] is False
