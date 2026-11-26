@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, AlertTriangle, CheckCircle2, Clock3, RefreshCw, Server, XCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import axios from "axios";
 
 import { api, errorMessage } from "../lib/api";
 import { Card, EmptyState, ErrorState, LoadingState, PageHeader } from "../components/ui";
@@ -19,6 +20,14 @@ type Report = {
 };
 type LogPage = { run_id: string | null; generated_at: string | null; items: LogEntry[]; total: number; limit: number };
 type HistoryPage = { items: Report[]; total: number; page: number; page_size: number };
+
+const isSystemHealthReport = (value: unknown): value is Report => {
+  if (!value || typeof value !== "object") return false;
+  const report = value as Partial<Report>;
+  return typeof report.id === "string" && typeof report.completed_at === "string"
+    && typeof report.duration_ms === "number" && Array.isArray(report.checks)
+    && ["Healthy", "Warning", "Critical", "Unknown"].includes(report.overall_status ?? "");
+};
 
 const statusStyles: Record<OverallStatus | CheckStatus, string> = {
   Healthy: "border-success/30 bg-success/5 text-success", passed: "text-success",
@@ -44,6 +53,12 @@ export default function SystemStatus() {
   const [logSource, setLogSource] = useState("");
   const [logLevel, setLogLevel] = useState("");
   const [logWindow, setLogWindow] = useState("1440");
+  const [retryAfter, setRetryAfter] = useState(0);
+  useEffect(() => {
+    if (retryAfter <= 0) return;
+    const timer = window.setTimeout(() => setRetryAfter((remaining) => Math.max(0, remaining - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
   const latest = useQuery({
     queryKey: ["system-health-latest"],
     queryFn: async () => (await api.get<Report | null>("/admin/system-health")).data,
@@ -55,11 +70,30 @@ export default function SystemStatus() {
     retry: false,
   });
   const run = useMutation({
-    mutationFn: async () => (await api.post<Report>("/admin/system-health/run")).data,
+    mutationFn: async () => {
+      const response = await api.post<Report>("/admin/system-health/run", undefined, { timeout: 130_000 });
+      if (!isSystemHealthReport(response.data)) {
+        throw new Error("The server returned an incomplete health report. The previous report was kept.");
+      }
+      return response.data;
+    },
+    onError: (error) => {
+      if (axios.isAxiosError(error)) {
+        const seconds = Number(error.response?.headers?.["retry-after"]);
+        if (error.response?.status === 429 && Number.isFinite(seconds) && seconds > 0) setRetryAfter(seconds);
+      }
+    },
     onSuccess: async (report) => {
       queryClient.setQueryData(["system-health-latest"], report);
-      await queryClient.invalidateQueries({ queryKey: ["system-health-history"] });
-      await queryClient.invalidateQueries({ queryKey: ["system-health-logs"] });
+    },
+    // Query mutations always settle after success, HTTP errors, and timeouts. Refresh
+    // persisted state without ever replacing the previous report with malformed data.
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["system-health-latest"] }),
+        queryClient.invalidateQueries({ queryKey: ["system-health-history"] }),
+        queryClient.invalidateQueries({ queryKey: ["system-health-logs"] }),
+      ]);
     },
   });
   const logQuery = useQuery({
@@ -84,18 +118,19 @@ export default function SystemStatus() {
   return <div className="mx-auto max-w-6xl">
     <PageHeader title="System Status" description="Run and review read-only diagnostics for EFM-FIR services and its Linux host."
       actions={<div className="flex flex-wrap gap-2">
-        <button type="button" onClick={refresh} disabled={latest.isFetching || history.isFetching}
+        <button type="button" onClick={refresh} disabled={latest.isFetching || history.isFetching || run.isPending}
           className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt disabled:opacity-60">
           <RefreshCw size={16} aria-hidden /> Refresh report
         </button>
-        <button type="button" onClick={() => run.mutate()} disabled={run.isPending}
+        <button type="button" onClick={() => run.mutate()} disabled={run.isPending || retryAfter > 0}
           className="inline-flex items-center gap-2 rounded-md bg-brand-accent px-4 py-2 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-wait disabled:opacity-70">
           {run.isPending ? <RefreshCw size={16} className="animate-spin" aria-hidden /> : <Activity size={16} aria-hidden />}
-          {run.isPending ? "Running system check…" : "Run Full System Check"}
+          {run.isPending ? "Running system check…" : retryAfter > 0 ? `Try again in ${retryAfter}s` : "Run Full System Check"}
         </button>
       </div>} />
 
-    {run.isError && <div className="mb-4"><ErrorState message={errorMessage(run.error)} onRetry={() => run.mutate()} /></div>}
+    {run.isError && <div className="mb-4"><ErrorState message={run.error instanceof Error && !axios.isAxiosError(run.error)
+      ? run.error.message : errorMessage(run.error)} /></div>}
     {latest.isError && <div className="mb-4"><ErrorState message={errorMessage(latest.error)} onRetry={() => void latest.refetch()} /></div>}
     {run.isPending && <div className="mb-4 rounded-md border border-line bg-surface-alt px-4 py-3"><LoadingState label="Checking application services, database, network, and host resources" /></div>}
 

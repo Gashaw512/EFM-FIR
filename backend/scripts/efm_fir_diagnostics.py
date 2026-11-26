@@ -21,6 +21,7 @@ import urllib.request
 TIMEOUT_SECONDS = 5
 MAX_LOG_LINES = 200
 APP_SERVICE_CANDIDATES = ("efm-fir.service", "efm-fir-api.service")
+EXPECTED_APP_USER = "efmfir"
 COMMANDS = {
     "systemctl": "/usr/bin/systemctl",
     "curl": "/usr/bin/curl",
@@ -28,9 +29,11 @@ COMMANDS = {
     "journalctl": "/usr/bin/journalctl",
     "logger": "/usr/bin/logger",
     "runuser": "/usr/sbin/runuser",
-    "git": "/usr/bin/git",
 }
+REVISION_FILE = Path("/opt/efm-fir/current/.efm-fir-revision")
 SENSITIVE_PATTERNS = (
+    (re.compile(r'(?i)(request:\s*)"[^"]*"'), r'\1"[REDACTED_REQUEST]"'),
+    (re.compile(r"(?i)https?://[^\s\"']+"), "[REDACTED_URL]"),
     (re.compile(r"(?i)(password|passwd|secret|token|authorization|api[_-]?key)(\s*[:=]\s*)([^\s,;]+)"), r"\1\2[REDACTED]"),
     (re.compile(r"(?i)(postgres(?:ql)?(?:\+\w+)?://)[^\s/@:]+(?::[^\s/@]*)?@"), r"\1[REDACTED]@"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_TOKEN]"),
@@ -63,7 +66,8 @@ def check(name: str, component: str, status: str, actual, expected: str, severit
 def run(args: list[str], timeout: int = TIMEOUT_SECONDS) -> tuple[int | None, str, int, str | None]:
     started = time.monotonic()
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False,
+        result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=timeout, check=False,
                                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
         return result.returncode, result.stdout.strip(), int((time.monotonic() - started) * 1000), result.stderr.strip()
     except FileNotFoundError:
@@ -105,6 +109,53 @@ def app_service() -> tuple[str | None, list[dict]]:
         if code == 0 and output == "loaded":
             return unit, []
     return None, []
+
+
+def add_sudo_compatibility_check(checks: list[dict], service: str | None) -> None:
+    """Detect the systemd hardening option that blocks sudo's privilege transition."""
+    if not service:
+        checks.append(check("Restricted diagnostic execution", "Application services", "unknown",
+            "service unit unavailable", "systemd allows the fixed sudo command to run", "warning",
+            "Cannot inspect the EFM-FIR service privilege-transition setting.",
+            "Confirm the installed EFM-FIR systemd unit."))
+        return
+    code, output, duration, error = run([
+        COMMANDS["systemctl"], "show", "--property=NoNewPrivileges", "--value", service,
+    ])
+    value = output.casefold() if code == 0 and not error else "unknown"
+    if value == "no":
+        checks.append(check("Restricted diagnostic execution", "Application services", "passed", value,
+            "NoNewPrivileges=no for the narrowly sudo-enabled EFM-FIR service", "info",
+            "The service can invoke its exact sudoers-approved diagnostic command.", duration_ms=duration))
+    elif value == "yes":
+        checks.append(check("Restricted diagnostic execution", "Application services", "warning", value,
+            "NoNewPrivileges=no for the narrowly sudo-enabled EFM-FIR service", "warning",
+            "systemd prevents this service from gaining the privilege required by its restricted sudo rule.",
+            "After security approval, use a service drop-in to permit the exact sudoers rule; do not broaden sudoers.",
+            duration_ms=duration))
+    else:
+        checks.append(check("Restricted diagnostic execution", "Application services", "unknown", value,
+            "systemd privilege-transition setting is readable", "warning",
+            error or "Could not determine the systemd privilege-transition setting.",
+            "Review the EFM-FIR systemd unit and fixed sudoers command.", duration_ms=duration))
+
+
+def add_service_user_check(checks: list[dict], service: str | None) -> None:
+    if not service:
+        checks.append(check("EFM-FIR service account", "Application services", "unknown", "service unit unavailable",
+            f"runs as {EXPECTED_APP_USER}", "warning", "Cannot inspect the EFM-FIR systemd service account.",
+            "Confirm the installed EFM-FIR service unit."))
+        return
+    code, output, duration, error = run([
+        COMMANDS["systemctl"], "show", "--property=User", "--value", service,
+    ])
+    actual = output or "root (systemd default)" if code == 0 and not error else "not available"
+    ok = code == 0 and not error and output == EXPECTED_APP_USER
+    checks.append(check("EFM-FIR service account", "Application services", "passed" if ok else "warning",
+        actual, f"runs as {EXPECTED_APP_USER}", "info" if ok else "warning",
+        "The API service runs under the expected restricted operating-system account." if ok
+        else "The API service account differs from the account granted the restricted diagnostics command.",
+        None if ok else "Verify User=efmfir and grant only the fixed diagnostic command in sudoers.", duration_ms=duration))
 
 
 def http_check(checks: list[dict], name: str, component: str, url: str, expected_status: int,
@@ -260,9 +311,10 @@ def collect_logs(service: str | None) -> tuple[list[dict], list[dict]]:
                 stamp = now()
                 if source == "nginx_access":
                     match = re.search(r'"\s+(\d{3})\s', line)
-                    if match and int(match.group(1)) >= 500:
+                    status_code = int(match.group(1)) if match else None
+                    if status_code is not None and status_code >= 500:
                         level = "error"
-                    elif match and int(match.group(1)) >= 400:
+                    elif status_code is not None and status_code >= 400:
                         level = "warning"
                     time_match = re.search(r"\[(\d{2}/[A-Za-z]{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]", line)
                 else:
@@ -272,11 +324,19 @@ def collect_logs(service: str | None) -> tuple[list[dict], list[dict]]:
                         fmt = "%d/%b/%Y:%H:%M:%S %z" if source == "nginx_access" else "%Y/%m/%d %H:%M:%S"
                         parsed = datetime.strptime(time_match.group(1), fmt)
                         if parsed.tzinfo is None:
-                            parsed = parsed.replace(tzinfo=timezone.utc)
+                            # Nginx error logs omit an offset and use the server's
+                            # local timezone; astimezone() applies that host zone.
+                            parsed = parsed.astimezone()
                         stamp = parsed.astimezone(timezone.utc).isoformat()
                     except ValueError:
                         pass
-                logs.append({"source": source, "timestamp": stamp, "level": level, "message": safe_message(line)})
+                # Access-log request targets may contain customer or account data. Keep
+                # the operational outcome and timestamp, never the raw URI or address.
+                message = (f"HTTP {status_code} access record (request details withheld)"
+                           if source == "nginx_access" and status_code is not None
+                           else "Nginx access record (request details withheld)"
+                           if source == "nginx_access" else safe_message(line))
+                logs.append({"source": source, "timestamp": stamp, "level": level, "message": message})
             log_checks.append(check(f"{source} logs", "Logs", "passed", len(raw), f"up to {MAX_LOG_LINES} recent lines",
                                     "info", "Dedicated EFM-FIR log source read.", duration_ms=duration))
             continue
@@ -313,11 +373,32 @@ def collect_logs(service: str | None) -> tuple[list[dict], list[dict]]:
     return logs, log_checks
 
 
+def add_revision_check(checks: list[dict], revision_path: Path = REVISION_FILE) -> str:
+    """Read the deployment-generated commit SHA without relying on a .git directory."""
+    revision = "not available"
+    try:
+        candidate = revision_path.read_text(encoding="ascii").strip()
+        if re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", candidate):
+            revision = candidate.lower()
+    except (OSError, UnicodeError):
+        pass
+    revision_available = revision != "not available"
+    checks.append(check("Application source revision", "Configuration",
+        "passed" if revision_available else "unknown", revision,
+        "full Git commit SHA in the release metadata file", "info" if revision_available else "warning",
+        "Deployment revision read from fixed release metadata." if revision_available
+        else "A valid deployment revision file is not available; application health is evaluated separately.",
+        None if revision_available else "Write the full build commit SHA to the documented release metadata file."))
+    return revision
+
+
 def main() -> int:
     started_at = now()
     started = time.monotonic()
     checks: list[dict] = []
     unit, _ = app_service()
+    add_sudo_compatibility_check(checks, unit)
+    add_service_user_check(checks, unit)
     app_ok, _ = add_command_check(checks, "EFM-FIR backend service", "Application services",
         [COMMANDS["systemctl"], "is-active", unit or APP_SERVICE_CANDIDATES[0]], "active",
         "Check the EFM-FIR systemd service and recent service logs.", success_text=f"{unit} active" if unit else None)
@@ -345,15 +426,13 @@ def main() -> int:
         release_name = Path(release_target).name
         checks.append(check("Active application release", "Configuration", "passed", release_name,
                             "active release symlink resolves", "info", "Active release identified from the current symlink."))
-        code, commit, duration, error = run([COMMANDS["git"], "-C", release_target, "rev-parse", "--short", "HEAD"])
-        checks.append(check("Application source revision", "Configuration", "passed" if code == 0 and not error else "unknown",
-                            commit if code == 0 and not error else "not available", "Git commit available when repository metadata is deployed",
-                            "info" if code == 0 and not error else "warning", "Only a short Git commit identifier is reported." if code == 0 and not error else "Release metadata does not contain a readable Git repository.", duration_ms=duration))
     except OSError:
         release_target, release_name = None, "unavailable"
         checks.append(check("Active application release", "Configuration", "failed", "release symlink unavailable",
                             "/opt/efm-fir/current resolves to an active release", "critical",
                             "The documented active release path could not be resolved.", "Verify the approved release symlink."))
+
+    revision = add_revision_check(checks)
 
     unit_path = None
     if unit:
@@ -397,7 +476,8 @@ def main() -> int:
     run([COMMANDS["logger"], "-t", "efm-fir-diagnostics", "--", f"check_complete status={overall} passed={passed} warnings={warnings} failed={failed}"])
     report = {"started_at": started_at, "completed_at": now(), "duration_ms": int((time.monotonic() - started) * 1000),
               "overall_status": overall, "passed_count": passed, "warning_count": warnings, "failed_count": failed,
-              "checks": checks, "logs": logs, "listener_summary": listeners, "release": release_name}
+              "checks": checks, "logs": logs, "listener_summary": listeners, "release": release_name,
+              "revision": revision}
     print(json.dumps(report, separators=(",", ":")))
     return 0
 
