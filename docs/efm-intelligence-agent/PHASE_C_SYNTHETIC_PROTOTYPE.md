@@ -38,7 +38,7 @@ No environment variables or database migrations are required. The endpoint path 
 - **Passed:** Python syntax compilation (`python -m compileall -q backend/app backend/tests/unit`). This checks syntax only, not imports/runtime execution.
 - **Passed:** TypeScript project check and frontend production build (`npm run build`, including `tsc -b` and Vite bundle). The build was run outside the sandbox because esbuild subprocess creation was denied inside it.
 - **Passed:** `git diff --check`.
-- **Not run:** Python unit tests. The available Python 3.12 environment has no `pytest` and no `openpyxl` installed; no backend virtual environment is present. Unit tests are added but remain unexecuted.
-- **Not verified:** authenticated API calls, actual CSV/XLSX runtime parsing, audit persistence, browser role walkthrough, and end-to-end runtime behavior. Do not treat the production build as runtime verification.
-- **Not available:** no `ollama` executable/model was found in PATH. No local inference model was installed or invoked; deterministic mode is the only implemented behavior.
-- **Database:** no schema or migration change. The repository backend test fixture drops and recreates `public`; it was not run because an isolated disposable PostgreSQL test database could not be verified here.
+- **Phase C.1 follow-up:** 13 focused synthetic prototype tests passed from the existing isolated `backend/.venv`, using `--confcutdir=tests/unit` to avoid loading the schema-dropping test fixture. Security/API behavior was tested using fake audit-only persistence, with no PostgreSQL connection. See [Phase C.1 Verification Report](PHASE_C1_VERIFICATION_REPORT.md).
+- **Limited local runtime check:** frontend route shell returned HTTP 200; unauthenticated prototype API call returned HTTP 401. Authenticated API and browser-role behavior remain unverified.
+- **Not available:** no `ollama` executable/model was found in PATH. Hardware inventory was inaccessible, so no model was installed/downloaded or invoked; deterministic mode remains the only implemented behavior.
+- **Database:** no schema or migration change. Database-backed tests were not run because an isolated disposable PostgreSQL test database could not be verified; the repository fixture drops and recreates `public`.

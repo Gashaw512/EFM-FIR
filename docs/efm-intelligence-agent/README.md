@@ -189,3 +189,12 @@ Potential future work includes multilingual support after evaluation, approved d
 This document is an assessment baseline, not an implementation or production approval. Complete the Phase 2B business/security decision workshops before a time-boxed synthetic feasibility pilot. The pilot uses read-only analytics and an approved local model, with no production database, real incident data, ticket mutation, or communication integration.
 
 The Phase C development-branch prototype and its precise limitations are documented in [Phase C Synthetic Prototype](PHASE_C_SYNTHETIC_PROTOTYPE.md). Its current response mode is deterministic and explicitly does not invoke an AI model.
+
+Phase C.1 verification, security checks, model feasibility, and next-step hybrid design are documented in:
+
+- [Phase C.1 Verification Report](PHASE_C1_VERIFICATION_REPORT.md)
+- [Security Test Results](SECURITY_TEST_RESULTS.md)
+- [Local AI Setup Guide](LOCAL_AI_SETUP_GUIDE.md)
+- [AI Evaluation Results](AI_EVALUATION_RESULTS.md)
+
+Phase C.1 ran 13 focused synthetic-only tests successfully without loading the repository's schema-dropping test fixture. UI runtime testing and model inference remain unverified; no Ollama model was installed or called.
