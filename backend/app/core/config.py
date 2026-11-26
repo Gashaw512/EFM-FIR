@@ -38,6 +38,14 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
 
+    # Optional local-only language model. Deterministic analytics remain authoritative.
+    ai_enabled: bool = False
+    ai_provider: str = "ollama"
+    ai_model: str = "qwen3.5:4b"
+    ai_base_url: str = "http://127.0.0.1:11434"
+    ai_timeout: int = Field(default=20, ge=1, le=90)
+    ai_max_output_tokens: int = Field(default=400, ge=64, le=1200)
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

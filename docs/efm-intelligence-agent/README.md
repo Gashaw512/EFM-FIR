@@ -2,10 +2,12 @@
 
 **Wegagen Bank | Enterprise Fraud Management Division**  
 **Tagline:** Intelligent Coordination. Institutional Fraud Intelligence. Better Management Decisions.  
-**Status:** Assessment and documentation baseline — not an approved production design  
+**Status:** Phase D synthetic prototype implemented on `prototype/efm-intelligence-synthetic`; not merged, deployed, approved, or production-ready
 **Assessment date:** 26 November 2026
 
 ## 1. Project overview
+
+**Documentation note:** Sections below include historical assessment text prepared before Phase C/Phase D implementation. The Phase D status section at the end is the current implementation record and supersedes earlier statements that no prototype endpoint or page exists.
 
 EFM Intelligence Agent is a proposed, locally hosted AI-assisted extension to the existing EFM-FIR application. Its purpose is to help authorized EFM personnel retrieve and understand institutional fraud information, prepare incident-related communications, summarize historical records, and produce management intelligence.
 
@@ -198,3 +200,26 @@ Phase C.1 verification, security checks, model feasibility, and next-step hybrid
 - [AI Evaluation Results](AI_EVALUATION_RESULTS.md)
 
 Phase C.1 ran 13 focused synthetic-only tests successfully without loading the repository's schema-dropping test fixture. UI runtime testing and model inference remain unverified; no Ollama model was installed or called.
+
+## Phase D implementation status (26 November 2026)
+
+**Current development status:** The Phase D synthetic prototype is implemented on `prototype/efm-intelligence-synthetic`; it is not merged, deployed, approved, or production-ready. The existing EFM Intelligence route now contains functional synthetic-only Assistant, Fraud Analytics, Coordination, Management Reports, and Report Import sections. Backend analytics use a fixed 22-record synthetic fixture. Existing authentication and permissions remain unchanged. Optional AI is disabled by default and falls back to deterministic analysis. Coordination state is process-local and resets on backend restart.
+
+There is no live EFM retrieval, Clari5 connection, approved policy-document retrieval, real employee assignment, durable coordination workflow, or production AI model. See [Phase D Implementation Report](PHASE_D_IMPLEMENTATION_REPORT.md), [Demonstration User Guide](DEMONSTRATION_USER_GUIDE.md), [Local Setup and Run Guide](LOCAL_SETUP_AND_RUN_GUIDE.md), [AI Configuration Guide](AI_CONFIGURATION_GUIDE.md), [Security Implementation Notes](SECURITY_IMPLEMENTATION_NOTES.md), [Customization Guide](CUSTOMIZATION_GUIDE.md), and [Known Limitations](KNOWN_LIMITATIONS.md).
+
+## Phase E validation status (26 November 2026)
+
+Phase E inspected and validated the Phase D workspace before adding capabilities. The current focused synthetic backend/API test run is **25 passed, 0 failed**; Python compilation passed. The prototype now rejects a creator's attempt to review, return for clarification, or close their own coordination request; API-safe coordination output omits internal actor identifiers; optional Ollama URLs are restricted to loopback and redirects are blocked; and financial report previews preserve exact backend amount strings. Coordination reports have distinct request/due-date summaries and workbook rows.
+
+This result does **not** constitute an authenticated browser walkthrough. No approved synthetic login account/browser harness or verified isolated PostgreSQL instance was available. The broader test fixture is destructive to its configured database schema and was not run. Ollama and `nvidia-smi` were unavailable, so no model inference or quality/security/performance evaluation occurred. Coordination remains process-local and resets on backend restart. No migrations, permissions, production records, live Clari5, deployment or merge were changed.
+
+Phase E deliverables:
+
+- [Validation report and 20-area matrix](PHASE_E_VALIDATION_REPORT.md)
+- [Safe authenticated testing guide](AUTHENTICATED_TESTING_GUIDE.md)
+- [Coordination persistence design](COORDINATION_PERSISTENCE_DESIGN.md)
+- [AI evaluation report](AI_EVALUATION_REPORT.md)
+- [UI/UX review](UI_UX_REVIEW.md)
+- [15-minute management demonstration](MANAGEMENT_DEMONSTRATION_SCRIPT.md)
+- [Business value and proposed KPIs](BUSINESS_VALUE_AND_KPI_FRAMEWORK.md)
+- [Known limitations](PHASE_E_KNOWN_LIMITATIONS.md)

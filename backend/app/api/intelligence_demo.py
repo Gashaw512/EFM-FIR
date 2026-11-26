@@ -1,4 +1,5 @@
 """Administrator-neutral synthetic demonstration endpoints using existing permissions only."""
+from datetime import date
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -6,18 +7,21 @@ from fastapi.responses import Response
 from openpyxl import Workbook
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from io import BytesIO
-from openpyxl import Workbook
 
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.services.audit import record_audit
-from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report, knowledge_answer
+from app.services import coordination_demo, intelligence_workspace, local_ai
+from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
 INCIDENT_VIEW = "incident.view"
 INCIDENT_OVERSIGHT = "incident.oversight.view"
 REPORT_VIEW = "report.view"
+REPORT_TYPES = {
+    "executive_summary", "incident_overview", "historical_trends", "financial_exposure",
+    "emerging_patterns", "coordination_performance", "management_recommendations",
+}
 
 
 def _require(ctx: AuthContext, *permissions: str) -> None:
@@ -29,17 +33,211 @@ class QuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
 
 
+class CoordinationCreate(BaseModel):
+    incident_reference: str = Field(pattern=r"^SYN-EFM-\d{3}$")
+    department: str = Field(min_length=1, max_length=80)
+    subject: str = Field(min_length=3, max_length=160)
+    description: str = Field(min_length=5, max_length=2000)
+    due_date: date
+    priority: str = "Normal"
+
+
+class CoordinationAction(BaseModel):
+    response: str | None = Field(default=None, max_length=4000)
+    note: str | None = Field(default=None, max_length=300)
+    department: str | None = Field(default=None, max_length=80)
+
+
 @router.post("/query")
 def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
     try:
-        result = knowledge_answer(request.question, can_view_records=INCIDENT_VIEW in ctx.permissions)
+        result = intelligence_workspace.answer_question(request.question, can_view_records=INCIDENT_VIEW in ctx.permissions)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     record_audit(db, user_id=ctx.user.id, action="SYNTHETIC_INTELLIGENCE_QUERY", record_type="intelligence_demo",
                  details="Synthetic fixture query; question text and result payload not retained.")
     db.commit()
+    summary = local_ai.summarize({"answer": result["answer"], "period": result["reporting_period"], "facts": result["facts"], "references": result["citations"]})
+    if summary:
+        result["ai_summary"] = summary
+        result["mode"] = "deterministic_with_local_summary"
+        result["mode_label"] = "Verified deterministic facts · optional local AI wording"
     return result
+
+
+@router.get("/ai-status")
+def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
+    _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT, REPORT_VIEW)
+    return local_ai.status()
+
+
+@router.get("/analytics")
+def get_synthetic_analytics(start: date | None = None, end: date | None = None, category: str | None = None,
+                            region: str | None = None, department: str | None = None,
+                            ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
+    result = intelligence_workspace.analytics(start=start, end=end, category=category, region=region,
+        department=department, can_view_records=INCIDENT_VIEW in ctx.permissions)
+    _audit_action(db, ctx, "SYNTHETIC_ANALYTICS_VIEWED", "analytics", "Synthetic analytical summary viewed; no source data retained in the audit event.")
+    return result
+
+
+@router.get("/reports")
+def get_management_report(start: date | None = None, end: date | None = None, category: str | None = None,
+                          region: str | None = None, department: str | None = None,
+                          report_type: str = "executive_summary",
+                          ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require(ctx, REPORT_VIEW)
+    if report_type not in REPORT_TYPES:
+        raise HTTPException(status_code=422, detail="Choose a supported management report type.")
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
+    data = intelligence_workspace.analytics(start=start, end=end, category=category, region=region, department=department,
+        can_view_records=INCIDENT_VIEW in ctx.permissions)
+    data["executive_summary"] = (f"The selected synthetic reporting period contains {data['counts']['confirmed_incidents']} confirmed incidents. "
+        "Category, regional and financial summaries below describe this fixed fixture. Recommendations require human review.")
+    data["report_type"] = report_type
+    if report_type == "coordination_performance":
+        requests = [item for item in coordination_demo.list_requests()
+                    if (department is None or item["department"].casefold() == department.casefold())
+                    and (start is None or date.fromisoformat(item["due_date"]) >= start)
+                    and (end is None or date.fromisoformat(item["due_date"]) <= end)]
+        data["coordination_summary"] = {"request_count": len(requests), "overdue_count": sum(1 for item in requests if item["overdue"]),
+            "by_status": {status: sum(1 for item in requests if item["status"] == status) for status in sorted({item["status"] for item in requests})}}
+        data["sources"] = [{"source": "Synthetic departmental coordination requests (filtered by due date)",
+            "references": [item["id"] for item in requests] if INCIDENT_VIEW in ctx.permissions else [], "record_count": len(requests)}]
+        data["period"] = {"from": start.isoformat() if start else None, "to": end.isoformat() if end else None}
+        data["executive_summary"] = (f"The synthetic coordination fixture contains {data['coordination_summary']['request_count']} requests, "
+            f"of which {data['coordination_summary']['overdue_count']} are overdue. Request states are shown separately from incident status.")
+    elif report_type == "incident_overview":
+        data["executive_summary"] = f"Incident overview: {data['counts']['confirmed_incidents']} confirmed synthetic incidents are included in this period. Category and regional counts are listed below."
+    elif report_type == "historical_trends":
+        data["executive_summary"] = "Monthly confirmed-incident trends are derived from the fixed synthetic records. " + "; ".join(f"{row['month']}: {row['count']}" for row in data["by_month"]) + "."
+    elif report_type == "financial_exposure":
+        data["executive_summary"] = "Synthetic financial exposure by original currency: " + ("; ".join(f"{row['currency']} {row['amount']}" for row in data["financial_exposure_by_currency"]) or "unavailable for this period") + ". No currency conversion is performed."
+    elif report_type == "emerging_patterns":
+        methods = sorted(data["by_method"], key=lambda row: (-row["count"], row["label"]))
+        data["executive_summary"] = ("Most frequent recorded methods in the synthetic fixture: " + "; ".join(f"{row['label']} ({row['count']})" for row in methods[:3]) +
+            ". These descriptive repetitions are not proof of an emerging or causal fraud pattern.") if methods else "No matching synthetic method records are available for this period."
+    elif report_type == "management_recommendations":
+        data["executive_summary"] = "Human review is required before action. Consider validating concentrations, period coverage and source completeness against authorized records before management decisions."
+    ai_evidence = ({"report_type": report_type, "verified_summary": data["executive_summary"],
+        "period": data["period"], "coordination": data.get("coordination_summary"),
+        "source_references": data["sources"][0]["references"]} if report_type == "coordination_performance" else
+        {"report_type": report_type, "verified_summary": data["executive_summary"], "period": data["period"],
+        "incident_count": data["counts"]["confirmed_incidents"], "category_counts": data["by_category"],
+        "regional_counts": data["by_region"], "exposure_by_currency": data["financial_exposure_by_currency"],
+        "source_references": data["sources"][0]["references"]})
+    ai_summary = local_ai.summarize(ai_evidence)
+    if ai_summary:
+        data["ai_summary"] = ai_summary
+    data["recommendations"] = ["Review concentrations alongside operational context before drawing conclusions.",
+        "Use original source records to validate management decisions."]
+    _audit_action(db, ctx, "SYNTHETIC_MANAGEMENT_REPORT_GENERATED", "report-preview", "Synthetic report preview generated; filters and source content not retained.")
+    return data
+
+
+@router.get("/reports.xlsx")
+def download_management_report(start: date | None = None, end: date | None = None, category: str | None = None,
+                               region: str | None = None, department: str | None = None,
+                               report_type: str = "executive_summary",
+                               ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require(ctx, REPORT_VIEW)
+    if report_type not in REPORT_TYPES:
+        raise HTTPException(status_code=422, detail="Choose a supported management report type.")
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
+    from io import BytesIO
+    from openpyxl import Workbook
+    data = intelligence_workspace.analytics(start=start, end=end, category=category, region=region, department=department,
+        can_view_records=INCIDENT_VIEW in ctx.permissions)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Synthetic Summary"
+    sheet.append(["DEMONSTRATION ENVIRONMENT — SYNTHETIC DATA ONLY"])
+    sheet.append(["Report type", report_type.replace("_", " ").title()])
+    if report_type == "coordination_performance":
+        requests = [item for item in coordination_demo.list_requests()
+                    if (department is None or item["department"].casefold() == department.casefold())
+                    and (start is None or date.fromisoformat(item["due_date"]) >= start)
+                    and (end is None or date.fromisoformat(item["due_date"]) <= end)]
+        sheet.append(["Source", "Synthetic departmental coordination requests"])
+        sheet.append(["Due date period", start.isoformat() if start else "All", end.isoformat() if end else "All"])
+        sheet.append(["Request reference", "Incident reference", "Department", "Status", "Due date", "Overdue"])
+        for item in requests:
+            sheet.append([item["id"], item["incident_reference"], item["department"], item["status"], item["due_date"], item["overdue"]])
+    else:
+        sheet.append(["Source", "Synthetic EFM-FIR confirmed incident fixture"])
+        sheet.append(["Reporting period", data["period"]["from"], data["period"]["to"]])
+        sheet.append(["Confirmed incidents", data["counts"]["confirmed_incidents"]])
+        sheet.append(["Currency", "Financial loss"])
+        for item in data["financial_exposure_by_currency"]:
+            sheet.append([item["currency"], item["amount"]])
+    _audit_action(db, ctx, "SYNTHETIC_MANAGEMENT_REPORT_EXPORTED", "report-xlsx", "Synthetic report workbook exported; report contents not retained in the audit event.")
+    stream = BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    return Response(content=stream.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=efm-intelligence-synthetic-report.xlsx"})
+
+
+def _audit_action(db: Session, ctx: AuthContext, action: str, reference: str, detail: str):
+    record_audit(db, user_id=ctx.user.id, action=action, record_type="intelligence_demo_request", record_ref=reference,
+                 details=detail)
+    db.commit()
+
+
+@router.get("/coordination/requests")
+def list_synthetic_requests(ctx: AuthContext = Depends(get_auth_context)):
+    _require(ctx, INCIDENT_VIEW)
+    return {"departments": coordination_demo.DEPARTMENTS, "requests": coordination_demo.list_requests(), "synthetic": True}
+
+
+@router.post("/coordination/requests")
+def create_synthetic_request(request: CoordinationCreate, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require(ctx, "incident.edit")
+    try:
+        item = coordination_demo.create(**request.model_dump(), created_by=str(ctx.user.id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    _audit_action(db, ctx, "SYNTHETIC_COORDINATION_REQUEST_CREATED", item["id"], "Synthetic request metadata only; response content is not retained in audit.")
+    return coordination_demo.public_request(item)
+
+
+@router.post("/coordination/requests/{request_id}/{action}")
+def act_on_synthetic_request(request_id: str, action: str, request: CoordinationAction,
+                             ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    review_actions = {"review", "clarify", "close", "reopen", "reassign", "escalation-draft"}
+    _require(ctx, "incident.review" if action in review_actions else "incident.edit")
+    if action == "escalation-draft":
+        try:
+            draft = coordination_demo.escalation_draft(request_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        _audit_action(db, ctx, "SYNTHETIC_ESCALATION_DRAFT_PREPARED", request_id, "Synthetic escalation draft prepared; draft body was not retained in audit.")
+        return draft
+    try:
+        item = coordination_demo.transition(request_id, action, actor_id=str(ctx.user.id), response=request.response, note=request.note, department=request.department)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    _audit_action(db, ctx, "SYNTHETIC_COORDINATION_" + action.upper().replace("-", "_"), request_id,
+                  "Synthetic coordination state changed; free-text response was not retained in audit.")
+    return coordination_demo.public_request(item)
+
+
+@router.post("/coordination/reset")
+def reset_synthetic_requests(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require(ctx, "incident.review")
+    coordination_demo.reset()
+    _audit_action(db, ctx, "SYNTHETIC_COORDINATION_RESET", "demo-fixture", "Synthetic demonstration requests reset.")
+    return {"requests": coordination_demo.list_requests(), "synthetic": True}
 
 
 @router.post("/clari5-report")
