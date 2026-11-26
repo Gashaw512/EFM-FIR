@@ -15,13 +15,27 @@ It is an assistant, not an autonomous fraud decision-maker. It must not determin
 
 ## 2. Current EFM-FIR baseline
 
-Repository inspected: [Gashaw512/EFM-FIR](https://github.com/Gashaw512/EFM-FIR), default branch `master`. The repository contains a React/TypeScript/Vite frontend and Python/FastAPI backend using SQLAlchemy 2, PostgreSQL, Alembic and Pydantic 2.
+Repository inspected: [Gashaw512/EFM-FIR](https://github.com/Gashaw512/EFM-FIR), working branch `docs/efm-intelligence-agent-assessment` (the earlier baseline was prepared against `master`). The repository contains a React/TypeScript/Vite frontend and Python/FastAPI backend using SQLAlchemy 2, PostgreSQL, Alembic and Pydantic 2.
 
 The current application provides incident registration and review, historical import, incident search and detail, dashboards, reports, historical intelligence, entity and victim registries, protected indicator search, reference-data administration, user/role management, audit viewing and system health endpoints.
 
 The application has five existing roles: System Administrator, EFM Manager, EFM Supervisor, EFM Officer and Read-Only EFM User. Authorization is enforced by backend permission dependencies; frontend navigation is not a security boundary.
 
 **Important scope finding:** the repository does not currently implement a complete departmental ticketing and coordination workflow. Some preparatory fields/models exist, but there are no complete APIs/UI for department assignments, responder submissions, clarification cycles, due-date management, escalation or departmental performance. The proposed ticketing and communication capabilities therefore depend on an approved coordination-workflow design, not merely an AI interface.
+
+The second-stage validation, three-capability architecture, source permission snapshot, conceptual models, proposed API contract, local model/runtime comparison, threat model, public-repository visibility finding, decisions, and next gates are in [Phase 2 Architecture Validation](PHASE_2_ARCHITECTURE_VALIDATION.md). This is design documentation only; no implementation or approval is implied.
+
+The management review package is organized as follows:
+
+- [Management Decision Paper](MANAGEMENT_DECISION_PAPER.md)
+- [Architecture Workshop Agenda](ARCHITECTURE_WORKSHOP_AGENDA.md)
+- [Business Requirements](BUSINESS_REQUIREMENTS.md)
+- [Role Authorization Approval Matrix](ROLE_AUTHORIZATION_APPROVAL_MATRIX.md)
+- [AI Data Classification Matrix](AI_DATA_CLASSIFICATION_MATRIX.md)
+- [Pilot Scope and Acceptance Criteria](PILOT_SCOPE_AND_ACCEPTANCE_CRITERIA.md)
+- [Management Risk and Decision Register](MANAGEMENT_RISK_AND_DECISION_REGISTER.md)
+
+These documents are proposed for management discussion. No approval is recorded until the responsible bank authorities complete the decision record.
 
 The root `README.md` is intentionally preserved. This document is the README for the proposed extension.
 
@@ -170,4 +184,4 @@ Potential future work includes multilingual support after evaluation, approved d
 
 ## 15. Approval status
 
-This document is an assessment baseline, not an implementation or production approval. The first recommended milestone is a time-boxed design and feasibility pilot using synthetic data, a read-only analytics prototype, one approved local model and no production database or communication integration.
+This document is an assessment baseline, not an implementation or production approval. Complete the Phase 2B business/security decision workshops before a time-boxed synthetic feasibility pilot. The pilot uses read-only analytics and an approved local model, with no production database, real incident data, ticket mutation, or communication integration.
