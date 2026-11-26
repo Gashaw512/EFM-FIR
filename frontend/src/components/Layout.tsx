@@ -1,4 +1,4 @@
-import { ChevronsLeft, ChevronsRight, LogOut, Menu, ShieldCheck, X } from "lucide-react";
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -23,63 +23,52 @@ export default function Layout() {
   }, []);
 
   const nav = (compact: boolean) => (
-    <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" aria-label="Primary">
+    <nav className="min-h-0 flex-1 space-y-3 overflow-hidden p-2" aria-label="Primary">
       {groups.map((group) => <section key={group.label} aria-label={group.label}>
         <h2 className={`mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-white/45 ${compact ? "sr-only" : ""}`}>{group.label}</h2>
-        <div className="space-y-1">{group.items.map(({ label, description, path, icon: Icon }) => (
+        <div className="space-y-1">{group.items.map(({ label, path, icon: Icon }) => (
           <NavLink
             key={path}
             to={path}
             end={path === "/"}
-            title={compact ? `${label}: ${description}` : undefined}
+            title={compact ? label : undefined}
             onClick={() => setMobileOpen(false)}
             className={({ isActive }) =>
-              `flex items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
+              `flex min-h-9 items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
                 isActive ? "border-brand-accent bg-white/10 font-semibold text-white" : "border-transparent text-white/80 hover:bg-white/5"
               }`
             }
           >
             <Icon size={18} aria-hidden className="shrink-0" />
-            {compact ? <span className="sr-only">{label}: {description}</span> : <span className="min-w-0">{label}</span>}
+            <span className={compact ? "sr-only" : "min-w-0"}>{label}</span>
           </NavLink>
         ))}</div>
       </section>)}
     </nav>
   );
 
-  const sidebarControls = (compact: boolean, mobile = false) => (
-    <div className="border-b border-white/10">
+  const brand = (compact: boolean, mobile = false) => (
+    <div className={`flex shrink-0 items-center border-b border-white/10 ${compact ? "gap-1 px-1 py-3" : "gap-3 px-4 py-4"}`}>
+      <WegagenLogo className={compact ? "h-6 w-6" : "h-10 w-20"} />
+      <div className={`${compact ? "sr-only" : "min-w-0"}`}>
+        <div className="text-base font-semibold leading-tight tracking-wide">EFM-FIR</div>
+        <div className="text-[11px] leading-tight text-white/70">Enterprise Fraud Management</div>
+      </div>
       <button
         type="button"
         onClick={() => mobile ? setMobileOpen(false) : setCollapsed((value) => !value)}
-        aria-label={mobile ? "Close navigation" : compact ? "Expand navigation" : "Collapse navigation"}
-        title={mobile ? undefined : compact ? "Expand navigation" : "Collapse navigation"}
-        className={`flex w-full items-center gap-2 px-4 py-3 text-xs text-white/75 hover:bg-white/5 hover:text-white ${compact ? "justify-center px-2" : ""}`}
+        aria-label={mobile ? "Close navigation" : compact ? "Expand sidebar" : "Collapse sidebar"}
+        title={mobile ? "Close navigation" : compact ? "Expand sidebar" : "Collapse sidebar"}
+        className={`ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-accent ${compact ? "h-6 w-6" : ""}`}
       >
-        {mobile ? <X size={16} aria-hidden /> : compact ? <ChevronsRight size={16} aria-hidden /> : <ChevronsLeft size={16} aria-hidden />}
-        {!compact && (mobile ? "Close navigation" : "Collapse")}
+        {mobile ? <X size={18} aria-hidden /> : compact ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
       </button>
-      <div className={`flex items-center gap-2 px-4 pb-3 text-[10px] text-white/60 ${compact ? "justify-center px-2" : ""}`} title="Confidential - Internal Use Only">
-        <ShieldCheck size={14} aria-hidden className="shrink-0" />
-        {compact ? <span className="sr-only">Confidential - Internal Use Only</span> : <span>Confidential - Internal Use Only</span>}
-      </div>
-    </div>
-  );
-
-  const brand = (compact: boolean) => (
-    <div className={`border-b border-white/10 ${compact ? "flex flex-col items-center gap-2 px-1 py-4" : "flex items-center gap-3 px-4 py-5"}`}>
-      <WegagenLogo className={compact ? "h-10 w-12" : "h-12 w-24"} />
-      <div className={compact ? "text-center" : "min-w-0"}>
-        <div className={`font-semibold tracking-wide ${compact ? "text-[9px]" : "text-lg"}`}>EFM-FIR</div>
-        {!compact && <div className="text-xs text-white/70">Enterprise Fraud Management Division</div>}
-      </div>
     </div>
   );
 
   return (
     <div className="h-dvh overflow-hidden">
       <aside className={`fixed inset-y-0 left-0 z-30 hidden h-dvh shrink-0 flex-col overflow-hidden bg-ink-strong text-white md:flex ${collapsed ? "w-16" : "w-64"}`}>
-        {sidebarControls(collapsed)}
         {brand(collapsed)}
         {nav(collapsed)}
       </aside>
@@ -88,8 +77,7 @@ export default function Layout() {
         <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
           <div className="absolute inset-0 bg-ink-strong/50" onClick={() => setMobileOpen(false)} />
           <aside className="relative flex h-dvh w-64 flex-col overflow-hidden bg-ink-strong text-white">
-            {sidebarControls(false, true)}
-            {brand(false)}
+            {brand(false, true)}
             {nav(false)}
           </aside>
         </div>
