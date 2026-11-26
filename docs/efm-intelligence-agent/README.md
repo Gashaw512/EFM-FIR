@@ -187,3 +187,5 @@ Potential future work includes multilingual support after evaluation, approved d
 ## 15. Approval status
 
 This document is an assessment baseline, not an implementation or production approval. Complete the Phase 2B business/security decision workshops before a time-boxed synthetic feasibility pilot. The pilot uses read-only analytics and an approved local model, with no production database, real incident data, ticket mutation, or communication integration.
+
+The Phase C development-branch prototype and its precise limitations are documented in [Phase C Synthetic Prototype](PHASE_C_SYNTHETIC_PROTOTYPE.md). Its current response mode is deterministic and explicitly does not invoke an AI model.

@@ -21,6 +21,7 @@ const VictimRegistry = lazy(() => import("./pages/VictimRegistry"));
 const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
 const HistoricalIntelligence = lazy(() => import("./pages/HistoricalIntelligence"));
 const SystemStatus = lazy(() => import("./pages/SystemStatus"));
+const EfmIntelligence = lazy(() => import("./pages/EfmIntelligence"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
 function Home() {
@@ -42,6 +43,9 @@ export default function App() {
           </Route>
           <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"]} />}>
             <Route path="intelligence" element={<HistoricalIntelligence />} />
+          </Route>
+          <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view"]} />}>
+            <Route path="efm-intelligence" element={<EfmIntelligence />} />
           </Route>
           <Route element={<ProtectedRoute permission="entity.view" />}>
             <Route path="entities" element={<EntityRegistry />} />

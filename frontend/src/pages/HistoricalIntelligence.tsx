@@ -94,7 +94,7 @@ export default function HistoricalIntelligence() {
 
   return <div className="space-y-5">
     <PageHeader title="Historical Intelligence" description="Choose a record type to find incidents, people, organizations, victims, or exact indicator matches. Open a result to review its recorded links; an association is not a finding of wrongdoing."
-      actions={can("indicator.search") ? <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/indicators">Manage indicator records</Link> : undefined} />
+      actions={<div className="flex flex-wrap gap-2">{can("indicator.search") && <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/indicators">Manage indicator records</Link>}{(can("incident.view") || can("incident.oversight.view") || can("report.view")) && <Link className="rounded-md bg-ink px-3 py-2 text-sm font-medium text-white hover:bg-ink/90" to="/efm-intelligence">Open synthetic intelligence demo</Link>}</div>} />
     <Card title="Search historical records">
       <form onSubmit={(event) => { event.preventDefault(); if (canSearch && !dateRangeInvalid) { setPage(1); search.mutate(1); } }} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <label className="text-sm font-medium text-ink">Record type<select className={`${inputClass} mt-1`} value={kind} onChange={(event) => { clearResults(); setValue(""); setKind(event.target.value); }}>

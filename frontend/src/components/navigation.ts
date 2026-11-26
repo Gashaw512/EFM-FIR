@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  BrainCircuit,
   FileText,
   LayoutDashboard,
   ListChecks,
@@ -25,6 +26,7 @@ export interface NavItem {
 // Items are shown only when the signed-in user holds the permission. The backend enforces the same rules independently.
 export const NAV_ITEMS: NavItem[] = [
   { group: "Workspace", label: "Dashboard", description: "Incident volumes and financial overview", path: "/", icon: LayoutDashboard, anyPermissions: ["incident.view", "incident.oversight.view"] },
+  { group: "Workspace", label: "EFM Intelligence", description: "Synthetic intelligence prototype", path: "/efm-intelligence", icon: BrainCircuit, anyPermissions: ["incident.view", "incident.oversight.view", "report.view"] },
   { group: "Incident Work", label: "Incident Registry", description: "Register, update, and find fraud incidents", path: "/incidents", icon: FileText, anyPermissions: ["incident.view", "incident.oversight.view"] },
   { group: "Historical Records", label: "Historical Intelligence", description: "Search incidents and connected records", path: "/intelligence", icon: Search, anyPermissions: ["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"] },
   { group: "Historical Records", label: "People & Organizations", description: "Maintain reusable individual and organization profiles", path: "/entities", icon: UserRound, permission: "entity.view" },

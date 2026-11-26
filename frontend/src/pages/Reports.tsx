@@ -1,7 +1,7 @@
 import { Download } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -103,7 +103,8 @@ export default function Reports() {
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
 
   return <div>
-    <PageHeader title="Reports & Analytics" description="Review and export incident summaries using consistent date and reference filters." />
+    <PageHeader title="Reports & Analytics" description="Review and export incident summaries using consistent date and reference filters."
+      actions={(can("incident.view") || can("incident.oversight.view")) ? <Link className="rounded-md border border-line px-3 py-2 text-sm font-medium text-ink hover:bg-surface-alt" to="/efm-intelligence">Open synthetic intelligence demo</Link> : undefined} />
     {error && <div className="mb-4"><ErrorState message={error} /></div>}
     {success && <p role="status" className="mb-4 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success">{success}</p>}
     <section className="rounded-lg border border-line bg-white">
