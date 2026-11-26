@@ -37,6 +37,8 @@ The management review package is organized as follows:
 
 These documents are proposed for management discussion. No approval is recorded until the responsible bank authorities complete the decision record.
 
+The integrated product, UI direction, navigation proposal, source-adapter design and Clari5 access-method assessment for the proposed synthetic prototype are in [Phase B Design and Integration Proposal](PHASE_B_DESIGN_AND_INTEGRATION_PROPOSAL.md). No Clari5 connection or application UI change is implemented by that proposal.
+
 The root `README.md` is intentionally preserved. This document is the README for the proposed extension.
 
 ## 3. Objectives and scope
