@@ -34,5 +34,5 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Administration", label: "Reference Data", description: "Maintain approved incident form values", path: "/references", icon: ListChecks, permission: "reference.manage" },
   { group: "Administration", label: "Audit Trail", description: "Review recorded user and data changes", path: "/audit", icon: ScrollText, permission: "audit.view" },
   { group: "Administration", label: "User and Role Management", description: "Manage user accounts and role assignments", path: "/admin", icon: Settings, permission: "user.manage" },
-  { group: "Administration", label: "System Status", description: "Check application service availability", path: "/status", icon: ShieldCheck },
+  { group: "Administration", label: "System Status", description: "Run application and server diagnostics", path: "/status", icon: ShieldCheck, permission: "system.health.manage" },
 ];

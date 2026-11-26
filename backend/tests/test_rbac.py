@@ -19,6 +19,9 @@ ENDPOINTS = [
     ("POST", "/api/entities/search", {"supervisor", "officer"}),
     ("POST", "/api/victims/search", {"supervisor", "officer"}),
     ("POST", "/api/indicators/search", {"manager", "supervisor", "officer"}),
+    ("GET", "/api/admin/system-health", ADMIN),
+    ("GET", "/api/admin/system-health/history", ADMIN),
+    ("GET", "/api/admin/system-health/logs", ADMIN),
 ]
 ALL = {"admin", "manager", "supervisor", "officer", "readonly"}
 
@@ -46,6 +49,7 @@ def test_only_expected_roles_hold_sensitive_permissions():
     holders = lambda p: {r for r, perms in ROLE_PERMISSIONS.items() if p in perms}  # noqa: E731
     assert holders("user.manage") == {"System Administrator"}
     assert holders("audit.view") == {"System Administrator"}
+    assert holders("system.health.manage") == {"System Administrator"}
     assert holders("incident.create") == {"EFM Officer"}
     assert holders("export.records") == {"EFM Manager"}
     assert holders("incident.oversight.view") == {"System Administrator"}

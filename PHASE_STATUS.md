@@ -6,6 +6,16 @@ EFM-FIR is a standalone manual incident registry and historical information serv
 
 Implemented modules include authentication and user administration, incident registration/review, historical XLSX/CSV import, incident search and details, dashboard, incident CSV reports, reference data, audit trail, entity and victim profiles, and historical indicator lookup.
 
+## Administrator system health diagnostics (2026-11-26)
+
+- Implemented backend-only execution of a fixed Linux diagnostics script through `/usr/bin/sudo -n` and the exact configured script path; the API accepts no executable or command input.
+- Added explicit `system.health.manage`, assigned only to the existing System Administrator role. Frontend page/navigation and all four API endpoints enforce it independently.
+- Added persistent report snapshots, actor attribution, audit events, 90-day retention, pagination, bounded/filterable log views and process/database advisory locking plus a one-minute run interval.
+- Added read-only checks for EFM-FIR service candidates, Nginx/PostgreSQL services, API/readiness/proxy/frontend endpoints, CPU/load/memory/filesystem/inodes/uptime, listeners, release/configuration paths and dedicated EFM-FIR logs. Unix-socket PostgreSQL is not treated as a missing-TCP failure.
+- Added `backend/scripts/efm_fir_diagnostics.py` and deployment guidance in `SYSTEM_HEALTH_DIAGNOSTICS.md`. Shared Nginx logs are intentionally not exposed; dedicated EFM-FIR log files must be configured and approved on the host.
+- Added forward-only Alembic revision `0008_system_health_diagnostics.py`. No migration was applied to UAT and no deployment-server changes were made.
+- Verification completed: full backend suite passed (**133 passed, 1 existing Starlette/httpx deprecation warning**) against an isolated PostgreSQL 18 test database; migration-specific/RBAC/system-health subset passed before the final Unix-socket assertion was included, and the full rerun includes it. Python compileall, Alembic history/head (`0008`), and frontend TypeScript/production build passed. Ubuntu script syntax/JSON behavior was exercised under WSL using synthetic/mocked checks; no deployed services or logs were queried. Fresh `0001→0008`, `0004→0008`, schema comparison, and runtime-role health checks passed on disposable PostgreSQL 18. PostgreSQL 16 and the actual UAT host, sudoers rule, dedicated Nginx log configuration, and deployed API/browser workflow remain unverified.
+
 ## Reference code input compatibility
 
 Reference Data now accepts business-facing fraud type codes such as `WEG-SC` and retains the existing stored suffix (`SC`) consumed by the allocator. This preserves the current schema and ID format while preventing `WEG-WEG-SC-001`. Frontend and API validation accept the prefixed or legacy suffix input; malformed codes remain rejected and canonical duplicates are blocked. Synthetic regression coverage was added. API runtime tests and browser UAT remain pending isolated PostgreSQL availability; no migration or database was used for this change.

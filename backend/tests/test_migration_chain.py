@@ -56,7 +56,7 @@ def test_fresh_migration_matches_application_metadata():
         assert expected_indexes <= actual_indexes, (table_name, expected_indexes - actual_indexes)
 
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0007"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0008"
         duplicate_names = connection.execute(text("""
             SELECT conname FROM pg_constraint
             WHERE connamespace = 'public'::regnamespace

@@ -13,6 +13,7 @@ from app.models.parties import (
     IncidentEntity, IncidentIndicator, IncidentVictim, Victim, VictimIndicator,
 )
 from app.models.reference import Branch, FraudSubtype, FraudType, IncidentSource, IncidentStatus, SystemSetting
+from app.models.system_health import SystemHealthRun
 
 __all__ = [
     "AppUser", "Permission", "RevokedToken", "Role", "RolePermission", "UserRole",
@@ -20,5 +21,5 @@ __all__ = [
     "InvestigationNote", "RelatedIncident",
     "Entity", "EntityAssociationHistory", "EntityIdentifier", "EntityIndicator", "HistoricalIndicator",
     "IncidentEntity", "IncidentIndicator", "IncidentVictim", "Victim", "VictimIndicator",
-    "Branch", "FraudSubtype", "FraudType", "IncidentSource", "IncidentStatus", "SystemSetting",
+    "Branch", "FraudSubtype", "FraudType", "IncidentSource", "IncidentStatus", "SystemSetting", "SystemHealthRun",
 ]

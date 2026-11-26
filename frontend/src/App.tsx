@@ -37,7 +37,9 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<Layout />}>
           <Route index element={<Home />} />
-          <Route path="status" element={<SystemStatus />} />
+          <Route element={<ProtectedRoute permission="system.health.manage" />}>
+            <Route path="status" element={<SystemStatus />} />
+          </Route>
           <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"]} />}>
             <Route path="intelligence" element={<HistoricalIntelligence />} />
           </Route>

@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import audit, auth, dashboard, entities, health, incidents, indicators, reference, reports, users, victims
+from app.api import audit, auth, dashboard, entities, health, incidents, indicators, reference, reports, system_health, users, victims
 from app.core.config import get_settings, validate_sensitive_data_keys
 from app.services.field_crypto import SensitiveDataProtectionError
 
@@ -46,5 +46,5 @@ app.add_middleware(
 )
 
 for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router,
-          reports.router, audit.router, entities.router, victims.router, indicators.router):
+          reports.router, audit.router, entities.router, victims.router, indicators.router, system_health.router):
     app.include_router(r, prefix="/api")
