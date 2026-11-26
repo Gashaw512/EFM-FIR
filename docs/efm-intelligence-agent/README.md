@@ -1,0 +1,173 @@
+# EFM Intelligence Agent
+
+**Wegagen Bank | Enterprise Fraud Management Division**  
+**Tagline:** Intelligent Coordination. Institutional Fraud Intelligence. Better Management Decisions.  
+**Status:** Assessment and documentation baseline — not an approved production design  
+**Assessment date:** 26 November 2026
+
+## 1. Project overview
+
+EFM Intelligence Agent is a proposed, locally hosted AI-assisted extension to the existing EFM-FIR application. Its purpose is to help authorized EFM personnel retrieve and understand institutional fraud information, prepare incident-related communications, summarize historical records, and produce management intelligence.
+
+It is an assistant, not an autonomous fraud decision-maker. It must not determine guilt, confirm fraud, block transactions, change incident records, assign work, send messages, escalate cases, or close incidents without an authorized human decision and a separately approved workflow.
+
+**EFM-FIR remains the bank's confirmed fraud incident registry and historical information platform. Clari5 remains the bank's fraud monitoring and detection platform.** This proposal does not replace, duplicate, or establish a dependency on Clari5.
+
+## 2. Current EFM-FIR baseline
+
+Repository inspected: [Gashaw512/EFM-FIR](https://github.com/Gashaw512/EFM-FIR), default branch `master`. The repository contains a React/TypeScript/Vite frontend and Python/FastAPI backend using SQLAlchemy 2, PostgreSQL, Alembic and Pydantic 2.
+
+The current application provides incident registration and review, historical import, incident search and detail, dashboards, reports, historical intelligence, entity and victim registries, protected indicator search, reference-data administration, user/role management, audit viewing and system health endpoints.
+
+The application has five existing roles: System Administrator, EFM Manager, EFM Supervisor, EFM Officer and Read-Only EFM User. Authorization is enforced by backend permission dependencies; frontend navigation is not a security boundary.
+
+**Important scope finding:** the repository does not currently implement a complete departmental ticketing and coordination workflow. Some preparatory fields/models exist, but there are no complete APIs/UI for department assignments, responder submissions, clarification cycles, due-date management, escalation or departmental performance. The proposed ticketing and communication capabilities therefore depend on an approved coordination-workflow design, not merely an AI interface.
+
+The root `README.md` is intentionally preserved. This document is the README for the proposed extension.
+
+## 3. Objectives and scope
+
+### In scope
+- Natural-language access to authorized incident records.
+- Explainable, deterministic registry statistics with record references.
+- Similar-incident discovery and historical pattern summaries.
+- Drafting and summarizing incident-related communications.
+- Ticket/assignment assistance once an approved coordination workflow exists.
+- Retrieval over approved internal documents and professional guidance.
+- Local model execution and bank-controlled data processing.
+- Human review, source citation, access control, audit and AI governance.
+
+### Out of scope
+- Transaction monitoring, real-time fraud detection or transaction blocking.
+- Replacing Clari5, the core banking system or existing EFM-FIR workflows.
+- Autonomous fraud confirmation, guilt assessment or risk adjudication.
+- Autonomous write operations, sending messages, reassignment, escalation or closure.
+- Public AI APIs or external transmission of confidential bank data.
+- Unapproved database schema changes or production deployment.
+
+## 4. Proposed capabilities
+
+1. **Fraud Registry Assistant:** answer count, category, channel and period questions using validated database queries; show filters, definitions, as-of time and incident references.
+2. **Ticketing and Follow-up Assistant:** summarize approved assignment/ticket records, identify missing request details, draft reminders and summarize outstanding responses. This requires the coordination module to exist first.
+3. **Communication Assistant:** prepare formal drafts from verified incident and assignment context; never invent facts, recipients, deadlines or policy.
+4. **Historical Intelligence Assistant:** retrieve comparable recorded incidents and describe observed similarities without claiming causation or guilt.
+5. **Management Intelligence Assistant:** report validated counts, ratios and response metrics with explicit denominators, period boundaries and currency treatment.
+6. **Fraud Knowledge Assistant:** answer from approved policy/procedure documents with source title, version, page/section and retrieval date.
+
+## 5. Architecture principles
+
+- Preserve the current FastAPI, PostgreSQL, React and TypeScript stack.
+- Put the AI feature behind the existing authenticated EFM-FIR API. Do not expose the model runtime directly to browsers or general bank networks.
+- Reuse the existing JWT identity and backend permission model; introduce AI-specific permission codes only after role-owner approval.
+- Use deterministic SQL/service functions for statistics. Do not let an LLM generate and execute arbitrary SQL.
+- Use retrieval-augmented generation (RAG) only for unstructured approved knowledge; filter by document access policy before retrieval and recheck access before returning excerpts.
+- Keep model execution on bank-controlled infrastructure. No public AI endpoint.
+- Treat user prompts, uploaded files, retrieved records and documents as untrusted data.
+- Separate suggestions and drafts from approved business actions.
+- Keep audit events free of unnecessary customer data, secrets and full sensitive prompts.
+- Maintain a kill switch, timeouts, quotas and graceful degradation when the model is unavailable.
+
+## 6. Technology selection
+
+The current stack is confirmed; AI components are not installed or selected in the repository. Candidate options such as Ollama, Qwen-family open-weight models and PostgreSQL pgvector are evaluation candidates only.
+
+The first release should minimize components: an internal AI orchestration module/service, one approved local inference runtime, deterministic analytics services, and a document retrieval component. Add a vector extension or separate vector store only after an access-control, operations, backup and scale assessment. LangGraph is not a prerequisite; use it only if a measured multi-step workflow requires it.
+
+Model selection must consider license and permitted commercial/internal use, model provenance, security advisories, supported languages, output quality on synthetic bank scenarios, hardware fit, inference latency, context length and lifecycle support.
+
+## 7. Repository map
+
+- `backend/app/main.py`: FastAPI application and router registration.
+- `backend/app/api/`: existing API routers and authorization dependencies.
+- `backend/app/api/deps.py`: bearer-token authentication context and permission enforcement.
+- `backend/app/core/permissions.py`: permission catalog and five-role grant matrix.
+- `backend/app/core/security.py`: Argon2id and JWT helpers.
+- `backend/app/services/`: existing business logic, audit and sensitive-field protection.
+- `backend/app/models/`: PostgreSQL/SQLAlchemy models.
+- `backend/migrations/`: Alembic migrations.
+- `frontend/src/App.tsx`: routes and protected pages.
+- `frontend/src/lib/auth.tsx`: authenticated user and permission context.
+- `frontend/src/lib/api.ts`: Axios API client and bearer token attachment.
+- `frontend/src/components/navigation.ts`: permission-filtered navigation.
+- `docs/efm-intelligence-agent/`: this assessment and design documentation.
+
+## 8. Prerequisites and environment
+
+Existing application prerequisites must be taken from the repository's current `WINDOWS_SETUP.md`, `DATABASE_SETUP.md` and approved deployment manual. The backend dependency file currently specifies FastAPI, Uvicorn, SQLAlchemy, Alembic, psycopg, Pydantic, Argon2, PyJWT, cryptography and existing utility/test packages. The frontend lockfile and `package.json` define the JavaScript toolchain.
+
+AI-specific prerequisites are **not yet verified**:
+- Bank-approved AI compute host or isolated VM.
+- Supported CPU/GPU, RAM, storage and OS.
+- Approved model/runtime version and license.
+- Approved model artifact acquisition, integrity verification and offline transfer process.
+- Firewall rules, TLS certificates, service identity and secret storage.
+- Approved document repository and classification/retention rules.
+- Synthetic test corpus and named business/security reviewers.
+
+Do not infer that the existing UAT VM can host a model. The deployment manual describes that VM as a small shared UAT host; it is not an approved inference server.
+
+## 9. Configuration and integration
+
+No AI environment variables, endpoints, model files, vector index or AI migrations exist in the inspected baseline. Do not copy example values into a live environment.
+
+The target integration should be:
+1. User signs in through existing EFM-FIR authentication.
+2. Existing API validates the bearer token and resolves current permissions.
+3. AI endpoint checks the specific capability and record/document scope.
+4. Deterministic service or ACL-filtered retrieval obtains only permitted data.
+5. Local inference receives a minimized, redacted context.
+6. Response is validated, source-linked and returned as an unapproved suggestion.
+7. Audit metadata records actor, capability, model/version, source IDs, outcome and approval references without logging raw secrets or unnecessary sensitive content.
+
+Database integration should initially be read-only for AI query paths. Prefer curated service methods or restricted views and a database role limited to SELECT on approved views/tables. Do not give the model or inference process direct database credentials.
+
+## 10. Running and testing
+
+This documentation phase does not add an AI service, endpoint or frontend page. Therefore there are no valid AI startup commands, model health checks or AI test commands yet.
+
+For the existing application, use the checked-in setup documents and scripts. Do not run the backend test suite against any database containing real, development or UAT records: repository guidance states that the test fixture drops and rebuilds the configured test database's `public` schema. Confirm an isolated synthetic PostgreSQL target before any test execution.
+
+AI acceptance must include:
+- deterministic calculation reconciliation;
+- source/reference correctness;
+- role and record-scope isolation;
+- prompt-injection and data-exfiltration testing;
+- output validation and hallucination assessment;
+- load, latency, resource and model-unavailable tests;
+- human approval and audit verification.
+
+## 11. Deployment, security, backup and recovery
+
+Use separate developer, UAT and production environments. Production must be isolated, bank-controlled and approved by IT, Information Security, EFM, infrastructure, data/privacy and change-management authorities.
+
+Back up the model manifest/configuration, approved document source and metadata, index/rebuild inputs, AI service configuration, application data and audit evidence under bank policy. Embedding indexes should be reproducible from approved source documents; a backup is not a substitute for source retention. Test restore and index rebuild in UAT. Roll back by disabling the AI route/service and returning users to existing EFM-FIR workflows; do not roll back or alter incident records.
+
+## 12. Limitations and known gaps
+
+- No AI code, model runtime, RAG index or AI API currently exists in the inspected repository.
+- No complete ticket/department assignment workflow exists.
+- Existing roles do not define department membership or external responder access.
+- Existing audit is application-written; repository model comments state database-level append-only enforcement is not configured.
+- Existing entity/victim permissions are field-sensitive; AI retrieval must preserve those distinctions.
+- Existing incident statistics must preserve current filter semantics and currency separation.
+- Hardware, model, licensing, retention, network topology and production host are not approved.
+- Existing deployment documentation is environment-specific; verify the target host and commit before applying commands.
+
+## 13. Troubleshooting principles
+
+- If the model is unavailable, return a controlled service-unavailable response and preserve ordinary EFM-FIR functions.
+- If authorization fails, deny retrieval; never retry with a broader service identity.
+- If a source cannot be cited or its version is unknown, do not present the answer as policy guidance.
+- If a statistic cannot be reconciled, label it unavailable rather than estimate it.
+- If output validation fails, discard the response and record a safe error event.
+- Never place credentials, raw customer identifiers or confidential incident narratives in diagnostic logs.
+
+## 14. Maintenance and future enhancements
+
+Maintain model/runtime patching, dependency scanning, model artifact provenance, periodic quality evaluation, retrieval-index refresh, document owner review, role recertification, audit review, backup/restore drills and resource monitoring.
+
+Potential future work includes multilingual support after evaluation, approved document version comparison, analyst feedback, richer historical similarity, and department performance intelligence after the coordination workflow is operational.
+
+## 15. Approval status
+
+This document is an assessment baseline, not an implementation or production approval. The first recommended milestone is a time-boxed design and feasibility pilot using synthetic data, a read-only analytics prototype, one approved local model and no production database or communication integration.
