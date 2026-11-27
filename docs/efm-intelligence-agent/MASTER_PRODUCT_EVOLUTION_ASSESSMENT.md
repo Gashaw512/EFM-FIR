@@ -23,6 +23,12 @@ Knowledge collection, document classification, employee/department membership, S
 - Passed only the caller-permitted business semantics to the local model's planning context.
 - Derived suggested questions from the same permission-filtered capabilities. Removed the duplicate global suggestion list from demo configuration.
 - Preserved bounded multi-operation Python execution and the four existing working workspace areas. No placeholder Knowledge Centre, Investigations, Admin or model-management routes were added.
+- Extended the catalogue into separate metric, dimension, terminology and capability definitions, with permissions, profile availability, evidence requirements, period/currency semantics and explicit unavailable measures.
+- Replaced the active contextual planner's broad question-kind/intent keyword ladder with a structured proposal validated against semantic definitions. Each operation needs verbatim supporting text from the current user request or validated prior turn; operations, metrics, filters, dates, permissions and shared scope are checked before execution.
+- Added 23 synthetic model-planning evaluation cases and a loopback-only Ollama harness. It detected the existing `qwen3.5:0.8b`, but inference did not run because 0.62 GiB available RAM was below the 2 GiB preflight minimum. Actual model quality remains unverified.
+- Configured business-date handling through an IANA timezone setting (development default `Africa/Addis_Ababa`); bank confirmation is still required.
+- Corrected named current/previous-quarter fallback wording and response facts after a regression test found generic first/second period labels.
+- The focused unit/API suite now passes **71 tests**; this remains synthetic/mock test coverage, not live model or browser evidence.
 
 This is still a synthetic semantic catalogue, not an approved enterprise data dictionary or a live query engine.
 
@@ -31,7 +37,7 @@ This is still a synthetic semantic catalogue, not an approved enterprise data di
 | Phase | Deliverable | Current status | Gate / principal risk |
 |---|---|---|---|
 | 0. Assessment | Source-aligned capability baseline, scope conflict and risks | Completed | Product-owner acceptance of proposed expanded scope |
-| 1. Intelligence workspace and semantics | Natural-language planning, authoritative metric/dimension definitions, evidence-backed output | Partially implemented; current synthetic slice extended here | EFM approval of metric definitions; real source retrieval remains disabled |
+| 1. Intelligence workspace and semantics | Natural-language planning, authoritative metric/dimension definitions, evidence-backed output | Partially implemented and synthetic tests passing; actual installed-model evaluation blocked by RAM preflight | EFM approval of metric definitions; model quality and real source retrieval remain unverified/disabled |
 | 2. Durable coordination | General request domain, department/user membership, transitions, audit, due dates and inboxes | Not implemented | Workflow/SLA/ownership/segregation decisions and verified disposable PostgreSQL before migrations |
 | 3. Knowledge Centre | Secure upload, classification, approval, extraction, ACL-filtered retrieval and citations | Not implemented | Data-owner approval, classification/retention, malware/OCR infrastructure and document authorization model |
 | 4. Governed AI learning | Feedback review, evaluation data, model/prompt registry; training only if runtime exists | Not implemented | Approved datasets, evaluation gates, model-license/artifact review and authorized operators |

@@ -20,15 +20,18 @@ class ConversationUnavailable(Exception):
 
 def _choices(permissions: set[str]) -> dict:
     policy = runtime_policy()
-    return {
-        "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(),
-                       max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
+    dimensions = {
         "categories": sorted({row["category"] for row in EFM_SYNTHETIC_RECORDS}),
         "regions": sorted({row["region"] for row in EFM_SYNTHETIC_RECORDS}),
         "departments": sorted({row["department"] for row in EFM_SYNTHETIC_RECORDS}),
         "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
+    }
+    return {
+        "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(),
+                       max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
+        **dimensions,
         "capabilities": [item.key for item in available_capabilities(permissions, policy.operating_profile)],
-        "business_semantics": business_semantics(permissions, policy.operating_profile),
+        "business_semantics": business_semantics(permissions, policy.operating_profile, choices=dimensions),
     }
 
 

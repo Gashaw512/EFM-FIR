@@ -3,6 +3,18 @@
 **Status:** Implemented as a synthetic-only development-branch increment; not approved for production.  
 **Scope:** Typed conversational context and server-side orchestration, plus the initial deployment-policy, capability registry, and Ollama provider boundaries. No persistent conversation/coordination schema, new role, production data source, or Clari5 integration.
 
+## Phase 1 semantic-planning extension (synthetic only)
+
+`intelligence_capabilities.py` now separates business terminology, metric definitions, dimension definitions, executable capabilities and source definitions. Definitions describe meaning, aliases, source identity, calculation method, compatible dimensions/filters, existing permissions, period/currency behavior, evidence, limitations and synthetic profile availability. They contain no calculation implementation. The deterministic workspace remains the sole calculator. API metadata includes only permitted capabilities, dimensions, metrics and source definitions; the planner receives permission-filtered semantic definitions and fixture's allowed values.
+
+Financial measures are explicitly distinct. Only recorded financial loss is available in this fixture and is summed with `Decimal` by original currency. Amount involved, recovered amount and outstanding loss are marked unavailable because the fixture lacks verified fields/approved calculation. A generic “exposure” request is not mapped to loss. Missing fields are not treated as zero.
+
+The contextual planner now requires an objective type, selected metric identifiers and a short `supporting_text` for every operation. Supporting text must occur verbatim in the current request or the preceding user question for a validated continuation, and must match an alias for the selected capability. The service checks the capability allowlist, filters, metric compatibility, exact filter values, explicit date ranges, configured business date, operation count, shared scope and conversation transitions before Python execution. A valid JSON shape alone is not acceptance. Unknown, unavailable, ungrounded, unauthorized or unsupported operations are rejected to the separately labelled deterministic fallback/clarification path.
+
+The synthetic fixture evaluation harness is `backend/scripts/evaluate_intelligence_model.py`, with cases in `backend/tests/fixtures/intelligence_evaluation_cases.json`. It calls only a configured loopback Ollama endpoint and synthetic in-memory choices; it never connects to PostgreSQL or loads incident records. It performs a RAM preflight and does not download a model. The 27 November 2026 attempt detected the existing `qwen3.5:0.8b` model but did not infer because available RAM was 0.62 GiB, below the harness's 2 GiB threshold. Consequently actual model planning accuracy and latency remain unmeasured.
+
+Reporting dates use `BUSINESS_TIMEZONE` (default `Africa/Addis_Ababa`) through `business_time.py`, rather than the Windows/Linux host timezone. This default is a development assumption; the bank business owner must confirm the timezone before operational use.
+
 ## Request flow
 
 ```text

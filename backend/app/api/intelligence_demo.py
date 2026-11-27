@@ -88,12 +88,21 @@ def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
     suggested_questions = list(dict.fromkeys(
         question for capability in capabilities for question in capability["suggested_questions"]
     ))
+    fixture_records = intelligence_workspace.EFM_SYNTHETIC_RECORDS
+    semantic_choices = {
+        "categories": sorted({row["category"] for row in fixture_records}),
+        "regions": sorted({row["region"] for row in fixture_records}),
+        "departments": sorted({row["department"] for row in fixture_records}),
+        "methods": sorted({row["method"] for row in fixture_records}),
+    }
     result["configuration"] = {"dataset": config["dataset"], "suggested_questions": suggested_questions,
                                "report_types": config["report_types"], "departments": config["departments"],
                                "priorities": config["priorities"], "coordination_statuses": config["coordination_statuses"],
                                "incident_references": sorted(row["reference"] for row in intelligence_workspace.EFM_SYNTHETIC_RECORDS),
                                "capabilities": capabilities,
-                               "business_semantics": business_semantics(ctx.permissions, result["runtime"]["operating_profile"])}
+                               "business_semantics": business_semantics(
+                                   ctx.permissions, result["runtime"]["operating_profile"], choices=semantic_choices
+                               )}
     return result
 
 

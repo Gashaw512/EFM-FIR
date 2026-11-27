@@ -12,6 +12,12 @@ The current branch adds (1) deployment-derived runtime policy that enables the s
 
 Durable department coordination is not started: no verified isolated PostgreSQL test service or department ownership authorization model is established in this increment, and existing roles alone cannot safely express department scope. Do not operationalize the current process-local workflow. Before proceeding, approve the department directory/membership source, requester/assignee/reviewer authority, SLA calendar, escalation recipients, attachment policy, closure separation, retention, and migration/backup approach. A later migration must be forward-only and tested against an independently verified disposable PostgreSQL database.
 
+## Phase 1 semantic-planning continuation (27 November 2026)
+
+The synthetic semantic catalogue now separately describes metrics, dimensions, business terminology and executable capabilities. The model planner is required to provide objective type, selected metrics and operation-specific text grounded in the current question or validated previous user question. The service rejects unsupported financial measures, capability/permission mismatches, invalid filters, unsupported dates, scope inconsistencies and ungrounded operations before deterministic execution. A regression in named quarter-comparison output was corrected; the safe focused suite is **71 passed**.
+
+An evaluation harness and 23-case synthetic dataset are checked in. The installed Ollama `qwen3.5:0.8b` was detected, but the harness did not run inference because available RAM was 0.62 GiB (<2 GiB required). Thus only mocked/deterministic tests passed; model accuracy/latency is not established. No production source, Clari5, schema, migration, permissions, frontend source, or deployment changed.
+
 **Planning basis:** assessment as of 26 November 2026. Timeline is indicative and depends on approvals, infrastructure and resource availability.
 
 ## 1. Phase overview

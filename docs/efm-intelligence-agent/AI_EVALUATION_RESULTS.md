@@ -1,4 +1,18 @@
-# AI Evaluation Results — Phase C.1
+# AI Evaluation Results — Phase C.1 and Phase 1 semantic-planning continuation
+
+## Phase 1 local-model evaluation attempt (27 November 2026)
+
+**Result: inference not run.** The evaluation harness found the already-installed Ollama model `qwen3.5:0.8b` and then stopped safely at its memory preflight. Windows reported **0.62 GiB available**, below the configured **2.0 GiB free-memory minimum**. No model question was sent, no latency or semantic accuracy was measured, and no quality/security conclusion is drawn. No model was downloaded or installed by the harness.
+
+The harness and synthetic case set are `backend/scripts/evaluate_intelligence_model.py` and `backend/tests/fixtures/intelligence_evaluation_cases.json`. Use the repeatable command in [Development and Testing](DEVELOPMENT_AND_TESTING.md) only when the machine passes preflight. Results should be stored as synthetic JSON and reviewed for plan correctness, not just parseability.
+
+The mocked/unit evaluation is separate: **71 focused tests passed** for semantic definitions, plan validation, financial metric distinctions, operation execution, time handling, conversation behavior, fallback and API authorization. These tests do not measure the installed model.
+
+The earlier Phase C.1 environment findings below are historical and are superseded only for the local model-presence fact: Ollama and `qwen3.5:0.8b` are now present. The earlier no-evaluation conclusion remains true because this turn's preflight prevented inference.
+
+---
+
+## Historical Phase C.1 assessment
 
 **Status:** No model evaluation was run. This report records feasibility and the reason for deferral; it does not imply model approval.
 

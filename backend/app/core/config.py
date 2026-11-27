@@ -1,7 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,6 +47,16 @@ class Settings(BaseSettings):
     ai_base_url: str = "http://127.0.0.1:11434"
     ai_timeout: int = Field(default=20, ge=1, le=90)
     ai_max_output_tokens: int = Field(default=400, ge=64, le=1200)
+    business_timezone: str = "Africa/Addis_Ababa"
+
+    @field_validator("business_timezone")
+    @classmethod
+    def validate_business_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("BUSINESS_TIMEZONE must be a valid IANA timezone") from None
+        return value
 
     @property
     def cors_origin_list(self) -> list[str]:

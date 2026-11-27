@@ -7,6 +7,7 @@ from threading import RLock
 from uuid import uuid4
 
 from app.services.intelligence_demo_config import get_demo_config
+from app.services.business_time import business_date
 
 LOCK = RLock()
 DEPARTMENTS = list(get_demo_config()["departments"])
@@ -16,7 +17,7 @@ _requests: list[dict] = []
 
 
 def reset() -> list[dict]:
-    today = date.today()
+    today = business_date()
     with LOCK:
         _requests.clear()
         _requests.extend([
@@ -30,7 +31,7 @@ def list_requests() -> list[dict]:
     with LOCK:
         if not _requests:
             reset()
-        today = date.today()
+        today = business_date()
         return [public_request({**item, "overdue": item["status"] != STATUSES["closed"] and date.fromisoformat(item["due_date"]) < today}) for item in _requests]
 
 

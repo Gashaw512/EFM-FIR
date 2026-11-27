@@ -5,6 +5,12 @@
 **Status:** Phase D synthetic prototype plus Increment 1 conversational orchestration and Increment 2 initial productization work on `feature/efm-intelligence-platform-foundation`; not merged, deployed, approved, or production-ready
 **Assessment date:** 26 November 2026
 
+## Current Phase 1 semantic-planning status (27 November 2026)
+
+The synthetic semantic catalogue now separates metrics, dimensions, business terminology and capabilities. The assistant's active local-model planner proposes bounded structured operations with metric IDs and operation-level question evidence; backend validation checks permissions, filters, dates, context and operation scope before deterministic Python calculations. Financial loss, amount involved, amount recovered and outstanding loss remain distinct; unavailable synthetic fields are refused rather than substituted. Relative reporting dates use configurable `BUSINESS_TIMEZONE` (development default `Africa/Addis_Ababa`).
+
+The focused safe backend/API suite passed **71 tests**. Ollama and `qwen3.5:0.8b` were detected locally, but actual model evaluation did not run because only 0.62 GiB RAM was free (2.0 GiB preflight threshold). No live-model performance or accuracy claim is made. The phase remains partial; see [AI Evaluation Results](AI_EVALUATION_RESULTS.md), [Development and Testing](DEVELOPMENT_AND_TESTING.md), and [Known Limitations](KNOWN_LIMITATIONS.md).
+
 ## 1. Project overview
 
 **Documentation note:** Sections below include historical assessment text prepared before Phase C/Phase D implementation. The Phase D status section at the end is the current implementation record and supersedes earlier statements that no prototype endpoint or page exists.

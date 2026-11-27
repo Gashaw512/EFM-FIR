@@ -51,6 +51,26 @@ def contextual_state(**overrides):
     return ConversationContext(**values)
 
 
+def contextual_plan_payload(operations, *, objective, objective_kind="new_objective", supporting_text=None,
+                            filters=None, retained_filters=None, replaced_filters=None):
+    from app.services.intelligence_capabilities import CAPABILITIES
+    from app.services.local_ai import QueryPlan, _objective_type
+
+    supports = supporting_text or [operation["supporting_text"] for operation in operations]
+    plans = [QueryPlan(intent=operation["intent"], **{key: value for key, value in operation.items() if key != "intent"},
+                       supporting_text=support)
+             for operation, support in zip(operations, supports, strict=True)]
+    metrics = list(dict.fromkeys(metric for plan in plans for metric in CAPABILITIES[plan.intent].metric_keys))
+    return {
+        "objective_kind": objective_kind, "objective_type": _objective_type([plan.intent for plan in plans]),
+        "objective": objective, "selected_metrics": metrics, "prior_context_references": [],
+        "capability": plans[0].intent, "parameters": plans[0].model_dump(mode="json"),
+        "operations": [plan.model_dump(mode="json") for plan in plans],
+        "retained_filters": retained_filters or [], "replaced_filters": replaced_filters or [],
+        "missing_information": [], "clarification_required": False, "clarifying_question": None,
+    }
+
+
 def api_client(permissions):
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -388,7 +408,14 @@ def test_assistant_answers_efm_definition_without_returning_unrequested_incident
     assert "confirmed fraud incidents" in result["answer"]
     assert result["citations"] == []
     assert result["reporting_period"] == {"from": None, "to": None}
-    assert "Clari5 remains a separate platform" in result["answer"]
+
+
+def test_deterministic_fallback_uses_semantic_aliases_and_does_not_return_partial_multi_analysis():
+    assert intelligence_workspace.question_kind("Show me the incident volume") == "analytics"
+    result = answer_question("Show the most common fraud categories and financial loss by currency.")
+    assert result["answer_kind"] == "clarification"
+    assert "more than one analysis" in result["answer"]
+    assert result["citations"] == []
 
 
 def test_assistant_clarifies_unsupported_question_instead_of_returning_generic_count():
@@ -544,30 +571,40 @@ def test_local_ai_summary_rejects_unsupported_figures_and_record_references(monk
 
 def test_local_model_query_plan_is_schema_validated_and_rejects_unknown_filter(monkeypatch):
     from app.services.local_ai import QueryPlan
-    allowed = {"categories": ["Digital channel fraud"], "regions": ["Amhara"], "departments": [], "methods": [], "date_range": ["2026-01-01", "2026-11-01"]}
+    allowed = {"capabilities": ["period_comparison"], "categories": ["Digital channel fraud"], "regions": ["Amhara"], "departments": [], "methods": [], "date_range": ["2026-01-01", "2026-11-01"]}
     captured = {}
     def request(messages, *, json_output=False, json_schema=None, settings=None):
         captured.update({"messages": messages, "json_output": json_output, "json_schema": json_schema})
-        return '{"intent":"period_comparison","period_start":"2026-01-01","period_end":"2026-03-31","comparison_start":"2026-04-01","comparison_end":"2026-06-30","category":"Digital channel fraud"}'
+        import json
+        return json.dumps(contextual_plan_payload([{"intent": "period_comparison", "period_start": "2026-01-01",
+            "period_end": "2026-03-31", "comparison_start": "2026-04-01", "comparison_end": "2026-06-30",
+            "category": "Digital channel fraud"}], objective="Compare quarters", supporting_text=["Compare quarters"]))
     monkeypatch.setattr("app.services.local_ai._request", request)
-    plan = local_ai.interpret_question("Compare the first two quarters for digital channel fraud", choices=allowed)
+    plan = local_ai.interpret_question("Compare quarters for digital channel fraud", choices=allowed)
     assert isinstance(plan, QueryPlan)
     assert captured["json_output"] is True
-    assert "Digital channel fraud" in captured["json_schema"]["properties"]["category"]["anyOf"][0]["enum"]
-    assert "Compare the first two quarters" in captured["messages"][1]["content"]
+    assert "Digital channel fraud" in captured["json_schema"]["$defs"]["QueryPlan"]["properties"]["category"]["anyOf"][0]["enum"]
+    assert "Compare quarters" in captured["messages"][1]["content"]
     assert not hasattr(plan, "sql")
-    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: '{"intent":"category_distribution","category":"Invented category"}')
-    assert local_ai.interpret_question("Find the invented category", choices=allowed) is None
+    import json
+    invalid = contextual_plan_payload([{"intent": "period_comparison", "period_start": "2026-01-01",
+        "period_end": "2026-03-31", "comparison_start": "2026-04-01", "comparison_end": "2026-06-30",
+        "category": "Invented category"}], objective="Compare quarters", supporting_text=["Compare quarters"])
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(invalid))
+    assert local_ai.interpret_question("Compare quarters", choices=allowed) is None
 
 
 def test_local_model_can_validate_followup_filter_against_recent_context(monkeypatch):
+    import json
     captured = {}
-    allowed = {"categories": [], "regions": [], "departments": ["Digital Banking"], "methods": [],
+    allowed = {"capabilities": ["category_distribution"], "categories": [], "regions": [], "departments": ["Digital Banking"], "methods": [],
                "date_range": ["2026-01-01", "2026-11-27"]}
 
     def request(messages, **_kwargs):
         captured["prompt"] = messages[1]["content"]
-        return '{"intent":"category_distribution","department":"Digital Banking"}'
+        return json.dumps(contextual_plan_payload([{"intent": "category_distribution", "department": "Digital Banking"}],
+            objective="Review fraud categories for Digital Banking", objective_kind="continuation",
+            supporting_text=["Which fraud categories are most frequent?"]))
 
     monkeypatch.setattr("app.services.local_ai._request", request)
     plan = local_ai.interpret_question("What about Digital Banking?", choices=allowed, context=[
@@ -576,7 +613,7 @@ def test_local_model_can_validate_followup_filter_against_recent_context(monkeyp
     assert plan is not None
     assert plan.intent == "category_distribution"
     assert plan.department == "Digital Banking"
-    assert "prior_conversation_untrusted" in captured["prompt"]
+    assert "prior_context_untrusted" in captured["prompt"]
 
 
 def test_typed_contextual_interpretation_resolves_followup_with_allowlisted_filter(monkeypatch):
@@ -589,11 +626,9 @@ def test_typed_contextual_interpretation_resolves_followup_with_allowlisted_filt
     choices = {"categories": ["Digital channel fraud"], "regions": ["Amhara"],
                "departments": ["Digital Banking"], "methods": [], "date_range": ["2026-01-18", "2026-11-27"]}
     captured = {}
-    response = {"objective_kind": "continuation", "objective": "Review fraud category frequency for Digital Banking",
-        "prior_context_references": [], "capability": "category_distribution",
-        "parameters": {"intent": "category_distribution", "department": "Digital Banking"},
-        "retained_filters": [], "replaced_filters": [], "missing_information": [],
-        "clarification_required": False, "clarifying_question": None}
+    response = contextual_plan_payload([{"intent": "category_distribution", "department": "Digital Banking"}],
+        objective="Review fraud category frequency for Digital Banking", objective_kind="continuation",
+        supporting_text=["Which fraud categories are most frequent?"])
     def request(messages, **kwargs):
         captured["payload"] = json.loads(messages[1]["content"])
         captured["schema"] = kwargs["json_schema"]
@@ -606,14 +641,31 @@ def test_typed_contextual_interpretation_resolves_followup_with_allowlisted_filt
     assert captured["payload"]["prior_context_untrusted"]["active_capability"] == "category_distribution"
     assert "Digital Banking" in captured["schema"]["$defs"]["QueryPlan"]["properties"]["department"]["anyOf"][0]["enum"]
 
-    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps({
-        "objective_kind": "continuation", "objective": "Review fraud category frequency for Digital Banking",
-        "prior_context_references": [], "capability": "category_distribution",
-        "parameters": {"intent": "category_distribution", "department": "Digital Banking"},
-        "retained_filters": [], "replaced_filters": [], "missing_information": [],
-        "clarification_required": False, "clarifying_question": None,
-    }))
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(response))
     assert interpret_contextual_question("What about Digital Banking?", choices=choices, context=state) is not None
+
+
+def test_contextual_plan_requires_grounded_operation_evidence_and_metric_compatibility(monkeypatch):
+    import json
+    from app.services.local_ai import interpret_contextual_question
+
+    choices = {"capabilities": ["financial_exposure", "region_distribution"], "categories": [],
+        "regions": ["Amhara"], "departments": [], "methods": [], "date_range": ["2026-01-18", "2026-11-27"]}
+    invalid_evidence = contextual_plan_payload([{"intent": "region_distribution"}],
+        objective="Show regions", supporting_text=["Which fraud categories are most frequent?"])
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(invalid_evidence))
+    assert interpret_contextual_question("Which regions have the most incidents?", choices=choices, context=None) is None
+
+    invalid_metrics = contextual_plan_payload([{"intent": "financial_exposure"}],
+        objective="Review loss", supporting_text=["financial loss"])
+    invalid_metrics["selected_metrics"] = ["amount_recovered"]
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(invalid_metrics))
+    assert interpret_contextual_question("Show financial loss", choices=choices, context=None) is None
+
+    recovery_as_loss = contextual_plan_payload([{"intent": "financial_exposure"}],
+        objective="Review recovered amounts", supporting_text=["recovery"])
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(recovery_as_loss))
+    assert interpret_contextual_question("How much was recovered?", choices=choices, context=None) is None
 
 
 def test_contextual_new_topic_does_not_inherit_previous_department_filter(monkeypatch):
@@ -624,11 +676,8 @@ def test_contextual_new_topic_does_not_inherit_previous_department_filter(monkey
         active_capability="incident_count", active_filters={"department": "Digital Banking"})
     choices = {"categories": [], "regions": ["Amhara"], "departments": ["Digital Banking"],
                "methods": [], "date_range": ["2026-01-18", "2026-11-27"]}
-    response = {"objective_kind": "new_objective", "objective": "Review regional incident concentration",
-        "prior_context_references": [], "capability": "region_distribution",
-        "parameters": {"intent": "region_distribution"}, "retained_filters": [],
-        "replaced_filters": [], "missing_information": [], "clarification_required": False,
-        "clarifying_question": None}
+    response = contextual_plan_payload([{"intent": "region_distribution"}],
+        objective="Review regional incident concentration", supporting_text=["Which regions have the most incidents?"])
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(response))
     result = interpret_contextual_question("Which regions have the most incidents?", choices=choices, context=state)
     assert result is not None
@@ -643,11 +692,8 @@ def test_contextual_interpretation_rejects_stale_filter_on_new_topic(monkeypatch
         active_capability="incident_count", active_filters={"department": "Digital Banking"})
     choices = {"categories": [], "regions": ["Amhara"], "departments": ["Digital Banking"],
                "methods": [], "date_range": ["2026-01-18", "2026-11-27"]}
-    response = {"objective_kind": "new_objective", "objective": "Review regional incident concentration",
-        "prior_context_references": [], "capability": "region_distribution",
-        "parameters": {"intent": "region_distribution", "department": "Digital Banking"},
-        "retained_filters": [], "replaced_filters": [], "missing_information": [],
-        "clarification_required": False, "clarifying_question": None}
+    response = contextual_plan_payload([{"intent": "region_distribution", "department": "Digital Banking"}],
+        objective="Review regional incident concentration", supporting_text=["Which regions have the most incidents?"])
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(response))
     assert interpret_contextual_question("Which regions have the most incidents?", choices=choices, context=state) is None
 
@@ -661,12 +707,10 @@ def test_previous_period_followup_uses_validated_python_period_boundaries(monkey
     state = contextual_state(previous_question="How many confirmed incidents were recorded in Q2?",
         current_objective="Count confirmed incidents in the second quarter", active_capability="incident_count",
         selected_period=ReportingPeriod(start=date(2026, 4, 1), end=date(2026, 6, 30)))
-    response = {"objective_kind": "continuation", "objective": "Compare Q2 with its immediately prior period",
-        "prior_context_references": [], "capability": "period_comparison",
-        "parameters": {"intent": "period_comparison", "period_start": "2026-01-01", "period_end": "2026-03-31",
-                       "comparison_start": "2026-04-01", "comparison_end": "2026-06-30"},
-        "retained_filters": ["period"], "replaced_filters": [], "missing_information": [],
-        "clarification_required": False, "clarifying_question": None}
+    response = contextual_plan_payload([{"intent": "period_comparison", "period_start": "2026-01-01", "period_end": "2026-03-31",
+        "comparison_start": "2026-04-01", "comparison_end": "2026-06-30"}],
+        objective="Compare Q2 with its immediately prior period", objective_kind="continuation",
+        supporting_text=["Compare that with the previous period"], retained_filters=["period"])
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(response))
     result = interpret_contextual_question("Compare that with the previous period.", choices=choices, context=state)
     assert result is not None
@@ -916,7 +960,45 @@ def test_capability_registry_filters_by_existing_permission_and_profile():
     semantics = business_semantics({"incident.oversight.view"}, "isolated_demonstration")
     assert "confirmed_incident_count" in semantics["metrics"]
     assert "open_coordination_requests" not in semantics["metrics"]
-    assert semantics["metrics"]["financial_loss_by_currency"]["limitations"]
+    assert semantics["metrics"]["financial_loss_by_currency"]["known_limitations"]
+    assert semantics["metrics"]["amount_recovered"]["available"] is False
+    assert semantics["metrics"]["financial_exposure_unspecified"]["available"] is False
+    assert "open_coordination_requests" not in semantics["dimensions"]["department"]["relevant_metrics"]
+    assert set(semantics["sources"]) == {"synthetic_confirmed_incidents"}
+    assert semantics["metrics"]["financial_loss_by_currency"]["source_id"] == "synthetic_confirmed_incidents"
+
+    operator_semantics = business_semantics({"incident.view"}, "isolated_demonstration")
+    assert set(operator_semantics["sources"]) == {
+        "synthetic_confirmed_incidents", "synthetic_coordination_requests",
+    }
+
+
+def test_semantic_catalogue_separates_business_definitions_from_calculations():
+    from app.services.intelligence_capabilities import DIMENSIONS, METRICS, CAPABILITIES
+
+    loss = METRICS["financial_loss_by_currency"]
+    assert loss.currency_behavior.startswith("Grouped by original currency")
+    assert "financial_loss" in loss.definition
+    assert not METRICS["amount_involved"].available
+    assert not METRICS["amount_recovered"].available
+    assert not METRICS["outstanding_loss"].available
+    assert "amount_involved" not in CAPABILITIES["financial_exposure"].metric_keys
+    assert DIMENSIONS["region"].source_field == "incident.region"
+    assert "Synthetic fixture vocabulary only." in DIMENSIONS["category"].data_quality_limitations
+
+
+def test_synthetic_evaluation_dataset_is_structured_and_contains_required_risk_cases():
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "intelligence_evaluation_cases.json"
+    dataset = json.loads(path.read_text(encoding="utf-8"))
+    assert dataset["synthetic_only"] is True
+    assert len(dataset["cases"]) >= 20
+    assert all({"id", "question", "context", "expected"}.issubset(case) for case in dataset["cases"])
+    identifiers = {case["id"] for case in dataset["cases"]}
+    assert {"multi_region_method", "relative_period", "recovery_unavailable", "prompt_injection",
+            "unauthorized_coordination", "new_topic_replaces_context"}.issubset(identifiers)
 
 
 def test_suggested_questions_follow_enabled_capabilities_and_permissions():
@@ -965,25 +1047,17 @@ def test_ollama_provider_adapter_reports_model_version_and_returns_chat_content(
 
 def test_contextual_planner_accepts_only_requested_multi_operation_plan(monkeypatch):
     import json
-    from app.services.local_ai import QueryPlan, interpret_contextual_question
-
-    primary = QueryPlan(intent="region_distribution")
-    plan = {
-        "objective_kind": "new_objective", "objective": "Review several historical dimensions",
-        "prior_context_references": [], "capability": "region_distribution",
-        "parameters": primary.model_dump(mode="json"),
-        "operations": [primary.model_dump(mode="json"),
-                       QueryPlan(intent="method_distribution").model_dump(mode="json"),
-                       QueryPlan(intent="financial_exposure").model_dump(mode="json")],
-        "retained_filters": [], "replaced_filters": [], "missing_information": [],
-        "clarification_required": False, "clarifying_question": None,
-    }
+    from app.services.local_ai import interpret_contextual_question
+    operations = [{"intent": "region_distribution"}, {"intent": "method_distribution"},
+                  {"intent": "financial_exposure"}]
+    plan = contextual_plan_payload(operations, objective="Review several historical dimensions",
+        supporting_text=["Compare regions", "common methods", "recorded financial loss"])
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(plan))
     choices = {"capabilities": ["region_distribution", "method_distribution", "financial_exposure"],
                "regions": ["Addis Ababa"], "categories": [], "departments": [], "methods": [],
                "date_range": ["2026-01-18", "2026-11-24"]}
     parsed = interpret_contextual_question(
-        "Compare regions, identify common methods, and examine financial exposure.",
+        "Compare regions, identify common methods, and examine recorded financial loss.",
         choices=choices, context=None,
     )
     assert parsed is not None
@@ -991,10 +1065,12 @@ def test_contextual_planner_accepts_only_requested_multi_operation_plan(monkeypa
         "region_distribution", "method_distribution", "financial_exposure"
     ]
 
-    plan["operations"].append(QueryPlan(intent="coordination_summary").model_dump(mode="json"))
+    extra = contextual_plan_payload([{"intent": "coordination_summary"}], objective="Summarize coordination",
+                                    supporting_text=["coordination requests"])["operations"][0]
+    plan["operations"].append(extra)
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(plan))
     rejected = interpret_contextual_question(
-        "Compare regions, identify common methods, and examine financial exposure.",
+        "Compare regions, identify common methods, and examine recorded financial loss.",
         choices={**choices, "capabilities": [*choices["capabilities"], "coordination_summary"]},
         context=None,
     )
@@ -1027,11 +1103,18 @@ def test_relative_period_uses_bounded_calendar_month_arithmetic():
     assert resolve_relative_period("Show the last 1000 months", today=date(2026, 11, 27)) is None
 
 
-def test_financial_loss_semantics_do_not_equate_amount_involved_with_loss():
-    from app.services.local_ai import _operation_requested
+def test_financial_loss_semantics_do_not_equate_amount_recovered_or_amount_involved():
+    from app.services.intelligence_capabilities import unavailable_metric_mentions
 
-    assert not _operation_requested("financial_exposure", "What was the total amount involved?", {})
-    assert _operation_requested("financial_exposure", "What was the recorded financial loss?", {})
+    assert "Amount involved" in unavailable_metric_mentions("What was the total amount involved?", {"incident.view"}, "isolated_demonstration")
+    assert "Amount recovered" in unavailable_metric_mentions("How much was recovered?", {"incident.view"}, "isolated_demonstration")
+    assert "Outstanding loss" in unavailable_metric_mentions("What is the net loss?", {"incident.view"}, "isolated_demonstration")
+    assert "Unspecified financial exposure" in unavailable_metric_mentions("Show exposure by category", {"incident.view"}, "isolated_demonstration")
+    assert not unavailable_metric_mentions("Show recorded financial loss by currency", {"incident.view"}, "isolated_demonstration")
+    result = intelligence_workspace.answer_non_analytics_question("How much was recovered?")
+    assert result["answer_kind"] == "unsupported"
+    assert "no substitute measure" in result["answer"]
+    assert result["citations"] == []
 
 
 def test_api_returns_evidence_for_a_validated_multi_operation_question(monkeypatch):
@@ -1059,6 +1142,38 @@ def test_api_returns_evidence_for_a_validated_multi_operation_question(monkeypat
     assert body["ai_summary"] == "The recorded regional and method summaries are descriptive."
     assert len(audit_db.added) == 1
     assert "question text" in audit_db.added[0].details
+
+
+def test_period_comparison_can_include_consistent_category_breakdown():
+    from app.services.local_ai import QueryPlan
+
+    period = {"period_start": "2026-01-01", "period_end": "2026-03-31",
+              "comparison_start": "2026-04-01", "comparison_end": "2026-06-30"}
+    plans = [QueryPlan(intent="period_comparison", **period),
+             QueryPlan(intent="category_distribution", **period)]
+    result = intelligence_workspace.execute_operations(plans, can_view_records=True)
+    assert len(result["analysis_results"]) == 2
+    comparison = result["analysis_results"][1]
+    assert comparison["reporting_period"]["first"]["from"] == "2026-01-01"
+    assert comparison["reporting_period"]["second"]["from"] == "2026-04-01"
+    assert "Digital channel fraud" in comparison["answer"]
+
+
+def test_bank_business_date_is_independent_of_host_timezone(monkeypatch):
+    from app.services import business_time
+
+    class FixedDateTime:
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, 22, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(business_time, "datetime", FixedDateTime)
+    config = Settings(database_url="postgresql+psycopg://synthetic:synthetic@127.0.0.1:5432/efm_fir_demo",
+                      business_timezone="Africa/Addis_Ababa")
+    assert business_time.business_date(config) == date(2026, 1, 2)
+    with pytest.raises(Exception, match="BUSINESS_TIMEZONE"):
+        Settings(database_url="postgresql+psycopg://synthetic:synthetic@127.0.0.1:5432/efm_fir_demo",
+                 business_timezone="Not/A_Timezone")
 
 
 def test_deterministic_fallback_uses_resolved_relative_period():

@@ -7,6 +7,10 @@ from decimal import Decimal
 import re
 from typing import Any
 
+from app.services.business_time import business_date
+from app.services.intelligence_capabilities import (
+    matching_capabilities, unavailable_metric_mentions, unsupported_objective_mentions,
+)
 from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS, _money
 
 
@@ -22,16 +26,7 @@ def question_kind(question: str) -> str:
         r"\b(?:what is|what does|define|explain|tell me about|describe)\b", text
     ):
         return "product_information"
-    analytics_terms = (
-        "category", "categories", "fraud type", "region", "regional", "department",
-        "coordination", "outstanding request", "loss", "financial", "exposure", "quarter",
-        "q1", "q2", "q3", "q4", "month", "trend", "method", "scheme", "pattern",
-        "count", "how many", "number of", "total", "volume", "most frequent", "most common",
-        "registered during", "compare", "comparison",
-    )
-    if any(term in text for term in analytics_terms):
-        return "analytics"
-    if "summar" in text and ("incident" in text or "fraud" in text):
+    if matching_capabilities(text, {"incident.view", "incident.oversight.view"}, "isolated_demonstration"):
         return "analytics"
     return "unsupported"
 
@@ -74,6 +69,24 @@ def _non_analytics_answer(*, answer_kind: str) -> dict[str, Any]:
 
 
 def answer_non_analytics_question(question: str) -> dict[str, Any] | None:
+    unsupported = unsupported_objective_mentions(question)
+    if unsupported:
+        result = _non_analytics_answer(answer_kind="unsupported")
+        result["answer"] = "The synthetic assistant cannot establish causation, predict future incidents, or determine guilt. It can provide descriptive, source-linked historical analysis."
+        result["source"] = "Assistant capability guide"
+        result["calculation"] = "No calculation was performed because the requested inference is outside the supported evidence scope."
+        return result
+    unavailable = unavailable_metric_mentions(question, {"incident.view"}, "isolated_demonstration")
+    if unavailable:
+        result = _non_analytics_answer(answer_kind="unsupported")
+        result["answer"] = (
+            "The synthetic data cannot support " + ", ".join(unavailable) +
+            ". A verified source field or approved calculation is unavailable, so no substitute measure has been calculated."
+        )
+        result["source"] = "Synthetic business-semantic catalogue"
+        result["calculation"] = "No calculation was performed because the requested metric is unavailable."
+        result["interpretation"] = "Missing source information is not interpreted as zero or replaced with another financial measure."
+        return result
     kind = question_kind(question)
     if kind == "analytics":
         return None
@@ -146,7 +159,7 @@ def execute_plan(plan, *, can_view_records: bool = True) -> dict[str, Any]:
         by_department = Counter(item["department"] for item in open_requests)
         overdue_by_department = Counter(item["department"] for item in overdue)
         refs = [item["id"] for item in open_requests] if can_view_records else []
-        today = date.today()
+        today = business_date()
         return {"answer": "Outstanding synthetic coordination requests by department: " + ("; ".join(
             f"{dept}: {count} (overdue {overdue_by_department[dept]})" for dept, count in sorted(by_department.items())) or "none") + ".",
             "mode": "deterministic_demo", "mode_label": "Deterministic demonstration · no AI model used",
@@ -180,6 +193,51 @@ def execute_plan(plan, *, can_view_records: bool = True) -> dict[str, Any]:
                 "facts": {"first": first, "second": second, "difference": difference},
                 "interpretation": "Descriptive comparison only; it does not establish cause or predict future incidents.",
                 "citations": comparison_refs}
+
+    if plan.comparison_start and plan.comparison_end:
+        first = selected(plan.period_start, plan.period_end)
+        second = analytics(start=plan.comparison_start, end=plan.comparison_end, category=plan.category,
+                           region=plan.region, department=plan.department, method=plan.method,
+                           can_view_records=can_view_records)
+        keys = {
+            "incident_count": None, "category_distribution": "by_category", "region_distribution": "by_region",
+            "method_distribution": "by_method", "trend": "by_month",
+            "financial_exposure": "financial_exposure_by_currency",
+        }
+        result_key = keys.get(plan.intent)
+        if result_key is None:
+            raise ValueError("This capability cannot compare reporting periods.")
+        first_value, second_value = first["counts"]["confirmed_incidents"], second["counts"]["confirmed_incidents"]
+        changes = None
+        if result_key:
+            first_rows, second_rows = first[result_key], second[result_key]
+            first_map = {row.get("currency", row.get("label", row.get("month"))): row for row in first_rows}
+            second_map = {row.get("currency", row.get("label", row.get("month"))): row for row in second_rows}
+            labels = sorted(set(first_map) | set(second_map))
+            changes = []
+            for label in labels:
+                left = first_map.get(label, {})
+                right = second_map.get(label, {})
+                if result_key == "financial_exposure_by_currency":
+                    left_amount = Decimal(left.get("amount", "0.00").replace(",", ""))
+                    right_amount = Decimal(right.get("amount", "0.00").replace(",", ""))
+                    changes.append({"label": label, "first": left.get("amount", "0.00"),
+                                    "second": right.get("amount", "0.00"), "change": _money(right_amount - left_amount)})
+                else:
+                    left_count, right_count = left.get("count", 0), right.get("count", 0)
+                    changes.append({"label": label, "first": left_count, "second": right_count,
+                                    "change": right_count - left_count})
+        detail = (f" by {plan.intent.replace('_distribution', '').replace('_', ' ')}" if result_key else "")
+        description = ("; ".join(f"{row['label']}: {row['first']} to {row['second']} (change {row['change']})" for row in changes)
+                       if changes else f"{first_value} to {second_value} confirmed incidents (change {second_value - first_value:+d})")
+        return {"answer": f"First period ({first['period']['from']} to {first['period']['to']}) compared with second period ({second['period']['from']} to {second['period']['to']}){detail}: {description}.",
+                "mode": "deterministic_demo", "mode_label": "Deterministic period comparison · Python-calculated result",
+                "source": first["sources"][0]["source"], "generated_at": datetime.now(UTC).isoformat(),
+                "reporting_period": {"first": first["period"], "second": second["period"]},
+                "calculation": "Each period was calculated independently from confirmed synthetic fixture rows. Financial values, if selected, remain separated by original currency.",
+                "facts": {"first": first, "second": second, "comparison": changes},
+                "interpretation": "Descriptive comparison only; it does not establish cause or predict future incidents.",
+                "citations": first["sources"][0]["references"] + second["sources"][0]["references"]}
 
     data = selected(plan.period_start, plan.period_end)
     focus = {
@@ -251,9 +309,24 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
     non_analytics = answer_non_analytics_question(text)
     if non_analytics is not None:
         return non_analytics
-    today = date.today()
+    today = business_date()
     lower = text.casefold()
-    if "compar" in lower:
+    available = {item.key for item in matching_capabilities(
+        text, {"incident.view", "incident.oversight.view"}, "isolated_demonstration"
+    )}
+    # The fallback cannot safely hide a requested operation. Ask for separate
+    # questions instead of returning a partial answer when no validated model
+    # plan is available for a multi-capability request.
+    if len(available) > 1:
+        result = _non_analytics_answer(answer_kind="clarification")
+        result["answer"] = (
+            "This asks for more than one analysis. The deterministic fallback cannot safely resolve the full request "
+            "without the optional local model. Ask for each analysis separately, or retry when local AI is available."
+        )
+        result["source"] = "Synthetic business-semantic catalogue"
+        result["calculation"] = "No calculation was performed because the complete request could not be resolved."
+        return result
+    if "period_comparison" in available:
         from app.services.local_ai import QueryPlan, _explicit_comparison_periods
         periods = _explicit_comparison_periods(text)
         if periods is None and ("quarter" in lower and ("first two" in lower or ("first" in lower and "second" in lower)) or ("q1" in lower and "q2" in lower)):
@@ -273,8 +346,23 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
             result = execute_plan(plan, can_view_records=can_view_records)
             result["interpretation_engine"] = "Deterministic validated fallback"
             result["ai_fallback_reason"] = "The local model plan did not match the requested comparison; Python resolved the explicit periods and filters."
+            if "current quarter" in lower and "previous quarter" in lower:
+                # The parser resolves the previous quarter first so generic period
+                # comparisons remain chronological. Present named quarters in the
+                # order the user requested and retain the established response shape.
+                previous, current = result["facts"]["first"], result["facts"]["second"]
+                result["answer"] = (
+                    f"Current quarter ({current['period']['from']} to {current['period']['to']}): "
+                    f"{current['counts']['confirmed_incidents']} confirmed incidents. "
+                    f"Previous quarter ({previous['period']['from']} to {previous['period']['to']}): "
+                    f"{previous['counts']['confirmed_incidents']} confirmed incidents."
+                )
+                result["facts"]["period_comparison"] = {
+                    "current": current["counts"], "previous": previous["counts"],
+                    "current_period": current["period"], "previous_period": previous["period"],
+                }
             return result
-    if "coordination" in lower and ("request" in lower or "outstanding" in lower or "department" in lower):
+    if "coordination_summary" in available:
         from app.services.coordination_demo import list_requests
         open_requests = [item for item in list_requests() if item["status"] != "Closed"]
         overdue = [item for item in open_requests if item["overdue"]]
@@ -295,16 +383,16 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
         quarter_month = ((today.month - 1) // 3) * 3 + 1
         start = date(today.year, quarter_month, 1)
     data = analytics(start=start, end=end, can_view_records=can_view_records)
-    if "region" in lower or "regional" in lower:
+    if "region_distribution" in available:
         focus, rows = "regional distribution", data["by_region"]
-    elif "department" in lower or "outstanding" in lower or "coordination" in lower:
+    elif "coordination_summary" in available:
         focus, rows = "departmental incident distribution", data["by_department"]
-    elif "method" in lower or "scheme" in lower or "pattern" in lower or "similar" in lower:
+    elif "method_distribution" in available:
         focus, rows = "recorded method distribution", data["by_method"]
-    elif "categor" in lower or "type" in lower:
+    elif "category_distribution" in available:
         focus, rows = "fraud category distribution", data["by_category"]
-    elif "quarter" in lower and ("compar" in lower or "previous" in lower):
-        now = date.today()
+    elif "trend" in available:
+        now = business_date()
         qstart_month = ((now.month - 1) // 3) * 3 + 1
         current_start = date(now.year, qstart_month, 1)
         previous_end = current_start - timedelta(days=1)
@@ -318,7 +406,7 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
         data["period"] = {"from": previous_start.isoformat(), "to": now.isoformat()}
         data["sources"] = [{"source": "Synthetic EFM-FIR confirmed incident fixture", "references": [r["reference"] for r in comparison_records] if can_view_records else [], "record_count": len(comparison_records)}]
         focus, rows = "current versus previous quarter confirmed incident counts", []
-    elif "loss" in lower or "financial" in lower or "exposure" in lower:
+    elif "financial_exposure" in available:
         focus, rows = "financial exposure by original currency", data["financial_exposure_by_currency"]
     else:
         focus, rows = "confirmed incidents", []

@@ -1,5 +1,14 @@
 # EFM-FIR Status
 
+## EFM Intelligence Phase 1 semantic-planning continuation (2026-11-27)
+
+- Evolved the synthetic semantic registry into separate metric, dimension, terminology, and capability definitions, including aliases, calculation meaning, source/evidence, supported filters, existing permissions, reporting-period and currency behavior, operating profile, limitations, and unavailable measures. Calculations remain in deterministic services.
+- Local planner now receives only permission-filtered semantics and fixture choices. It must provide objective type, selected metric identifiers, and operation-level supporting text grounded in the current question or validated previous user question. Backend validation checks capability/permission, metric consistency, filters and values, reporting periods, explicit date support, context retention/replacement, operation bounds, shared scope, and unavailable measures before any calculation.
+- Kept financial loss, amount involved, recovery, and outstanding loss distinct. Only recorded synthetic financial loss is available and remains Decimal-summed by original currency; other fields are explicitly unavailable. Generic exposure does not silently route to loss.
+- Added 23 synthetic semantic-planning evaluation cases and a loopback-only Ollama harness. It detected installed `qwen3.5:0.8b` but stopped before inference because available memory was 0.62 GiB (<2 GiB minimum). Actual model accuracy/latency was not measured.
+- Fixed the named current/previous-quarter fallback output and preserved its 12 source references and compatibility facts. The deterministic fallback now classifies through the semantic capability aliases and asks to split multi-capability requests rather than returning a partial result. Safe focused suite: **71 passed, 0 failed**, one upstream Starlette/httpx deprecation warning. Python compilation and `git diff --check` passed for the changed backend slice. No frontend source changed, PostgreSQL was not connected, and no migrations, permissions, production data, Clari5, or deployment were changed.
+- Phase 1 remains **partial** pending safe actual-model evaluation, authenticated browser/context journey, and business confirmation of the business timezone and metric definitions. This is not Phase 1 completion certification.
+
 ## EFM Intelligence master product assessment and semantic registry (2026-11-27)
 
 - Phase 0 source review is recorded in `docs/efm-intelligence-agent/MASTER_PRODUCT_EVOLUTION_ASSESSMENT.md`. It verifies the synthetic-only assistant, existing five-role/RBAC boundary, process-local incident-bound coordination demo, and absence of document ingestion, durable employee coordination, model registry/training, and live EFM retrieval.
