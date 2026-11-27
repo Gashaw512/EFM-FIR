@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+import re
 from typing import Any
 
 from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS, _money
@@ -12,6 +13,71 @@ from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS, _money
 def _group(rows: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
     counts = Counter(row[key] for row in rows)
     return [{"label": label, "count": count} for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+
+def question_kind(question: str) -> str:
+    """Keep the assistant inside its supported demo scope instead of guessing."""
+    text = " ".join(question.split()).casefold()
+    if re.search(r"\b(?:efm(?:-fir)?|enterprise fraud management)\b", text) and re.search(
+        r"\b(?:what is|what does|define|explain|tell me about|describe)\b", text
+    ):
+        return "product_information"
+    analytics_terms = (
+        "category", "categories", "fraud type", "region", "regional", "department",
+        "coordination", "outstanding request", "loss", "financial", "exposure", "quarter",
+        "q1", "q2", "q3", "q4", "month", "trend", "method", "scheme", "pattern",
+        "count", "how many", "number of", "total", "most frequent", "most common",
+        "registered during", "compare", "comparison",
+    )
+    if any(term in text for term in analytics_terms):
+        return "analytics"
+    if "summar" in text and ("incident" in text or "fraud" in text):
+        return "analytics"
+    return "unsupported"
+
+
+def _non_analytics_answer(*, answer_kind: str) -> dict[str, Any]:
+    if answer_kind == "product_information":
+        answer = (
+            "EFM means Enterprise Fraud Management. EFM-FIR is Wegagen Bank’s internal registry "
+            "for confirmed fraud incidents and related historical intelligence. In this demonstration, "
+            "it also shows synthetic analytics and departmental coordination examples. It does not "
+            "replace transaction monitoring or block transactions; Clari5 remains a separate platform."
+        )
+        source = "EFM-FIR demonstration product description"
+        calculation = "No incident calculation was requested; this answer uses the application’s fixed product description."
+        interpretation = "This describes the application, not live bank operations or records."
+        label = "EFM-FIR overview · product information"
+    else:
+        answer = (
+            "I couldn’t match that to the assistant’s supported synthetic incident or coordination questions. "
+            "Try asking about incident counts, fraud categories, regions, methods, financial exposure, "
+            "reporting periods, or outstanding coordination requests."
+        )
+        source = "Assistant capability guide"
+        calculation = "No incident calculation was performed because the question was outside the supported analytics scope."
+        interpretation = "No incident facts or figures are being asserted."
+        label = "Clarification needed · no incident analysis performed"
+    return {
+        "answer": answer,
+        "answer_kind": answer_kind,
+        "mode": "deterministic_demo",
+        "mode_label": label,
+        "source": source,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "reporting_period": {"from": None, "to": None},
+        "calculation": calculation,
+        "facts": {},
+        "interpretation": interpretation,
+        "citations": [],
+    }
+
+
+def answer_non_analytics_question(question: str) -> dict[str, Any] | None:
+    kind = question_kind(question)
+    if kind == "analytics":
+        return None
+    return _non_analytics_answer(answer_kind=kind)
 
 
 def analytics(*, start: date | None = None, end: date | None = None, category: str | None = None,
@@ -116,6 +182,9 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
     text = " ".join(question.split())
     if not text or len(text) > 500:
         raise ValueError("Enter a question of 1 to 500 characters.")
+    non_analytics = answer_non_analytics_question(text)
+    if non_analytics is not None:
+        return non_analytics
     today = date.today()
     lower = text.casefold()
     if "compar" in lower:

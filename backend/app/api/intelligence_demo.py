@@ -50,9 +50,16 @@ class CoordinationAction(BaseModel):
 def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
     try:
+        if not request.question.strip():
+            raise ValueError("Enter a question of 1 to 500 characters.")
         can_view_records = INCIDENT_VIEW in ctx.permissions
-        ai_state = local_ai.status()
-        if ai_state["available"]:
+        result = intelligence_workspace.answer_non_analytics_question(request.question)
+        ai_state = local_ai.status() if result is None else None
+        if result is not None:
+            # Product explanations and unsupported questions should not be sent
+            # through the analytics planner or mislabeled as model answers.
+            pass
+        elif ai_state and ai_state["available"]:
             from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
             plan = local_ai.interpret_question(request.question, choices={
                 "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(), max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
@@ -90,7 +97,8 @@ def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_a
         else:
             result = intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
             result["interpretation_engine"] = "Deterministic fallback"
-            result["ai_fallback_reason"] = ai_state["message"]
+            result["ai_fallback_reason"] = ai_state["message"] if ai_state else "Local AI was not used for this question."
+        result.setdefault("answer_kind", "analytics")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     record_audit(db, user_id=ctx.user.id, action="SYNTHETIC_INTELLIGENCE_QUERY", record_type="intelligence_demo",

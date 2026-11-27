@@ -178,6 +178,35 @@ def test_authorized_api_query_and_upload_write_only_minimal_audit_events():
     assert "synthetic.csv" not in str(upload.json())
 
 
+def test_product_question_bypasses_analytics_model_and_is_not_labeled_ai(monkeypatch):
+    def unexpected_model_call(*_args, **_kwargs):
+        raise AssertionError("A product-definition question must not invoke the analytics model.")
+
+    monkeypatch.setattr("app.services.local_ai.status", unexpected_model_call)
+    monkeypatch.setattr("app.services.local_ai.interpret_question", unexpected_model_call)
+    monkeypatch.setattr("app.services.local_ai.summarize", unexpected_model_call)
+    client, _audit_db = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "What is EFM and tell me about it please"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer_kind"] == "product_information"
+    assert "Enterprise Fraud Management" in body["answer"]
+    assert "ai_summary" not in body
+    assert body["citations"] == []
+
+
+def test_unsupported_question_returns_clarification_not_fixture_count(monkeypatch):
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": False, "message": "Ollama missing"})
+    client, _audit_db = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "What is the weather today?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer_kind"] == "unsupported"
+    assert "Try asking about incident counts" in body["answer"]
+    assert "22 confirmed incidents" not in body["answer"]
+    assert body["citations"] == []
+
+
 def test_api_rejects_invalid_csv_xlsx_oversized_and_whitespace_question():
     client, _audit_db = api_client({"incident.view", "report.view"})
     assert client.post("/api/intelligence-demo/query", json={"question": "   "}).status_code == 422
@@ -219,6 +248,24 @@ def test_natural_language_coordination_question_uses_request_state_not_incident_
     assert "outstanding synthetic coordination requests" in result["answer"].casefold()
     assert result["facts"]["outstanding_requests"] > 0
     assert result["source"] == "Synthetic departmental coordination fixture"
+
+
+def test_assistant_answers_efm_definition_without_returning_unrequested_incident_statistics():
+    result = answer_question("What is EFM and tell me about it please")
+    assert result["answer_kind"] == "product_information"
+    assert "Enterprise Fraud Management" in result["answer"]
+    assert "confirmed fraud incidents" in result["answer"]
+    assert result["citations"] == []
+    assert result["reporting_period"] == {"from": None, "to": None}
+    assert "Clari5 remains a separate platform" in result["answer"]
+
+
+def test_assistant_clarifies_unsupported_question_instead_of_returning_generic_count():
+    result = answer_question("What is the weather today?")
+    assert result["answer_kind"] == "unsupported"
+    assert "couldn’t match" in result["answer"]
+    assert "confirmed incidents in the reporting period" not in result["answer"]
+    assert result["citations"] == []
 
 
 def test_coordination_lifecycle_is_separate_from_incident_status_and_rejects_real_refs():
