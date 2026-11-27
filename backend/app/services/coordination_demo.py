@@ -6,8 +6,12 @@ from copy import deepcopy
 from threading import RLock
 from uuid import uuid4
 
+from app.services.intelligence_demo_config import get_demo_config
+
 LOCK = RLock()
-DEPARTMENTS = ["Operations", "Digital Banking", "Card Services", "Finance", "Branch Operations"]
+DEPARTMENTS = list(get_demo_config()["departments"])
+PRIORITIES = set(get_demo_config()["priorities"])
+STATUSES = {item.casefold().replace(" ", "_"): item for item in get_demo_config()["coordination_statuses"]}
 _requests: list[dict] = []
 
 
@@ -16,8 +20,8 @@ def reset() -> list[dict]:
     with LOCK:
         _requests.clear()
         _requests.extend([
-            {"id": "SYN-REQ-001", "incident_reference": "SYN-EFM-017", "department": "Digital Banking", "subject": "Review account access sequence", "description": "Synthetic request to review the recorded access sequence and provide a control observation.", "due_date": (today - timedelta(days=2)).isoformat(), "priority": "High", "status": "In Progress", "response": None, "created_by": "synthetic-fixture", "history": [{"at": datetime.now(UTC).isoformat(), "event": "Seeded demonstration request"}]},
-            {"id": "SYN-REQ-002", "incident_reference": "SYN-EFM-019", "department": "Card Services", "subject": "Confirm card channel controls", "description": "Synthetic request for a summary of relevant card channel controls.", "due_date": (today + timedelta(days=5)).isoformat(), "priority": "Normal", "status": "Submitted", "response": None, "created_by": "synthetic-fixture", "history": [{"at": datetime.now(UTC).isoformat(), "event": "Seeded demonstration request"}]},
+            {"id": "SYN-REQ-001", "incident_reference": "SYN-EFM-017", "department": "Digital Banking", "subject": "Review account access sequence", "description": "Synthetic request to review the recorded access sequence and provide a control observation.", "due_date": (today - timedelta(days=2)).isoformat(), "priority": "High", "status": STATUSES["in_progress"], "response": None, "created_by": "synthetic-fixture", "history": [{"at": datetime.now(UTC).isoformat(), "event": "Seeded demonstration request"}]},
+            {"id": "SYN-REQ-002", "incident_reference": "SYN-EFM-019", "department": "Card Services", "subject": "Confirm card channel controls", "description": "Synthetic request for a summary of relevant card channel controls.", "due_date": (today + timedelta(days=5)).isoformat(), "priority": "Normal", "status": STATUSES["submitted"], "response": None, "created_by": "synthetic-fixture", "history": [{"at": datetime.now(UTC).isoformat(), "event": "Seeded demonstration request"}]},
         ])
         return list(_requests)
 
@@ -27,7 +31,7 @@ def list_requests() -> list[dict]:
         if not _requests:
             reset()
         today = date.today()
-        return [public_request({**item, "overdue": item["status"] not in {"Closed"} and date.fromisoformat(item["due_date"]) < today}) for item in _requests]
+        return [public_request({**item, "overdue": item["status"] != STATUSES["closed"] and date.fromisoformat(item["due_date"]) < today}) for item in _requests]
 
 
 def public_request(item: dict) -> dict:
@@ -49,13 +53,13 @@ def _get(request_id: str) -> dict:
 def create(*, incident_reference: str, department: str, subject: str, description: str, due_date: date, priority: str, created_by: str) -> dict:
     if incident_reference not in {f"SYN-EFM-{index:03d}" for index in range(1, 23)}:
         raise ValueError("Select an incident from the synthetic demonstration fixture.")
-    if department not in DEPARTMENTS or priority not in {"Normal", "High", "Urgent"}:
+    if department not in DEPARTMENTS or priority not in PRIORITIES:
         raise ValueError("Choose an available demonstration department and priority.")
     if not subject.strip() or not description.strip():
         raise ValueError("Enter a subject and request description.")
     item = {"id": f"SYN-REQ-{uuid4().hex[:8].upper()}", "incident_reference": incident_reference, "department": department,
             "subject": subject.strip(), "description": description.strip(), "due_date": due_date.isoformat(), "priority": priority,
-            "status": "Draft", "response": None, "created_by": created_by, "history": []}
+            "status": STATUSES["draft"], "response": None, "created_by": created_by, "history": []}
     with LOCK:
         _requests.append(item)
     return item
@@ -68,16 +72,16 @@ def transition(request_id: str, action: str, *, actor_id: str, response: str | N
         if action in {"review", "clarify", "close"} and item.get("created_by") == actor_id:
             raise PermissionError("A request creator cannot review, return for clarification, or close their own request.")
         allowed = {
-            "submit": ({"Draft", "Reopened"}, "Submitted"),
-            "start": ({"Submitted"}, "In Progress"),
-            "respond": ({"In Progress", "Clarification Requested"}, "Response Submitted"),
-            "review": ({"Response Submitted"}, "Reviewed"),
-            "clarify": ({"Response Submitted"}, "Clarification Requested"),
-            "close": ({"Reviewed"}, "Closed"),
-            "reopen": ({"Closed", "Reviewed"}, "Reopened"),
+            "submit": ({STATUSES["draft"], STATUSES["reopened"]}, STATUSES["submitted"]),
+            "start": ({STATUSES["submitted"]}, STATUSES["in_progress"]),
+            "respond": ({STATUSES["in_progress"], STATUSES["clarification_requested"]}, STATUSES["response_submitted"]),
+            "review": ({STATUSES["response_submitted"]}, STATUSES["reviewed"]),
+            "clarify": ({STATUSES["response_submitted"]}, STATUSES["clarification_requested"]),
+            "close": ({STATUSES["reviewed"]}, STATUSES["closed"]),
+            "reopen": ({STATUSES["closed"], STATUSES["reviewed"]}, STATUSES["reopened"]),
         }
         if action == "reassign":
-            if item["status"] == "Closed":
+            if item["status"] == STATUSES["closed"]:
                 raise ValueError("A closed request must be reopened before reassignment.")
             if department not in DEPARTMENTS:
                 raise ValueError("Choose an available demonstration department.")

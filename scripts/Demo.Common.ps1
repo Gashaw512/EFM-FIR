@@ -1,0 +1,76 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$script:RepoRoot = Split-Path -Parent $PSScriptRoot
+$script:DemoEnvPath = Join-Path $script:RepoRoot '.env.demo'
+$script:DemoStatePath = Join-Path $script:RepoRoot '.demo-state'
+$script:DemoModel = 'qwen3.5:4b'
+
+function Import-DemoEnvironment {
+    if (-not (Test-Path -LiteralPath $script:DemoEnvPath)) {
+        throw "Demo configuration is missing: $script:DemoEnvPath. Run .\setup-demo.ps1 first."
+    }
+    foreach ($line in Get-Content -LiteralPath $script:DemoEnvPath) {
+        if ($line -match '^\s*#' -or $line -notmatch '=') { continue }
+        $parts = $line -split '=', 2
+        $name = $parts[0].Trim()
+        $value = $parts[1]
+        if ($name -notmatch '^[A-Z][A-Z0-9_]*$') { throw "Invalid setting name in .env.demo: $name" }
+        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+    }
+    if ($env:EFM_DEMO_MODE -ne 'true') { throw 'EFM_DEMO_MODE must be true for the local demo scripts.' }
+    $backendPython = Join-Path $script:RepoRoot 'backend\.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $backendPython)) { throw "Backend virtual environment is missing: $backendPython. Run .\setup-demo.ps1." }
+    $env:EFM_DEMO_PYTHON = $backendPython
+    $guard = @'
+from app.core.config import get_settings, validate_demo_database_scope
+s=get_settings(); validate_demo_database_scope(s)
+print('Demo database guard passed for loopback database efm_fir_demo')
+'@
+    Push-Location (Join-Path $script:RepoRoot 'backend')
+    try {
+        $guard | & $backendPython - 2>&1 | Out-String | ForEach-Object { Write-Host $_.TrimEnd() }
+        if ($LASTEXITCODE -ne 0) { throw 'The configured database is not the isolated local efm_fir_demo database.' }
+    } finally { Pop-Location }
+}
+
+function Get-OllamaDiagnostics {
+    $result = [ordered]@{ Installed = $false; Api = $false; Model = $false; ListenerPresent = $false; LoopbackOnly = $false; Detail = '' }
+    $ollama = Get-Command ollama -ErrorAction SilentlyContinue
+    if (-not $ollama) { $result.Detail = 'Ollama is not installed or not on PATH.'; return [pscustomobject]$result }
+    $result.Installed = $true
+    try { $listener = @(Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction Stop) } catch { $listener = @() }
+    $result.ListenerPresent = $listener.Count -gt 0
+    try {
+        $tags = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 3
+        $result.Api = $true
+        $result.Model = @($tags.models | Where-Object { $_.name -eq $script:DemoModel }).Count -gt 0
+    } catch { }
+    $result.LoopbackOnly = if ($listener.Count -gt 0) { @($listener | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count -eq 0 } else { -not $result.Api }
+    $result.Detail = "Ollama installed=$($result.Installed); loopback API=$($result.Api); model $($script:DemoModel)=$($result.Model); listener present=$($result.ListenerPresent); loopback-only=$($result.LoopbackOnly)."
+    return [pscustomobject]$result
+}
+
+function Get-DemoHardware {
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $totalGiB = [math]::Round([double]$os.TotalVisibleMemorySize / 1MB, 1)
+        $availableGiB = [math]::Round([double]$os.FreePhysicalMemory / 1MB, 1)
+        $gpuNames = @()
+        try { $gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { }
+        return [pscustomobject]@{ Available = $true; TotalGiB = $totalGiB; AvailableGiB = $availableGiB; Gpu = ($gpuNames -join '; ') }
+    } catch {
+        return [pscustomobject]@{ Available = $false; TotalGiB = $null; AvailableGiB = $null; Gpu = 'Hardware inventory is not accessible to this process.' }
+    }
+}
+
+function Test-HttpEndpoint([string]$Uri, [string]$Label) {
+    try {
+        $response = Invoke-WebRequest -Uri $Uri -TimeoutSec 5 -UseBasicParsing
+        Write-Host "PASS $Label (HTTP $($response.StatusCode))" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "FAIL $Label : $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+}

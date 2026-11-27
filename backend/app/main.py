@@ -1,4 +1,5 @@
 import logging
+import ipaddress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -6,11 +7,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import audit, auth, dashboard, entities, health, incidents, indicators, intelligence_demo, reference, reports, system_health, users, victims
-from app.core.config import get_settings, validate_sensitive_data_keys
+from app.core.config import get_settings, validate_demo_database_scope, validate_sensitive_data_keys
 from app.services.field_crypto import SensitiveDataProtectionError
 
 settings = get_settings()
 validate_sensitive_data_keys(settings)
+validate_demo_database_scope(settings)
 security_logger = logging.getLogger("efm.security")
 
 app = FastAPI(
@@ -44,6 +46,24 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-Report-Generated-At"],
 )
+
+
+@app.middleware("http")
+async def local_demo_only(request: Request, call_next):
+    """Constrain the explicitly enabled demo deployment to loopback clients."""
+    if settings.efm_demo_mode:
+        host = request.client.host if request.client else ""
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+        if not is_loopback:
+            return JSONResponse(status_code=403, content={"detail": "Local demonstration is available only on this computer"})
+        if request.url.path.startswith("/api/"):
+            allowed_roots = ("/api/health", "/api/auth", "/api/intelligence-demo")
+            if not request.url.path.startswith(allowed_roots):
+                return JSONResponse(status_code=403, content={"detail": "This application function is disabled in the synthetic demonstration"})
+    return await call_next(request)
 
 for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router,
           reports.router, audit.router, entities.router, victims.router, indicators.router, system_health.router,

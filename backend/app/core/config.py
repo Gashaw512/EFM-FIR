@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     app_name: str = "EFM-FIR"
     app_env: str = "development"
+    efm_demo_mode: bool = False
 
     database_url: str = Field(..., description="SQLAlchemy URL, e.g. postgresql+psycopg://user:pw@host/db")
 
@@ -75,3 +76,18 @@ def validate_sensitive_data_keys(settings: Settings | None = None) -> None:
             f"Invalid sensitive-data configuration: {names} must each contain a non-placeholder "
             "secret of at least 32 UTF-8 bytes. Secret values are not shown."
         )
+
+
+def validate_demo_database_scope(settings: Settings | None = None) -> None:
+    """When demo mode is enabled, fail closed unless using its dedicated loopback DB."""
+    config = settings or get_settings()
+    if not config.efm_demo_mode:
+        return
+    from sqlalchemy.engine import make_url
+
+    try:
+        url = make_url(config.database_url)
+    except Exception as exc:
+        raise RuntimeError("EFM_DEMO_MODE requires a valid local demo DATABASE_URL") from exc
+    if url.drivername != "postgresql+psycopg" or url.host not in {"127.0.0.1", "localhost", "::1"} or url.database != "efm_fir_demo":
+        raise RuntimeError("EFM_DEMO_MODE only permits PostgreSQL database efm_fir_demo on loopback")

@@ -12,16 +12,14 @@ from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.services.audit import record_audit
 from app.services import coordination_demo, intelligence_workspace, local_ai
+from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
 INCIDENT_VIEW = "incident.view"
 INCIDENT_OVERSIGHT = "incident.oversight.view"
 REPORT_VIEW = "report.view"
-REPORT_TYPES = {
-    "executive_summary", "incident_overview", "historical_trends", "financial_exposure",
-    "emerging_patterns", "coordination_performance", "management_recommendations",
-}
+REPORT_TYPES = {item["value"] for item in get_demo_config()["report_types"]}
 
 
 def _require(ctx: AuthContext, *permissions: str) -> None:
@@ -52,24 +50,58 @@ class CoordinationAction(BaseModel):
 def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
     try:
-        result = intelligence_workspace.answer_question(request.question, can_view_records=INCIDENT_VIEW in ctx.permissions)
+        can_view_records = INCIDENT_VIEW in ctx.permissions
+        ai_state = local_ai.status()
+        if ai_state["available"]:
+            from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
+            plan = local_ai.interpret_question(request.question, choices={
+                "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(), max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
+                "categories": sorted({row["category"] for row in EFM_SYNTHETIC_RECORDS}),
+                "regions": sorted({row["region"] for row in EFM_SYNTHETIC_RECORDS}),
+                "departments": sorted({row["department"] for row in EFM_SYNTHETIC_RECORDS}),
+                "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
+            })
+            result = intelligence_workspace.execute_plan(plan, can_view_records=can_view_records) if plan else intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
+            result["interpretation_engine"] = "Ollama local model" if plan else "Deterministic fallback"
+            if plan:
+                result["mode"] = "local_ai_plan_only"
+                result["mode_label"] = f"Local AI interpreted the question · Python-calculated result · {ai_state['model']}"
+                summary = local_ai.summarize(request.question, {
+                    "verified_answer": result["answer"], "reporting_period": result["reporting_period"],
+                    "calculation": result["calculation"], "facts": result["facts"], "source": result["source"],
+                    "source_references": result["citations"],
+                })
+                if summary:
+                    result["ai_summary"] = summary
+                    result["mode"] = "local_ai_query_plan_and_summary"
+                    result["mode_label"] = f"Actual local AI interpretation · {ai_state['model']} · verified figures remain authoritative"
+                else:
+                    result["interpretation_engine"] = "Ollama local model (summary unavailable)"
+                    result["ai_fallback_reason"] = "The local model interpreted the question, but no usable explanation was returned; only Python-calculated facts are shown."
+            else:
+                result["ai_fallback_reason"] = "The model did not return a valid approved analysis plan; deterministic interpretation was used."
+        else:
+            result = intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
+            result["interpretation_engine"] = "Deterministic fallback"
+            result["ai_fallback_reason"] = ai_state["message"]
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     record_audit(db, user_id=ctx.user.id, action="SYNTHETIC_INTELLIGENCE_QUERY", record_type="intelligence_demo",
                  details="Synthetic fixture query; question text and result payload not retained.")
     db.commit()
-    summary = local_ai.summarize({"answer": result["answer"], "period": result["reporting_period"], "facts": result["facts"], "references": result["citations"]})
-    if summary:
-        result["ai_summary"] = summary
-        result["mode"] = "deterministic_with_local_summary"
-        result["mode_label"] = "Verified deterministic facts · optional local AI wording"
     return result
 
 
 @router.get("/ai-status")
 def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT, REPORT_VIEW)
-    return local_ai.status()
+    result = local_ai.status()
+    config = get_demo_config()
+    result["configuration"] = {"dataset": config["dataset"], "suggested_questions": config["suggested_questions"],
+                               "report_types": config["report_types"], "departments": config["departments"],
+                               "priorities": config["priorities"], "coordination_statuses": config["coordination_statuses"],
+                               "incident_references": sorted(row["reference"] for row in intelligence_workspace.EFM_SYNTHETIC_RECORDS)}
+    return result
 
 
 @router.get("/analytics")
@@ -131,7 +163,7 @@ def get_management_report(start: date | None = None, end: date | None = None, ca
         "incident_count": data["counts"]["confirmed_incidents"], "category_counts": data["by_category"],
         "regional_counts": data["by_region"], "exposure_by_currency": data["financial_exposure_by_currency"],
         "source_references": data["sources"][0]["references"]})
-    ai_summary = local_ai.summarize(ai_evidence)
+    ai_summary = local_ai.summarize(f"Prepare a concise management explanation for the {report_type} report.", ai_evidence)
     if ai_summary:
         data["ai_summary"] = ai_summary
     data["recommendations"] = ["Review concentrations alongside operational context before drawing conclusions.",

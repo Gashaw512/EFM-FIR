@@ -2,16 +2,25 @@
 
 ## Synthetic fixture
 
-Edit `backend/app/services/intelligence_demo.py` and its tests to change synthetic EFM fixture records. Keep each record clearly synthetic and confirmed for this demo, include its date/category/method/currency/region/department, and use `Decimal` for money. Keep source references fictional. Do not insert real bank data.
+Edit `backend/app/services/intelligence_demo.py` and tests to change fictional records. Keep money as `Decimal`, preserve original currencies and fictional source references, and use only synthetic values.
 
-## Departments and coordination
+## Central demonstration configuration
 
-The demonstration department list and process-local request behavior are in `backend/app/services/coordination_demo.py`. The controlled list is intentionally code-based because this is not a production reference-data decision. Changes reset existing in-memory demonstration state. Do not use it as a durable ticketing service.
+`backend/app/config/intelligence_demo.json` holds suggested analytical questions, departments, allowed display statuses, report labels, dataset name and assistant system instructions. The backend shape-checks it in `intelligence_demo_config.py`; the protected AI status/configuration response supplies questions and report labels to React. The backend remains the authority for allowed model filters and lifecycle transitions.
 
-## AI configuration
+## Analytics and AI
 
-Use the documented backend environment variables in `AI_CONFIGURATION_GUIDE.md`. AI remains disabled by default. No frontend endpoint or prompt configuration should be added. Keep numerical calculation and filtering in deterministic Python services.
+- Deterministic calculations and bounded query-plan execution: `backend/app/services/intelligence_workspace.py`.
+- Ollama endpoint, status, natural-language query plan and summary: `backend/app/services/local_ai.py`.
+- Runtime settings and exact demo DB safety guard: `backend/app/core/config.py`.
+- Local ignored settings and account creation are managed by root `setup-demo.ps1`, `.env.demo`, and `backend/scripts/seed_intelligence_demo.py`.
 
-## Report structure and UI
+Only enable AI in isolated synthetic demo mode. Do not remove the loopback client restriction, exact local database-name guard, local-client middleware, query-plan allow-list, Python calculation path, or fallback labeling. No model artifact is bundled/downloaded by setup. Do not add real data, direct DB access, SQL output, external AI APIs, or tools to the model.
 
-The workspace uses the existing protected route, React Query, Wegagen design tokens and shared UI components. Report types are validated in `backend/app/api/intelligence_demo.py`; report previews use `intelligence_workspace.py`. Keep sources, reporting period, generated timestamp, currency and limitations visible when adding sections. Keep the monitoring-report import separate from confirmed-incident analytics.
+## Coordination and reports
+
+Process-local lifecycle state is in `backend/app/services/coordination_demo.py`. It resets on restart and is not production workflow storage. Report types are listed centrally in JSON, validated server-side in `backend/app/api/intelligence_demo.py`, and rendered by `frontend/src/pages/EfmIntelligence.tsx`. Preserve clear status/source separation and exact server-formatted currency strings.
+
+## Change process
+
+Confirm business requirements; add synthetic tests for query schema, calculations, citations, permissions, and fallback; run Python checks and frontend build; use only a verified disposable DB for destructive fixtures; update actual implementation and limitation reports. Any durable coordination, new permission, production data source or reference-data lifecycle requires approvals and separate design.

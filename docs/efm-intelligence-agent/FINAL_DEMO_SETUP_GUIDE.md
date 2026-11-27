@@ -1,0 +1,76 @@
+# EFM Intelligence Local Demo Setup (Windows)
+
+**Synthetic local demonstration only.** Never use a development/UAT/production database, real records, Clari5 credentials, or bank user credentials. The demo guard accepts only PostgreSQL `efm_fir_demo` on loopback; demo mode also rejects non-loopback HTTP clients.
+
+## Requirements
+
+- Windows 10 or later, PowerShell 5.1+.
+- Repository-supported Python and Node.js LTS.
+- PostgreSQL server installed locally and a newly created empty database named `efm_fir_demo`.
+- At least 8 GB available RAM and around 5 GB free disk are practical starting points for the Qwen 3.5 4B quantized demo, but response speed depends on CPU/GPU and context. Hardware availability could not be read on the development machine for this run.
+- Ollama is optional for app startup, but required for actual AI responses. No Ollama executable/model was available in the implementation environment.
+
+## One-time setup
+
+Create a **new empty local database** through local pgAdmin or a local PostgreSQL administrator:
+
+```sql
+CREATE DATABASE efm_fir_demo;
+```
+
+Do not point this command or any subsequent steps at another database. From the repository root:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\setup-demo.ps1
+```
+
+The setup script installs only the repository's declared Python and locked JavaScript dependencies when needed, asks for the local demo DB URL with hidden input, verifies the URL is loopback PostgreSQL database `efm_fir_demo`, and refuses any non-empty database on first setup. It generates local-only JWT/encryption/HMAC keys into ignored `.env.demo`, runs the existing migrations against the new demo database, then creates two synthetic accounts using existing roles. It does not install Ollama or download models.
+
+If the isolated database does not exist, create it locally first. If PostgreSQL is not installed or will not start, the script reports that prerequisite; it does not install or alter PostgreSQL services.
+
+## Optional explicit local AI setup
+
+Install Ollama using the [official Windows download instructions](https://ollama.com/download/windows). Start Ollama and verify that port 11434 listens only on `127.0.0.1`/`::1`. Then, as a separate, explicit model-download action:
+
+```powershell
+ollama pull qwen3.5:4b
+ollama list
+```
+
+The Ollama catalog currently lists `qwen3.5:4b` at approximately 3.3–4.0 GB. The official Qwen 3.5 4B model card identifies Apache-2.0 licensing. Review the exact model artifact/license and Bank software approval before use; this is not a Bank license approval. [Ollama Qwen3.5 catalog](https://ollama.com/library/qwen3.5), [Qwen/Qwen3.5-4B model card](https://huggingface.co/Qwen/Qwen3.5-4B), [Ollama Windows download](https://ollama.com/download/windows).
+
+Then enable it explicitly:
+
+```powershell
+.\setup-demo.ps1 -EnableAI
+```
+
+This does not download the model; it verifies installed model/API/loopback listener before setting AI enabled. If not ready, setup fails and explains the failed check. The app passes the user question only to this local Ollama service while `EFM_DEMO_MODE=true`; the model returns a constrained JSON analysis plan, which Pydantic validates against an allow-list. Python computes all counts, date ranges, currency totals and references. The local model then receives the question and minimized synthetic calculated evidence for a separate explanation. No SQL is accepted or executed.
+
+If Ollama/model is unavailable, leave `AI_ENABLED=false`; the UI says deterministic fallback and does not label it AI. To switch back off, edit only the ignored local `.env.demo` and restart.
+
+## Start, preflight and stop
+
+```powershell
+.\start-demo.ps1
+.\check-demo.ps1
+.\stop-demo.ps1
+```
+
+`start-demo.ps1` binds both Vite and FastAPI to loopback, checks enabled AI before startup, waits for both servers, and opens the browser. If startup fails, inspect logs under ignored `.demo-state`; secrets are not printed. `check-demo.ps1` verifies the DB guard/connectivity, backend health, anonymous API denial, frontend, Ollama endpoint/model and listener binding. Do not use a tunnel or LAN bind in demo mode.
+
+## Synthetic credentials
+
+These fixed credentials are seeded only in the guarded empty `efm_fir_demo` database and have no function against any other EFM-FIR database:
+
+| Username | Password | Existing role | Use |
+|---|---|---|---|
+| `demo.supervisor` | `LocalDemoSupervisor2026!` | EFM Supervisor | Assistant, analytics, reports, request creation/respond/review actions allowed by existing local role grants; self-review guard still applies |
+| `demo.manager` | `LocalDemoManager2026!` | EFM Manager | Read/oversight, report and checker demonstration under existing local role grants |
+
+Use `demo.supervisor` to create/respond to a request, then sign in as `demo.manager` to review/clarify/close it. This uses existing roles only and does not grant a production permission. Never reuse these credentials, expose the local service, or apply the demo users to a non-demo database.
+
+## Reset and removal
+
+`stop-demo.ps1` stops only the process IDs/executables recorded by this repository's start script and preserves the database. To start a fresh demo, use a separately created empty disposable database and a separate `.env.demo`; do not drop or recreate the current DB casually. No database-reset command is supplied. Remove `.env.demo` and `.demo-state` only after stopping the demo and preserving any needed synthetic demonstration results. The database itself must be removed only by an administrator who has verified its exact local disposable target.

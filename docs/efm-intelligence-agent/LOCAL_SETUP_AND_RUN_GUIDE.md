@@ -1,26 +1,25 @@
 # Local Setup and Run Guide
 
-## Prerequisites
+## Local synthetic demo (Windows PowerShell)
 
-Use the repository's supported Python environment and Node.js/npm setup. The backend uses the existing EFM-FIR `.env`, PostgreSQL configuration, and sensitive-data key checks. Do not copy secrets into this guide or commit `.env`. The prototype itself does not add or migrate tables, but the main application may need its normal local database for authentication and audit.
+Use [Final Demo Setup Guide](FINAL_DEMO_SETUP_GUIDE.md). It creates ignored `.env.demo`, enforces loopback PostgreSQL database `efm_fir_demo`, requires the database to be empty on first setup, applies the existing migrations and seeds synthetic users using existing roles. It never reads `.env` and must not use UAT/production.
 
-## Windows PowerShell
-
-From the repository root, in separate terminals:
+From the repository root, run once:
 
 ```powershell
-Set-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+Set-ExecutionPolicy -Scope Process Bypass
+.\setup-demo.ps1
 ```
+
+Then start both servers and open the login page with one command:
 
 ```powershell
-Set-Location frontend
-npm run dev -- --host 127.0.0.1
+.\start-demo.ps1
 ```
 
-The existing Vite configuration proxies API traffic to the local FastAPI backend. Use the existing login page and an authorized development user. No demo authentication bypass or synthetic account was introduced.
+Run `.\check-demo.ps1` for preflight and `.\stop-demo.ps1` to stop the two recorded demo processes. Both servers bind only to `127.0.0.1`. No authentication bypass is used.
 
-## Synthetic-only tests
+## Test command
 
 ```powershell
 Set-Location backend
@@ -28,8 +27,8 @@ Set-Location backend
 .\.venv\Scripts\python.exe -m pytest --confcutdir=tests/unit -p no:cacheprovider tests/unit/test_intelligence_demo.py -q
 ```
 
-The `--confcutdir=tests/unit` exclusion is intentional: repository `backend/tests/conftest.py` can drop/rebuild the configured PostgreSQL public schema. These unit/API tests use an audit-only in-memory stub and do not connect to a database. Do not run the broader suite unless its database target has been independently verified disposable.
+The `--confcutdir=tests/unit` exclusion is intentional: repository `backend/tests/conftest.py` can drop/rebuild the configured PostgreSQL public schema. These focused tests use an audit-only stub and do not connect to a database. Do not run broader tests without independently verifying an isolated disposable PostgreSQL target.
 
-## Optional local model
+## Local model
 
-See [AI Configuration Guide](AI_CONFIGURATION_GUIDE.md). AI is disabled by default. Deterministic analytics and the demonstration continue to work without Ollama.
+AI is disabled by default and model downloads are never automatic. Follow the explicit Ollama/model install and verification steps in the final setup guide, then run `setup-demo.ps1 -EnableAI`. If AI is not available, the deterministic fallback continues and must not be described as AI-generated.

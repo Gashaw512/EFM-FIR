@@ -15,13 +15,14 @@ def _group(rows: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
 
 
 def analytics(*, start: date | None = None, end: date | None = None, category: str | None = None,
-              region: str | None = None, department: str | None = None, can_view_records: bool = True) -> dict[str, Any]:
+              region: str | None = None, department: str | None = None, method: str | None = None,
+              can_view_records: bool = True) -> dict[str, Any]:
     rows = [row for row in EFM_SYNTHETIC_RECORDS if row["confirmed"]]
     if start:
         rows = [row for row in rows if row["date"] >= start]
     if end:
         rows = [row for row in rows if row["date"] <= end]
-    for field, value in (("category", category), ("region", region), ("department", department)):
+    for field, value in (("category", category), ("region", region), ("department", department), ("method", method)):
         if value:
             rows = [row for row in rows if row[field].casefold() == value.casefold()]
     by_currency: dict[str, Decimal] = defaultdict(Decimal)
@@ -44,6 +45,72 @@ def analytics(*, start: date | None = None, end: date | None = None, category: s
     }
 
 
+def execute_plan(plan, *, can_view_records: bool = True) -> dict[str, Any]:
+    """Execute an allow-listed model plan in Python over synthetic records only."""
+    from app.services.coordination_demo import list_requests
+
+    if plan.intent == "coordination_summary":
+        open_requests = [item for item in list_requests() if item["status"] != "Closed"]
+        overdue = [item for item in open_requests if item["overdue"]]
+        by_department = Counter(item["department"] for item in open_requests)
+        overdue_by_department = Counter(item["department"] for item in overdue)
+        refs = [item["id"] for item in open_requests] if can_view_records else []
+        today = date.today()
+        return {"answer": "Outstanding synthetic coordination requests by department: " + ("; ".join(
+            f"{dept}: {count} (overdue {overdue_by_department[dept]})" for dept, count in sorted(by_department.items())) or "none") + ".",
+            "mode": "deterministic_demo", "mode_label": "Deterministic demonstration · no AI model used",
+            "source": "Synthetic departmental coordination fixture", "generated_at": datetime.now(UTC).isoformat(),
+            "reporting_period": {"from": None, "to": today.isoformat()},
+            "calculation": "Counts non-closed synthetic coordination requests by department; overdue means the due date is before today.",
+            "facts": {"outstanding_requests": len(open_requests), "overdue_requests": len(overdue),
+                      "by_department": dict(by_department), "overdue_by_department": dict(overdue_by_department)},
+            "interpretation": "Synthetic demonstration requests only. This does not describe real department performance.", "citations": refs}
+
+    def selected(start, end):
+        return analytics(start=start, end=end, category=plan.category, region=plan.region,
+                         department=plan.department, method=plan.method, can_view_records=can_view_records)
+
+    if plan.intent == "period_comparison":
+        first = selected(plan.period_start, plan.period_end)
+        second = analytics(start=plan.comparison_start, end=plan.comparison_end, category=plan.category,
+                           region=plan.region, department=plan.department, method=plan.method,
+                           can_view_records=can_view_records)
+        first_count = first["counts"]["confirmed_incidents"]
+        second_count = second["counts"]["confirmed_incidents"]
+        difference = second_count - first_count
+        comparison_refs = first["sources"][0]["references"] + second["sources"][0]["references"]
+        period = {"first": first["period"], "second": second["period"]}
+        return {"answer": (f"First period ({first['period']['from']} to {first['period']['to']}): {first_count} confirmed incidents. "
+                           f"Second period ({second['period']['from']} to {second['period']['to']}): {second_count}. "
+                           f"Change from first to second: {difference:+d} incidents."),
+                "mode": "deterministic_demo", "mode_label": "Deterministic demonstration · no AI model used",
+                "source": "Synthetic EFM-FIR confirmed incident fixture", "generated_at": datetime.now(UTC).isoformat(),
+                "reporting_period": period, "calculation": "Counts confirmed synthetic fixture records in each inclusive date interval; change is second period minus first.",
+                "facts": {"first": first, "second": second, "difference": difference},
+                "interpretation": "Descriptive comparison only; it does not establish cause or predict future incidents.",
+                "citations": comparison_refs}
+
+    data = selected(plan.period_start, plan.period_end)
+    focus = {
+        "incident_count": ("confirmed incidents", []),
+        "category_distribution": ("fraud category distribution", data["by_category"]),
+        "region_distribution": ("regional distribution", data["by_region"]),
+        "method_distribution": ("recorded method distribution", data["by_method"]),
+        "financial_exposure": ("financial exposure by original currency", data["financial_exposure_by_currency"]),
+        "trend": ("monthly confirmed incident trend", data["by_month"]),
+    }.get(plan.intent, ("confirmed incidents", []))
+    if focus[1]:
+        answer = f"Synthetic {focus[0]}: " + "; ".join(
+            f"{row.get('label', row.get('currency', row.get('month')))}: {row.get('count', row.get('amount'))}" for row in focus[1]) + "."
+    else:
+        answer = f"The selected synthetic fixture contains {data['counts']['confirmed_incidents']} confirmed incidents in the reporting period."
+    return {"answer": answer, "mode": "deterministic_demo", "mode_label": "Deterministic demonstration · no AI model used",
+            "source": data["sources"][0]["source"], "generated_at": data["generated_at"],
+            "reporting_period": data["period"], "calculation": data["calculation"], "facts": data,
+            "interpretation": "This is a descriptive summary of recorded synthetic values. It does not establish causation or prove a recurring fraud pattern.",
+            "citations": data["sources"][0]["references"]}
+
+
 def answer_question(question: str, *, can_view_records: bool = True) -> dict[str, Any]:
     """Interpret common question intents with deterministic analytics, never generated SQL."""
     text = " ".join(question.split())
@@ -51,6 +118,19 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
         raise ValueError("Enter a question of 1 to 500 characters.")
     today = date.today()
     lower = text.casefold()
+    if "compar" in lower and (("first" in lower and "second" in lower and "quarter" in lower) or ("q1" in lower and "q2" in lower)):
+        from app.services.local_ai import QueryPlan
+        year = max(row["date"].year for row in EFM_SYNTHETIC_RECORDS)
+        department = next((value for value in sorted({r["department"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+        category = next((value for value in sorted({r["category"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+        method = next((value for value in sorted({r["method"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+        plan = QueryPlan(intent="period_comparison", period_start=date(year, 1, 1), period_end=date(year, 3, 31),
+                         comparison_start=date(year, 4, 1), comparison_end=date(year, 6, 30),
+                         department=department, category=category, method=method)
+        result = execute_plan(plan, can_view_records=can_view_records)
+        result["interpretation_engine"] = "Deterministic fallback"
+        result["ai_fallback_reason"] = "Local AI is unavailable or did not return an approved analysis plan."
+        return result
     if "coordination" in lower and ("request" in lower or "outstanding" in lower or "department" in lower):
         from app.services.coordination_demo import list_requests
         open_requests = [item for item in list_requests() if item["status"] != "Closed"]

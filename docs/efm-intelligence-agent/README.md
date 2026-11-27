@@ -223,3 +223,11 @@ Phase E deliverables:
 - [15-minute management demonstration](MANAGEMENT_DEMONSTRATION_SCRIPT.md)
 - [Business value and proposed KPIs](BUSINESS_VALUE_AND_KPI_FRAMEWORK.md)
 - [Known limitations](PHASE_E_KNOWN_LIMITATIONS.md)
+
+## Local management demonstration preparation (27 November 2026)
+
+The current continuation adds a guarded Windows synthetic-demo setup (`setup-demo.ps1`, `start-demo.ps1`, `stop-demo.ps1`, `check-demo.ps1`), dedicated local-only synthetic accounts, and a real optional Ollama flow that sends the user's natural-language question to a local model for a bounded analytical JSON plan. Python validates and executes that plan against synthetic data and supplies source references; the model separately receives minimized synthetic results to write a non-authoritative explanation. No model, SQL access, DB credentials, live records, external API or Clari5 access is provided to it. The demo mode guard requires loopback PostgreSQL database `efm_fir_demo`; local middleware rejects non-loopback clients.
+
+**Actual readiness boundary:** Ollama was not available in this development environment, the exact model was not verified/installed, and hardware inventory access was denied. No inference was run. PostgreSQL local service was also not verified, so the demo setup scripts were not run end-to-end. Do not represent the required actual AI response or authenticated browser walkthrough as verified. With `AI_ENABLED=false`, the workspace truthfully uses deterministic synthetic answers. See [Final Demo Readiness Report](PHASE_FINAL_DEMONSTRATION_REPORT.md), [Actual AI Test Results](ACTUAL_AI_TEST_RESULTS.md), [setup guide](FINAL_DEMO_SETUP_GUIDE.md), [user guide](FINAL_DEMO_USER_GUIDE.md), and [troubleshooting](DEMO_TROUBLESHOOTING.md).
+
+The model candidate `qwen3.5:4b` has an official Qwen model card listing Apache-2.0; the Ollama catalog lists an approximate 3.3–4.0 GB package. This is an upstream license identification, not Bank approval or a verified local artifact. The model must be installed manually and explicitly; `setup-demo.ps1 -EnableAI` only succeeds after preflight and never performs the download. Details: [future customization](FUTURE_CUSTOMIZATION_GUIDE.md).
