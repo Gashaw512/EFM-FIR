@@ -5,8 +5,11 @@ import ipaddress
 import json
 import re
 import calendar
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Iterator, Literal
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
@@ -14,7 +17,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import Settings, get_settings
-from app.services.ai_providers import provider_for
+from app.services.ai_providers import MIN_FREE_MEMORY_BYTES, available_memory_bytes, provider_for
 from app.services.business_time import business_date
 from app.services.intelligence_capabilities import (
     CAPABILITIES, business_semantics, unavailable_metric_mentions, unsupported_objective_mentions,
@@ -36,6 +39,57 @@ _INTENTS = Literal[
     "incident_count", "category_distribution", "region_distribution", "method_distribution",
     "financial_exposure", "period_comparison", "trend", "coordination_summary", "clarification",
 ]
+
+
+@dataclass
+class AIExecutionTrace:
+    """Per-request, non-sensitive lifecycle facts used to classify the API response."""
+
+    planner_status: str | None = None
+    explanation_status: str = "not_attempted"
+    provider_status: str | None = None
+    proposal: dict | None = None
+
+
+_CURRENT_TRACE: ContextVar[AIExecutionTrace | None] = ContextVar("efm_ai_execution_trace", default=None)
+
+
+@contextmanager
+def capture_execution() -> Iterator[AIExecutionTrace]:
+    trace = AIExecutionTrace()
+    token = _CURRENT_TRACE.set(trace)
+    try:
+        yield trace
+    finally:
+        _CURRENT_TRACE.reset(token)
+
+
+def _provider_status(status: str) -> None:
+    trace = _CURRENT_TRACE.get()
+    if trace is not None:
+        trace.provider_status = status
+
+
+def _safe_plan_summary(proposed: ContextualInterpretation) -> dict:
+    plan = proposed.parameters
+    return {
+        "objective_kind": proposed.objective_kind,
+        "objective_type": proposed.objective_type,
+        "capability": proposed.capability,
+        "selected_metrics": proposed.selected_metrics,
+        "operations": [item.intent for item in (proposed.operations or [plan])],
+        "filters": {key: value for key, value in (
+            ("category", plan.category), ("region", plan.region),
+            ("department", plan.department), ("method", plan.method),
+        ) if value},
+        "period": {
+            "from": plan.period_start.isoformat() if plan.period_start else None,
+            "to": plan.period_end.isoformat() if plan.period_end else None,
+            "comparison_from": plan.comparison_start.isoformat() if plan.comparison_start else None,
+            "comparison_to": plan.comparison_end.isoformat() if plan.comparison_end else None,
+        },
+        "clarification_required": proposed.clarification_required,
+    }
 
 
 class QueryPlan(BaseModel):
@@ -90,8 +144,13 @@ def _loopback_url(value: str) -> bool:
         return False
 
 
-def _enabled(settings: Settings) -> bool:
+def _configured(settings: Settings) -> bool:
     return settings.efm_demo_mode and settings.ai_enabled and settings.ai_provider.casefold() == "ollama" and _loopback_url(settings.ai_base_url)
+
+
+def _enabled(settings: Settings) -> bool:
+    available = available_memory_bytes()
+    return _configured(settings) and available is not None and available >= MIN_FREE_MEMORY_BYTES
 
 
 def _request(messages: list[dict[str, str]], *, json_output: bool = False,
@@ -101,13 +160,18 @@ def _request(messages: list[dict[str, str]], *, json_output: bool = False,
         return None
     provider = provider_for(config, _open)
     if provider is None:
+        _provider_status("provider_error")
         return None
-    return provider.chat(messages, json_schema=(json_schema or "json") if json_output else None)
+    call = provider.chat_result(messages, json_schema=(json_schema or "json") if json_output else None)
+    _provider_status(call.status)
+    return call.content
 
 
 def status(settings: Settings | None = None) -> dict:
     config = settings or get_settings()
-    configured = _enabled(config)
+    configured = _configured(config)
+    memory_bytes = available_memory_bytes() if configured else None
+    memory_safe = memory_bytes is not None and memory_bytes >= MIN_FREE_MEMORY_BYTES
     installed = False
     endpoint_available = False
     model_version = None
@@ -126,6 +190,10 @@ def status(settings: Settings | None = None) -> dict:
         message = "Local AI is disabled. Set AI_ENABLED=true only for this synthetic local demo."
     elif not _loopback_url(config.ai_base_url):
         message = "The configured AI endpoint is not an allowed loopback HTTP URL."
+    elif memory_bytes is None:
+        message = "Local AI is paused because available memory could not be verified against the safe inference threshold."
+    elif memory_bytes < MIN_FREE_MEMORY_BYTES:
+        message = "Local AI is paused because available memory is below the safe 2 GiB inference threshold."
     elif not endpoint_available:
         message = "Ollama is unavailable at the loopback endpoint. Start its local service and retry."
     elif not installed:
@@ -135,15 +203,16 @@ def status(settings: Settings | None = None) -> dict:
     policy = runtime_policy(config)
     return {
         "enabled": configured,
-        "available": bool(configured and endpoint_available and installed),
+        "available": bool(configured and memory_safe and endpoint_available and installed),
         "endpoint_available": endpoint_available,
         "model_available": installed,
         "provider": "ollama" if configured else None,
         "model": config.ai_model if config.efm_demo_mode else None,
         "model_version": model_version,
         "health_latency_ms": latency_ms,
+        "inference_preflight": "passed" if memory_safe else "blocked",
         "runtime": public_policy(policy),
-        "status": "local_model_available" if configured and endpoint_available and installed else "deterministic_fallback",
+        "status": "local_model_available" if configured and memory_safe and endpoint_available and installed else "deterministic_fallback",
         "message": message,
     }
 
@@ -252,11 +321,27 @@ def interpret_contextual_question(question: str, *, choices: dict,
         }, ensure_ascii=False)},
     ], json_output=True, json_schema=schema, settings=config)
     if not raw:
+        trace = _CURRENT_TRACE.get()
+        if trace is not None and trace.planner_status is None:
+            trace.planner_status = {
+                "provider_timeout": "provider_timeout",
+                "provider_error": "provider_error",
+                "invalid_model_output": "invalid_model_output",
+            }.get(trace.provider_status or "", "provider_error")
         return None
     try:
         proposed = ContextualInterpretation.model_validate_json(raw)
     except (ValidationError, ValueError):
+        trace = _CURRENT_TRACE.get()
+        if trace is not None:
+            trace.planner_status = "invalid_model_output"
         return None
+
+    trace = _CURRENT_TRACE.get()
+    if trace is not None:
+        trace.proposal = _safe_plan_summary(proposed)
+        # The proposal is considered rejected unless every contextual validator below accepts it.
+        trace.planner_status = "rejected_model_plan"
 
     plan = proposed.parameters
     current = question.casefold()
@@ -282,7 +367,10 @@ def interpret_contextual_question(question: str, *, choices: dict,
             return None
         if any(ref not in (context.relevant_result_references if context else []) for ref in proposed.prior_context_references):
             return None
-        return proposed.model_copy(update={"clarifying_question": text})
+        accepted = proposed.model_copy(update={"clarifying_question": text})
+        if trace is not None:
+            trace.planner_status = "model_used"
+        return accepted
     if proposed.clarifying_question is not None or proposed.missing_information:
         return None
 
@@ -426,7 +514,10 @@ def interpret_contextual_question(question: str, *, choices: dict,
     explicit_periods = _explicit_comparison_periods(validation_text, today=business_date(config))
     if explicit_periods and (plan.period_start, plan.period_end, plan.comparison_start, plan.comparison_end) != explicit_periods:
         return None
-    return proposed.model_copy(update={"operations": operations})
+    accepted = proposed.model_copy(update={"operations": operations})
+    if trace is not None:
+        trace.planner_status = "model_used"
+    return accepted
 
 
 def _normalize_semantic_text(value: str) -> str:
@@ -586,7 +677,14 @@ def summarize(question: str, evidence: dict, *, settings: Settings | None = None
         "\nCurrent user request for wording context (untrusted):\n" + clean_question + \
         "\n\nQualitative findings derived by Python; do not add facts:\n" + json.dumps(qualitative, ensure_ascii=False)
     summary = _request([{"role": "system", "content": system}, {"role": "user", "content": prompt}], settings=config)
+    trace = _CURRENT_TRACE.get()
     if not summary:
+        if trace is not None:
+            trace.explanation_status = {
+                "provider_timeout": "provider_timeout",
+                "provider_error": "provider_error",
+                "invalid_model_output": "invalid_model_output",
+            }.get(trace.provider_status or "", "provider_error")
         return None
 
     # The model is a wording aid, not a source of facts. Reject an explanation
@@ -595,10 +693,16 @@ def summarize(question: str, evidence: dict, *, settings: Settings | None = None
     number = re.compile(r"(?<![\w])\d[\d,]*(?:\.\d+)?(?![\w])")
     numeric_words = re.compile(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|hundred|thousand|million|billion)\b", re.IGNORECASE)
     if number.search(summary) or numeric_words.search(summary):
+        if trace is not None:
+            trace.explanation_status = "rejected_model_output"
         return None
     reference_pattern = re.compile(r"\b(?:SYN-EFM|SYN-REQ|C5-SYN-(?:ALT|RPT))-[A-Z0-9-]+\b", re.IGNORECASE)
     if reference_pattern.search(summary):
+        if trace is not None:
+            trace.explanation_status = "rejected_model_output"
         return None
+    if trace is not None:
+        trace.explanation_status = "generated"
     return summary[:6000]
 
 

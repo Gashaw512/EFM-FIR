@@ -1,5 +1,13 @@
 # EFM-FIR Status
 
+## EFM Intelligence Increment 5 stabilization (2026-11-27)
+
+- Added a distinct typed execution lifecycle to intelligence responses: planner status, response outcome, execution method, explanation status, and explicit model/fallback booleans. Provider configuration/availability no longer implies that the model contributed to a particular answer. Rejected model plans remain classified as rejected even when the deterministic fallback produces a supported answer.
+- Local Ollama inference now uses the same fixed **2 GiB available-memory preflight** as the evaluation harness. If the operating system cannot verify memory or the threshold is not met, inference is blocked and System Status reports deterministic fallback; no threshold was lowered. This matches the current Windows result and avoids retrying a model on an under-resourced host.
+- Expanded provider/orchestrator contract tests and corrected the evaluation harness to report model proposal correctness separately from backend validation and deterministic execution. Its scope explicitly excludes final user-facing API-answer evaluation.
+- Safe non-database backend unit suite: **88 passed, 0 failed**, one upstream Starlette/httpx deprecation warning. Python compilation and TypeScript/Vite production build passed. Ollama/model presence was reachable in the initial preflight. Subsequent memory checks measured **0.75 GiB**, then **0.69 GiB** available against the 2.0 GiB minimum. The final harness stopped at memory preflight; no inference was attempted.
+- Authenticated browser journey, real account permissions, PostgreSQL integration, and conversational end-to-end runtime remain unverified. No database, migration, role, permission, production setting, live source, Clari5, commit, push, or deployment was changed. Overall MVP acceptance is **blocked by infrastructure and browser/test-account availability**, not passed. See `docs/efm-intelligence-agent/INCREMENT_5_ACCEPTANCE_REPORT.md`.
+
 ## EFM Intelligence Increment 4 (2026-11-27)
 
 - Consolidated the synthetic Intelligence navigation labels so the assistant is primary and fixture-only tools are explicitly marked as demos. Added contextual links to authoritative Historical Intelligence, Incident Registry, and Reports & Analytics routes; operational registries and APIs remain unchanged.

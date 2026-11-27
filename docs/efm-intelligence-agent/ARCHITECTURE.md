@@ -3,6 +3,12 @@
 **Status:** Implemented as a synthetic-only development-branch increment; not approved for production.  
 **Scope:** Typed conversational context and server-side orchestration, plus the initial deployment-policy, capability registry, and Ollama provider boundaries. No persistent conversation/coordination schema, new role, production data source, or Clari5 integration.
 
+## Increment 5 execution lifecycle and resource gate
+
+The API now reports independent typed axes: `planner_status` (including model unavailable, timeout, provider error, invalid output and rejected plan), `response_status` (answer, unsupported, clarification or fallback failure), `execution_method`, `explanation_status`, and booleans for actual model/fallback contribution. A model plan is not an answer: the backend must validate it, Python calculates, and only accepted optional wording is shown as local-model interpretation. A rejected proposal followed by deterministic success is explicitly a fallback result.
+
+The local inference gate now also checks OS-available physical memory before any Ollama generation. It uses a fixed 2 GiB minimum; unknown memory fails closed. The model status endpoint distinguishes installed/reachable from inference-available. On 27 November 2026, the initial status request reached the configured endpoint/model, while available memory measured 0.75 GiB and later 0.69 GiB; both were below threshold, blocking inference. No generation occurred. See [Increment 5 acceptance report](INCREMENT_5_ACCEPTANCE_REPORT.md) for exact verification scope and limitations.
+
 ## Phase 1 semantic-planning extension (synthetic only)
 
 `intelligence_capabilities.py` now separates business terminology, metric definitions, dimension definitions, executable capabilities and source definitions. Definitions describe meaning, aliases, source identity, calculation method, compatible dimensions/filters, existing permissions, period/currency behavior, evidence, limitations and synthetic profile availability. They contain no calculation implementation. The deterministic workspace remains the sole calculator. API metadata includes only permitted capabilities, dimensions, metrics and source definitions; the planner receives permission-filtered semantic definitions and fixture's allowed values.

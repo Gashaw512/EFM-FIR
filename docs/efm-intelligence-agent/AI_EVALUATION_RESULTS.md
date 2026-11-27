@@ -1,5 +1,11 @@
 # AI Evaluation Results — Phase C.1 and Phase 1 semantic-planning continuation
 
+## Increment 5 live evaluation attempt (27 November 2026)
+
+The revised harness was invoked with its default existing model (`qwen3.5:0.8b`) and loopback Ollama endpoint. An initial provider status request confirmed the endpoint/model were reachable, then the 2 GiB memory preflight stopped evaluation at 0.75 GiB. After the inference gate was aligned to the same preflight, the final harness checked memory first and again returned `not_run` (exit code 2), measuring 0.69 GiB available. No inference request was sent. Model proposal, accepted-plan, and latency denominators are **0/0 (not measured)**; no accuracy, output-quality, or prompt-injection claim is made. No model download occurred.
+
+The evaluator now records each synthetic model proposal separately from the backend-validated plan and deterministic Python result, with per-check denominators. It explicitly states that a final API answer is outside the plan-only harness. Mocked API tests are not model evaluation.
+
 ## Phase 1 local-model evaluation attempt (27 November 2026)
 
 **Result: inference not run.** The evaluation harness found the already-installed Ollama model `qwen3.5:0.8b` and then stopped safely at its memory preflight. Windows reported **0.62 GiB available**, below the configured **2.0 GiB free-memory minimum**. No model question was sent, no latency or semantic accuracy was measured, and no quality/security conclusion is drawn. No model was downloaded or installed by the harness.

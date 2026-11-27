@@ -5,6 +5,10 @@
 **Status:** Phase D synthetic prototype plus Increment 1 conversational orchestration and Increment 2 initial productization work on `feature/efm-intelligence-platform-foundation`; not merged, deployed, approved, or production-ready
 **Assessment date:** 26 November 2026
 
+## Increment 5 stabilization (27 November 2026)
+
+The API now separates planner outcome, answer outcome, execution method, explanation outcome, and whether a model or fallback actually contributed. Ollama inference and the synthetic model-evaluation harness share the unchanged 2 GiB free-memory preflight. The initial preflight confirmed Ollama and the configured model were reachable; available memory measured 0.75 GiB, then 0.69 GiB on the final harness run, so inference was safely blocked. The non-database backend unit suite passed (88); Python compilation and frontend production build passed. Authenticated browser acceptance remains unverified. This is not production-ready and MVP acceptance is blocked by local resource and browser/test-account availability. See [Increment 5 acceptance report](INCREMENT_5_ACCEPTANCE_REPORT.md).
+
 ## Current Increment 4 status (27 November 2026)
 
 Increment 4 keeps the assistant as the default synthetic workspace, adds truthful per-response model/fallback metadata to its typed API contract, improves the bounded assistant request/error/retry experience, and labels the fixture-only analytics, coordination and report tools as demonstrations. Contextual links direct users to the authoritative operational Historical Intelligence, Incident Registry and Reports & Analytics modules. The focused backend suite passed **71 tests** and the frontend TypeScript/production build passed. Browser, PostgreSQL and live Ollama evaluation were not performed. See [Increment 4 Implementation Report](INCREMENT_4_IMPLEMENTATION_REPORT.md).

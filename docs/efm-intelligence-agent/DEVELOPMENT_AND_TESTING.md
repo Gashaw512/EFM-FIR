@@ -41,6 +41,16 @@ The production build runs TypeScript project checks and Vite compilation. A buil
 
 ## Phase 1 semantic-planning continuation (27 November 2026)
 
+## Increment 5 stabilization (27 November 2026)
+
+- Safe backend unit suite: `88 passed, 0 failed` with one upstream Starlette/httpx deprecation warning. It was run with `--confcutdir=tests/unit`; no root `conftest.py`, PostgreSQL connection, destructive schema fixture, or migration was used.
+- `compileall` for the touched provider, planner, orchestrator, schema, and evaluation modules passed.
+- Frontend `npm run build` passed (`tsc -b` and Vite). The first sandbox attempt hit `spawn EPERM`; the same build passed after the permitted process-spawn escalation.
+- The evaluation first confirmed the Ollama endpoint/model, then stopped at memory preflight (0.75 GiB free). After aligning runtime and evaluation gates, the final run stopped before contacting Ollama at 0.69 GiB free versus 2.0 GiB required. Exit code 2; inference was not attempted.
+- Authenticated browser operation and real demo-account/role checks were not performed. The unit suite validates API permissions with test doubles but is not browser or PostgreSQL end-to-end verification.
+
+The response contract now separates `planner_status`, `response_status`, `execution_method`, `explanation_status`, `model_used`, and `fallback_used`. The same hard 2 GiB available-memory floor is enforced before local inference and before model evaluation. No browser flow or live model quality claim should be inferred from these checks.
+
 - Safe focused synthetic suite: **71 passed, 0 failed**, one upstream Starlette/httpx deprecation warning. The earlier run had one quarter-comparison response-shape failure; the named current/previous-quarter output and compatibility facts are now restored and its targeted test passes. A fallback regression test also confirms semantic alias routing and no partial multi-analysis answer.
 - Python compilation and `git diff --check`: run for the changed files and passed (see current `PHASE_STATUS.md` record).
 - Synthetic semantic evaluation set: 23 cases covering simple/rephrased requests, dimensions, periods, comparisons, financial distinctions, follow-up context, unsupported requests, unauthorized capabilities, prompt injection and malformed output. It is synthetic and is not a measured model benchmark.

@@ -17,7 +17,7 @@ type Analytics = {
   runtime?: RuntimePolicy;
 };
 type RuntimePolicy = { deployment_environment: string; operating_profile: string; enabled: boolean; data_source: string; ai_provider: string | null; coordination_mode: string; conversation_mode: string };
-type Answer = { answer: string; asked_question?: string; answer_kind?: "analytics" | "product_information" | "unsupported" | "clarification"; conversation_id?: string; ai_summary?: string; ai_fallback_reason?: string; interpretation_engine?: string; planned_operations?: string[]; model_execution?: "not_needed" | "disabled" | "unavailable" | "no_validated_plan" | "clarification" | "plan_only" | "summary_only_fallback" | "model_assisted"; model_used?: boolean; fallback_used?: boolean; analysis_results?: { capability: string; answer: string; reporting_period: unknown; facts: Record<string, unknown>; source: string; calculation: string; interpretation: string; citations: string[] }[]; mode: string; mode_label: string; source: string; generated_at: string; reporting_period: { from?: string | null; to?: string | null; first?: { from: string | null; to: string | null }; second?: { from: string | null; to: string | null } }; calculation: string; interpretation: string; citations: string[] };
+type Answer = { answer: string; asked_question?: string; answer_kind?: "analytics" | "product_information" | "unsupported" | "clarification" | "execution_error"; conversation_id?: string; ai_summary?: string; ai_fallback_reason?: string; interpretation_engine?: string; planned_operations?: string[]; planner_status: "model_not_needed" | "model_used" | "model_unavailable" | "provider_timeout" | "provider_error" | "invalid_model_output" | "rejected_model_plan"; response_status: "answer_ready" | "unsupported_request" | "clarification_required" | "deterministic_fallback_failed"; execution_method: "model_planned_python" | "python_analytics" | "deterministic_fallback_used" | "none"; explanation_status: "not_attempted" | "generated" | "provider_timeout" | "provider_error" | "invalid_model_output" | "rejected_model_output"; model_used: boolean; fallback_used: boolean; analysis_results?: { capability: string; answer: string; reporting_period: unknown; facts: Record<string, unknown>; source: string; calculation: string; interpretation: string; citations: string[] }[]; mode: string; mode_label: string; source: string; generated_at: string; reporting_period: { from?: string | null; to?: string | null; first?: { from: string | null; to: string | null }; second?: { from: string | null; to: string | null } }; calculation: string; interpretation: string; citations: string[] };
 type ConversationTurn = { question: string; answer: Answer };
 type DemoConfig = { dataset: string; suggested_questions: string[]; report_types: { value: string; label: string }[]; departments: string[]; priorities: string[]; coordination_statuses: string[]; incident_references: string[]; capabilities: { key: string; label: string; description: string; filters: string[]; source: string; evidence: string }[] };
 type AiStatus = { status: string; message: string; model: string | null; model_version?: string | null; available: boolean; runtime: RuntimePolicy; configuration: DemoConfig };
@@ -35,6 +35,27 @@ const visibleSections = (canQuery: boolean, canReport: boolean, canCoordinate: b
 });
 const colors = ["#00334E", "#FF6600", "#64748B", "#94A3B8", "#0F766E"];
 const stamp = (value?: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "Not available";
+const executionLabel = (method: Answer["execution_method"]) => ({
+  model_planned_python: "Model plan · Python calculation",
+  python_analytics: "Python calculation",
+  deterministic_fallback_used: "Python fallback",
+  none: "No analysis performed",
+}[method]);
+const plannerMessage = (status: Answer["planner_status"]) => ({
+  model_not_needed: "The local model was not needed for this response.",
+  model_used: "The local model proposal passed validation; Python handles all calculations.",
+  model_unavailable: "The local model was unavailable. Supported questions use Python fallback.",
+  provider_timeout: "The local model took too long. Supported questions use Python fallback.",
+  provider_error: "The local model request failed. Supported questions use Python fallback.",
+  invalid_model_output: "The local model response could not be validated. Supported questions use Python fallback.",
+  rejected_model_plan: "The proposed analysis did not pass validation. Supported questions use Python fallback.",
+}[status]);
+const responseMessage = (status: Answer["response_status"]) => ({
+  answer_ready: "",
+  unsupported_request: "This request is not supported by the available synthetic data and analysis.",
+  clarification_required: "Please clarify the question before analysis can continue.",
+  deterministic_fallback_failed: "The analysis could not be completed. No result or citations were produced.",
+}[status]);
 
 function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor: string }) { return <label htmlFor={htmlFor} className="mb-1 block text-xs font-semibold text-ink">{children}</label>; }
 
@@ -149,9 +170,11 @@ export default function EfmIntelligence() {
         <div className="flex flex-wrap gap-2">{suggestions.map((item) => <button key={item} onClick={() => askQuestion(item)} disabled={ask.isPending} className="rounded-full border border-line px-3 py-1.5 text-left text-xs text-ink hover:border-brand/40 hover:bg-surface-alt disabled:opacity-50">{item}</button>)}</div>
         {ask.isError && <div className="mt-4 space-y-2"><ErrorState message={errorMessage(ask.error)} /><button type="button" className={buttonSecondary} disabled={ask.isPending || !question.trim()} onClick={() => ask.mutate(question)}>Retry question</button></div>}
         {answer && <div className="mt-5 rounded-lg border border-line bg-surface-alt p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded bg-brand/10 px-2 py-1 text-xs font-semibold text-brand">{answer.mode_label}</span><span className="text-xs text-ink-muted">{answer.model_used ? "Local model contributed to this response" : answer.fallback_used ? "Deterministic response; local model was not used" : "No model required for this response"}</span><button className={buttonSecondary} onClick={() => void copyAnswer()}>{copied ? <Check size={15} /> : <Clipboard size={15} />}{copied ? "Copied" : "Copy answer"}</button></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded bg-brand/10 px-2 py-1 text-xs font-semibold text-brand">{executionLabel(answer.execution_method)}</span><button className={buttonSecondary} onClick={() => void copyAnswer()}>{copied ? <Check size={15} /> : <Clipboard size={15} />}{copied ? "Copied" : "Copy answer"}</button></div>
+          <p className="mt-2 text-xs text-ink-muted">{plannerMessage(answer.planner_status)}</p>
+          {responseMessage(answer.response_status) && <p className="mt-2 rounded border border-warning/30 bg-warning/5 p-3 text-sm text-ink">{responseMessage(answer.response_status)}</p>}
           {copyError && <p role="status" className="mt-2 text-xs text-warning">{copyError}</p>}
-          <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-ink-muted">Question answered</p><p className="mt-1 text-sm text-ink">{answer.asked_question ?? question}</p><h3 className="mt-3 text-sm font-semibold text-ink">{answer.answer_kind === "product_information" ? "EFM-FIR overview" : answer.answer_kind === "clarification" || answer.answer_kind === "unsupported" ? "Clarification" : "Verified result"}</h3><p className="mt-1 text-sm leading-6 text-ink">{answer.answer}</p>
+          <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-ink-muted">Question answered</p><p className="mt-1 text-sm text-ink">{answer.asked_question ?? question}</p><h3 className="mt-3 text-sm font-semibold text-ink">{answer.answer_kind === "product_information" ? "EFM-FIR overview" : answer.answer_kind === "execution_error" ? "Analysis unavailable" : answer.answer_kind === "clarification" || answer.answer_kind === "unsupported" ? "Clarification" : "Verified result"}</h3><p className="mt-1 text-sm leading-6 text-ink">{answer.answer}</p>
           {answer.analysis_results && answer.analysis_results.length > 1 && <div className="mt-3 space-y-2" aria-label="Verified analytical operations">{answer.analysis_results.map((item) => <article key={item.capability} className="rounded border border-line bg-white p-3"><h4 className="text-sm font-semibold text-ink">{item.capability.replace(/_/g, " ")}</h4><p className="mt-1 whitespace-pre-line text-sm leading-6 text-ink">{item.answer}</p><details className="mt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium">Evidence and method</summary><p className="mt-2">Source: {item.source}</p><p className="mt-1">Calculation: {item.calculation}</p><p className="mt-1 break-words">References: {item.citations.join(", ") || "Record-level references are restricted."}</p></details></article>)}</div>}
           {answer.ai_summary && <div className="mt-3 rounded border border-info/30 bg-white p-3"><p className="text-xs font-semibold text-info">Actual local AI explanation · interpretation only</p><p className="mt-1 text-sm leading-6">{answer.ai_summary}</p></div>}
           {!answer.ai_summary && answer.ai_fallback_reason && <p className="mt-3 rounded border border-warning/30 bg-warning/5 p-3 text-xs text-ink">AI explanation status: {answer.ai_fallback_reason}</p>}

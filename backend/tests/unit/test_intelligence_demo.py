@@ -226,7 +226,10 @@ def test_product_question_bypasses_analytics_model_and_is_not_labeled_ai(monkeyp
     assert "Enterprise Fraud Management" in body["answer"]
     assert "ai_summary" not in body
     assert body["citations"] == []
-    assert body["model_execution"] == "not_needed"
+    assert body["planner_status"] == "model_not_needed"
+    assert body["response_status"] == "answer_ready"
+    assert body["execution_method"] == "none"
+    assert body["explanation_status"] == "not_attempted"
     assert body["model_used"] is False
     assert body["fallback_used"] is False
 
@@ -241,7 +244,9 @@ def test_unsupported_question_returns_clarification_not_fixture_count(monkeypatc
     assert "Try asking about incident counts" in body["answer"]
     assert "22 confirmed incidents" not in body["answer"]
     assert body["citations"] == []
-    assert body["model_execution"] == "unavailable"
+    assert body["planner_status"] == "model_unavailable"
+    assert body["response_status"] == "unsupported_request"
+    assert body["execution_method"] == "deterministic_fallback_used"
     assert body["fallback_used"] is True
 
 
@@ -507,7 +512,10 @@ def test_assistant_forwards_question_only_to_local_synthetic_model_and_returns_a
     assert captured["question"] == captured["summary_question"] == prompt
     assert captured["evidence"]["source_references"] == response.json()["citations"]
     assert response.json()["mode"] == "local_ai_query_plan_and_summary"
-    assert response.json()["model_execution"] == "model_assisted"
+    assert response.json()["planner_status"] == "model_used"
+    assert response.json()["response_status"] == "answer_ready"
+    assert response.json()["execution_method"] == "model_planned_python"
+    assert response.json()["explanation_status"] == "generated"
     assert response.json()["model_used"] is True
     assert response.json()["fallback_used"] is False
 
@@ -520,7 +528,9 @@ def test_assistant_uses_deterministic_fallback_when_local_model_is_unavailable(m
     assert response.json()["mode"] == "deterministic_demo"
     assert "ai_summary" not in response.json()
     assert response.json()["ai_fallback_reason"] == "Ollama missing"
-    assert response.json()["model_execution"] == "unavailable"
+    assert response.json()["planner_status"] == "model_unavailable"
+    assert response.json()["response_status"] == "answer_ready"
+    assert response.json()["execution_method"] == "deterministic_fallback_used"
     assert response.json()["model_used"] is False
     assert response.json()["fallback_used"] is True
 
@@ -534,10 +544,13 @@ def test_assistant_keeps_local_ai_explanation_when_plan_fails_semantic_validatio
     assert response.status_code == 200
     body = response.json()
     assert body["mode"] == "local_ai_summary_only"
-    assert body["interpretation_engine"] == "Deterministic validated fallback"
-    assert "No valid, authorized plan" in body["ai_fallback_reason"]
+    assert body["interpretation_engine"] == "Deterministic fallback"
+    assert "did not pass authorization or semantic validation" in body["ai_fallback_reason"]
     assert body["ai_summary"].startswith("The recorded")
-    assert body["model_execution"] == "summary_only_fallback"
+    assert body["planner_status"] == "rejected_model_plan"
+    assert body["response_status"] == "answer_ready"
+    assert body["execution_method"] == "deterministic_fallback_used"
+    assert body["explanation_status"] == "generated"
     assert body["model_used"] is True
     assert body["fallback_used"] is True
 
@@ -545,6 +558,7 @@ def test_assistant_keeps_local_ai_explanation_when_plan_fails_semantic_validatio
 def test_ollama_chat_request_disables_thinking_and_applies_structured_schema(monkeypatch):
     import json
     from app.services.local_ai import _request
+    from app.services.ai_providers import MIN_FREE_MEMORY_BYTES
     settings = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo", efm_demo_mode=True,
                         ai_enabled=True, ai_provider="ollama", ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
     captured = {}
@@ -560,6 +574,7 @@ def test_ollama_chat_request_disables_thinking_and_applies_structured_schema(mon
         return Response()
 
     monkeypatch.setattr("app.services.local_ai._open", open_request)
+    monkeypatch.setattr("app.services.local_ai.available_memory_bytes", lambda: MIN_FREE_MEMORY_BYTES)
     assert _request([{"role": "user", "content": "synthetic question"}], json_output=True,
                     json_schema={"type": "object"}, settings=settings) == "{}"
     assert captured["payload"]["think"] is False
@@ -1057,6 +1072,144 @@ def test_ollama_provider_adapter_reports_model_version_and_returns_chat_content(
     assert provider.chat([{"role": "user", "content": "Count synthetic records"}]) == "Synthetic answer"
     assert [request.get_method() for request, _timeout in calls] == ["GET", "POST"]
     assert all(timeout <= config.ai_timeout for _request, timeout in calls)
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    (TimeoutError("synthetic timeout"), "provider_timeout"),
+    (OSError("synthetic connection error"), "provider_error"),
+    (ValueError("malformed synthetic response"), "provider_error"),
+])
+def test_ollama_provider_classifies_transport_and_envelope_failures(failure, expected):
+    from app.services.ai_providers import provider_for
+
+    config = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                      efm_demo_mode=True, ai_enabled=True, ai_provider="ollama",
+                      ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    def fail(_request, *, timeout):
+        raise failure
+    provider = provider_for(config, fail)
+    assert provider is not None
+    result = provider.chat_result([{"role": "user", "content": "synthetic question"}])
+    assert result.status == expected
+    assert result.content is None
+    assert "synthetic" not in str(result)
+
+
+def test_ollama_provider_classifies_empty_model_content_as_invalid_output():
+    import json
+    from app.services.ai_providers import provider_for
+
+    config = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                      efm_demo_mode=True, ai_enabled=True, ai_provider="ollama",
+                      ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _limit): return json.dumps({"message": {"content": " "}}).encode()
+    provider = provider_for(config, lambda *_args, **_kwargs: Response())
+    assert provider is not None
+    result = provider.chat_result([{"role": "user", "content": "synthetic question"}])
+    assert result.status == "invalid_model_output"
+    assert result.content is None
+
+
+def test_local_ai_memory_preflight_keeps_inference_disabled_below_two_gib(monkeypatch):
+    from app.services.ai_providers import MIN_FREE_MEMORY_BYTES
+
+    config = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                      efm_demo_mode=True, ai_enabled=True, ai_provider="ollama",
+                      ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    monkeypatch.setattr("app.services.local_ai.available_memory_bytes", lambda: MIN_FREE_MEMORY_BYTES - 1)
+    assert local_ai._enabled(config) is False
+    monkeypatch.setattr("app.services.local_ai.available_memory_bytes", lambda: MIN_FREE_MEMORY_BYTES)
+    assert local_ai._enabled(config) is True
+
+
+def test_local_ai_status_reports_memory_gate_without_claiming_model_available(monkeypatch):
+    from app.services.ai_providers import MIN_FREE_MEMORY_BYTES
+
+    config = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                      efm_demo_mode=True, ai_enabled=True, ai_provider="ollama",
+                      ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    class Health:
+        endpoint_available = True
+        model_available = True
+        model_version = "synthetic-digest"
+        latency_ms = 5
+    monkeypatch.setattr("app.services.local_ai.available_memory_bytes", lambda: MIN_FREE_MEMORY_BYTES - 1)
+    monkeypatch.setattr("app.services.local_ai.provider_for", lambda *_args: type("Provider", (), {"health": lambda self: Health})())
+    result = local_ai.status(config)
+    assert result["model_available"] is True
+    assert result["available"] is False
+    assert result["status"] == "deterministic_fallback"
+    assert result["inference_preflight"] == "blocked"
+    assert "below the safe 2 GiB" in result["message"]
+
+
+@pytest.mark.parametrize(("model_response", "planner_status"), [
+    (None, "provider_timeout"),
+    (None, "provider_error"),
+    ("{malformed json", "invalid_model_output"),
+    (None, "rejected_model_plan"),
+])
+def test_api_reports_distinct_model_planner_failures(model_response, planner_status, monkeypatch):
+    import json
+
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"enabled": True, "available": True,
+                                                                  "model": "qwen3.5:0.8b", "message": "ready"})
+    def fake_request(*_args, **_kwargs):
+        if planner_status in {"provider_timeout", "provider_error"}:
+            local_ai._provider_status(planner_status)
+        if planner_status == "rejected_model_plan":
+            return json.dumps(contextual_plan_payload(
+                [{"intent": "incident_count"}], objective="Count incidents", supporting_text=["incidents"],
+            ))
+        return model_response
+    monkeypatch.setattr("app.services.local_ai._request", fake_request)
+    client, _ = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "What is the weather today?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["planner_status"] == planner_status
+    assert body["execution_method"] == "deterministic_fallback_used"
+    assert body["fallback_used"] is True
+    assert body["model_used"] is False
+
+
+def test_deterministic_fallback_failure_is_safe_and_explicit(monkeypatch):
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"enabled": False, "available": False})
+    monkeypatch.setattr("app.services.intelligence_workspace.answer_non_analytics_question", lambda _q: None)
+    monkeypatch.setattr("app.services.intelligence_workspace.answer_question", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("synthetic private details")))
+    client, _ = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "Which category is most frequent?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["response_status"] == "deterministic_fallback_failed"
+    assert body["execution_method"] == "none"
+    assert body["fallback_used"] is False
+    assert body["citations"] == []
+    assert "synthetic private details" not in response.text
+
+
+def test_validated_model_plan_execution_failure_returns_safe_failure(monkeypatch):
+    from app.services.local_ai import ContextualInterpretation, QueryPlan
+
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "message": "ready"})
+    monkeypatch.setattr("app.services.local_ai.interpret_contextual_question", lambda *_args, **_kwargs: ContextualInterpretation(
+        objective_kind="new_objective", objective="Count confirmed incidents", capability="incident_count",
+        parameters=QueryPlan(intent="incident_count")))
+    monkeypatch.setattr("app.services.intelligence_workspace.execute_plan", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("private synthetic failure detail")))
+    client, _ = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "How many confirmed incidents?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["planner_status"] == "model_used"
+    assert body["response_status"] == "deterministic_fallback_failed"
+    assert body["execution_method"] == "none"
+    assert body["model_used"] is True
+    assert body["fallback_used"] is False
+    assert body["citations"] == []
+    assert "private synthetic failure detail" not in response.text
 
 
 def test_contextual_planner_accepts_only_requested_multi_operation_plan(monkeypatch):

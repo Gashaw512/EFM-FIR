@@ -41,17 +41,27 @@ class IntelligenceResponse(BaseModel):
     facts: dict[str, Any] = Field(default_factory=dict)
     interpretation: str
     citations: list[str] = Field(default_factory=list)
-    answer_kind: Literal["analytics", "product_information", "unsupported", "clarification"] | None = None
+    answer_kind: Literal["analytics", "product_information", "unsupported", "clarification", "execution_error"] | None = None
     conversation_id: uuid.UUID | None = None
     ai_summary: str | None = None
     ai_fallback_reason: str | None = None
     interpretation_engine: str | None = None
     planned_operations: list[str] = Field(default_factory=list)
     analysis_results: list[IntelligenceOperationEvidence] = Field(default_factory=list)
-    model_execution: Literal[
-        "not_needed", "disabled", "unavailable", "no_validated_plan", "clarification",
-        "plan_only", "summary_only_fallback", "model_assisted",
-    ] | None = None
+    planner_status: Literal[
+        "model_not_needed", "model_used", "model_unavailable", "provider_timeout",
+        "provider_error", "invalid_model_output", "rejected_model_plan",
+    ]
+    response_status: Literal[
+        "answer_ready", "unsupported_request", "clarification_required", "deterministic_fallback_failed",
+    ]
+    execution_method: Literal[
+        "model_planned_python", "python_analytics", "deterministic_fallback_used", "none",
+    ]
+    explanation_status: Literal[
+        "not_attempted", "generated", "provider_timeout", "provider_error",
+        "invalid_model_output", "rejected_model_output",
+    ]
     model_used: bool = False
     fallback_used: bool = False
 

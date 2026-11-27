@@ -1,6 +1,8 @@
 """Application orchestration for the synthetic EFM Intelligence assistant."""
 from __future__ import annotations
 
+import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -12,6 +14,8 @@ from app.services.intelligence_capabilities import CAPABILITIES, available_capab
 from app.services.intelligence_conversations import ConversationContext, ReportingPeriod
 from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
 from app.services.intelligence_runtime import public_policy, runtime_policy
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ConversationUnavailable(Exception):
@@ -100,6 +104,27 @@ def _fallback(question: str, *, can_view_records: bool, ai_message: str | None =
     return result
 
 
+def _fallback_failure() -> dict:
+    """Safe response when Python could not complete its deterministic fallback."""
+    return {
+        "answer": "I couldn't complete that analysis. Please retry or ask a supported question.",
+        "answer_kind": "execution_error", "mode": "deterministic_fallback_failed",
+        "mode_label": "Analysis could not be completed", "source": "Synthetic EFM-FIR fixture",
+        "generated_at": datetime.now(UTC).isoformat(), "reporting_period": {"from": None, "to": None},
+        "calculation": "No calculation was completed.", "facts": {},
+        "interpretation": "No analytical result is available for this request.", "citations": [],
+    }
+
+
+def _planner_fallback_message(status: str) -> str:
+    return {
+        "provider_timeout": "The local model took too long. Python used the supported deterministic path.",
+        "provider_error": "The local model request failed. Python used the supported deterministic path.",
+        "invalid_model_output": "The local model response could not be validated. Python used the supported deterministic path.",
+        "rejected_model_plan": "The proposed plan did not pass authorization or semantic validation. Python used the supported deterministic path.",
+    }.get(status, "The local model was not available. Python used the supported deterministic path.")
+
+
 def answer_question(*, question: str, conversation_id: UUID | None, user_id: str,
                     permissions: set[str], db: Session) -> dict:
     """Coordinate context, model proposal, deterministic execution and audit."""
@@ -119,10 +144,27 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
             is_product_answer = bool(known and known.get("answer_kind") == "product_information")
             ai_state = None if is_product_answer else local_ai.status()
             interpretation = None
+            trace = None
+            planner_status = "model_not_needed" if is_product_answer else "model_unavailable"
+            explanation_status = "not_attempted"
+            response_status = "answer_ready"
+            execution_method = "none"
+            model_used = False
+            fallback_used = False
+
             if not is_product_answer and ai_state and ai_state.get("available"):
-                interpretation = local_ai.interpret_contextual_question(
-                    text, choices=_choices(permissions), context=prior_context,
-                )
+                try:
+                    with local_ai.capture_execution() as trace:
+                        interpretation = local_ai.interpret_contextual_question(
+                            text, choices=_choices(permissions), context=prior_context,
+                        )
+                except Exception as exc:
+                    _LOGGER.error("Intelligence planner failed (exception_type=%s)", type(exc).__name__)
+                    trace = trace or local_ai.AIExecutionTrace()
+                    trace.planner_status = "provider_error"
+                    interpretation = None
+                planner_status = (trace.planner_status if trace and trace.planner_status else
+                                  "model_used" if interpretation is not None else "rejected_model_plan")
                 if interpretation is not None and interpretation.capability != "clarification":
                     planned_operations = interpretation.operations or [interpretation.parameters]
                     if any(
@@ -131,85 +173,122 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
                         for operation in planned_operations
                     ):
                         interpretation = None
+                        planner_status = "rejected_model_plan"
 
             if is_product_answer:
                 result = known
-                model_execution = "not_needed"
-                model_used = False
-                fallback_used = False
             elif interpretation is not None and interpretation.clarification_required:
                 result = intelligence_workspace.model_clarification(interpretation.clarifying_question)
-                result["interpretation_engine"] = "Ollama contextual clarification"
+                result["interpretation_engine"] = "Validated local model clarification"
                 result["mode"] = "local_ai_clarification"
-                result["mode_label"] = f"Local AI clarification; {ai_state['model']}; no analysis performed"
-                model_execution = "clarification"
+                result["mode_label"] = "Clarification requested; no analysis performed"
+                planner_status = "model_used"
+                response_status = "clarification_required"
                 model_used = True
-                fallback_used = False
             elif interpretation is not None:
                 operations = interpretation.operations or [interpretation.parameters]
-                if len(operations) > 1:
-                    result = intelligence_workspace.execute_operations(operations, can_view_records=can_view_records)
-                    result["interpretation_engine"] = "Ollama structured multi-operation plan; validated capabilities"
-                    result["mode"] = "local_ai_multi_operation_plan"
-                    result["mode_label"] = f"Local AI planned {len(operations)} analyses; Python-calculated results; {ai_state['model']}"
+                try:
+                    if len(operations) > 1:
+                        result = intelligence_workspace.execute_operations(operations, can_view_records=can_view_records)
+                        result["interpretation_engine"] = "Validated model plan; deterministic Python calculations"
+                        result["mode"] = "local_ai_multi_operation_plan"
+                        result["mode_label"] = f"Model planned {len(operations)} analyses; Python calculated the results"
+                    else:
+                        result = intelligence_workspace.execute_plan(interpretation.parameters,
+                                                                      can_view_records=can_view_records)
+                        result["interpretation_engine"] = "Validated model plan; deterministic Python calculation"
+                        result["mode"] = "local_ai_plan_only"
+                        result["mode_label"] = "Model plan validated; Python calculated the result"
+                except Exception as exc:
+                    _LOGGER.error("Deterministic intelligence execution failed (exception_type=%s)", type(exc).__name__)
+                    result = _fallback_failure()
+                    response_status = "deterministic_fallback_failed"
                 else:
-                    result = intelligence_workspace.execute_plan(interpretation.parameters,
-                                                                  can_view_records=can_view_records)
-                    result["interpretation_engine"] = "Ollama contextual interpretation; validated capability"
-                    result["mode"] = "local_ai_plan_only"
-                    result["mode_label"] = f"Local AI plan accepted; Python-calculated result; {ai_state['model']}"
-                if interpretation.prior_context_references:
-                    result["context_references"] = interpretation.prior_context_references
-                evidence = {
-                    "verified_answer": result["answer"],
-                    "reporting_period": result["reporting_period"],
-                    "calculation": result["calculation"], "facts": result["facts"],
-                    "source": result["source"], "source_references": result["citations"],
-                }
-                prior_turns = _model_context(context) if prior_context else []
-                summary = (local_ai.summarize(text, evidence, context=prior_turns)
-                           if prior_turns else local_ai.summarize(text, evidence))
-                if summary:
-                    result["ai_summary"] = summary
-                    result["mode"] = "local_ai_query_plan_and_summary"
-                    result["mode_label"] = f"Actual local AI interpretation and explanation; {ai_state['model']}; Python remains authoritative"
-                    model_execution = "model_assisted"
-                    model_used = True
-                    fallback_used = False
-                else:
-                    result["ai_fallback_reason"] = "The contextual plan was accepted, but the optional model explanation was unavailable or rejected."
-                    model_execution = "plan_only"
-                    model_used = True
-                    fallback_used = False
+                    if interpretation.prior_context_references:
+                        result["context_references"] = interpretation.prior_context_references
+                    evidence = {
+                        "verified_answer": result["answer"],
+                        "reporting_period": result["reporting_period"],
+                        "calculation": result["calculation"], "facts": result["facts"],
+                        "source": result["source"], "source_references": result["citations"],
+                    }
+                    prior_turns = _model_context(context) if prior_context else []
+                    try:
+                        with local_ai.capture_execution() as summary_trace:
+                            summary = (local_ai.summarize(text, evidence, context=prior_turns)
+                                       if prior_turns else local_ai.summarize(text, evidence))
+                        explanation_status = (summary_trace.explanation_status
+                                              if summary_trace.explanation_status != "not_attempted"
+                                              else "rejected_model_output")
+                    except Exception as exc:
+                        _LOGGER.error("Intelligence explanation failed (exception_type=%s)", type(exc).__name__)
+                        summary = None
+                        explanation_status = "provider_error"
+                    if summary:
+                        result["ai_summary"] = summary
+                        result["mode"] = "local_ai_query_plan_and_summary"
+                        result["mode_label"] = "Local model explained verified results; Python remains authoritative"
+                        explanation_status = "generated"
+                    else:
+                        result["ai_fallback_reason"] = "The model plan was accepted; Python results remain authoritative, but a model-written explanation was not available."
+                    execution_method = "model_planned_python"
+                planner_status = "model_used"
+                model_used = True
             else:
-                message = ai_state.get("message") if ai_state and not ai_state.get("available") else None
-                result = _fallback(text, can_view_records=can_view_records, ai_message=message)
-                model_execution = (
-                    "disabled" if not ai_state or not ai_state.get("enabled") else
-                    "unavailable" if not ai_state.get("available") else "no_validated_plan"
-                )
-                model_used = False
-                fallback_used = True
-                if ai_state and ai_state.get("available"):
-                    result["interpretation_engine"] = "Deterministic validated fallback"
-                    result["ai_fallback_reason"] = "No valid, authorized plan was returned; this may reflect a provider error, invalid model output, or semantic validation rejection. Python used the supported deterministic path."
-                    if result.get("answer_kind") not in {"unsupported", "clarification", "product_information"}:
-                        evidence = {"verified_answer": result["answer"],
-                                    "reporting_period": result["reporting_period"],
-                                    "calculation": result["calculation"], "facts": result.get("facts", {}),
-                                    "source": result["source"], "source_references": result["citations"]}
-                        prior_turns = _model_context(context) if prior_context else []
-                        summary = (local_ai.summarize(text, evidence, context=prior_turns)
-                                   if prior_turns else local_ai.summarize(text, evidence))
-                        if summary:
-                            result["ai_summary"] = summary
-                            result["mode"] = "local_ai_summary_only"
-                            result["mode_label"] = f"Actual local AI explanation; {ai_state['model']}; Python result remains authoritative"
-                            model_execution = "summary_only_fallback"
-                            model_used = True
+                try:
+                    message = ai_state.get("message") if ai_state and not ai_state.get("available") else None
+                    result = _fallback(text, can_view_records=can_view_records, ai_message=message)
+                except Exception as exc:
+                    _LOGGER.error("Deterministic intelligence fallback failed (exception_type=%s)", type(exc).__name__)
+                    result = _fallback_failure()
+                    response_status = "deterministic_fallback_failed"
+                if response_status != "deterministic_fallback_failed":
+                    execution_method = "deterministic_fallback_used"
+                    fallback_used = True
+                    if result.get("answer_kind") == "unsupported":
+                        response_status = "unsupported_request"
+                    elif result.get("answer_kind") == "clarification":
+                        response_status = "clarification_required"
+                    if ai_state and ai_state.get("available"):
+                        result["interpretation_engine"] = "Deterministic fallback"
+                        result["ai_fallback_reason"] = _planner_fallback_message(planner_status)
+                        if planner_status == "model_unavailable":
+                            planner_status = trace.planner_status if trace and trace.planner_status else "rejected_model_plan"
+                        if result.get("answer_kind") not in {"unsupported", "clarification", "product_information"}:
+                            evidence = {"verified_answer": result["answer"],
+                                        "reporting_period": result["reporting_period"],
+                                        "calculation": result["calculation"], "facts": result.get("facts", {}),
+                                        "source": result["source"], "source_references": result["citations"]}
+                            prior_turns = _model_context(context) if prior_context else []
+                            try:
+                                with local_ai.capture_execution() as summary_trace:
+                                    summary = (local_ai.summarize(text, evidence, context=prior_turns)
+                                               if prior_turns else local_ai.summarize(text, evidence))
+                                explanation_status = (summary_trace.explanation_status
+                                                      if summary_trace.explanation_status != "not_attempted"
+                                                      else "rejected_model_output")
+                            except Exception as exc:
+                                _LOGGER.error("Fallback explanation failed (exception_type=%s)", type(exc).__name__)
+                                summary = None
+                                explanation_status = "provider_error"
+                            if summary:
+                                result["ai_summary"] = summary
+                                result["mode"] = "local_ai_summary_only"
+                                result["mode_label"] = "Local model explained deterministic results; Python remains authoritative"
+                                explanation_status = "generated"
+                                model_used = True
+                            elif explanation_status != "not_attempted":
+                                result["ai_fallback_reason"] = "Deterministic results are available, but the optional model explanation was not accepted."
 
             result.setdefault("answer_kind", "analytics")
-            result["model_execution"] = model_execution
+            if response_status == "answer_ready" and result.get("answer_kind") == "unsupported":
+                response_status = "unsupported_request"
+            if planner_status == "model_not_needed":
+                explanation_status = "not_attempted"
+            result["planner_status"] = planner_status
+            result["response_status"] = response_status
+            result["execution_method"] = execution_method
+            result["explanation_status"] = explanation_status
             result["model_used"] = model_used
             result["fallback_used"] = fallback_used
             result["conversation_id"] = str(current_id)
