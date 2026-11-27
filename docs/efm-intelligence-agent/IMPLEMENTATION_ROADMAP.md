@@ -1,5 +1,11 @@
 # Implementation Roadmap — EFM Intelligence Agent
 
+## Increment 1 status — typed conversational context and orchestration
+
+**Implemented on the current development branch; synthetic demo only.** The query endpoint now delegates to an orchestration service, maintains bounded typed owner-scoped context in process memory, validates local-model proposals against existing capabilities and filter choices, and runs approved analytics through deterministic Python services. The current frontend response contract was retained. No database schema, migration, role grant, or live-source integration changed. Focused tests are documented in [Development and Testing](DEVELOPMENT_AND_TESTING.md); architecture and limits are in [Architecture](ARCHITECTURE.md).
+
+This does not complete model quality evaluation, persistent/multi-worker context, production retrieval, or authorization redesign. Continue to require business, data-owner, IT, and Information Security approval before any non-synthetic data access.
+
 **Planning basis:** assessment as of 26 November 2026. Timeline is indicative and depends on approvals, infrastructure and resource availability.
 
 ## 1. Phase overview

@@ -1,0 +1,44 @@
+# EFM Intelligence — Increment 1 Architecture
+
+**Status:** Implemented as a synthetic-only development-branch increment; not approved for production.  
+**Scope:** Typed conversational context and server-side orchestration. No persistence, schema change, new role, or Clari5 integration.
+
+## Request flow
+
+```text
+Authenticated React workspace
+        │ POST /api/intelligence-demo/query (question + optional conversation UUID)
+        ▼
+Existing FastAPI authentication and incident-view permission check
+        ▼
+Intelligence orchestrator
+  ├─ owner-scoped ephemeral context (bounded and serialized per conversation)
+  ├─ optional local-model contextual interpretation (strict Pydantic schema)
+  ├─ allowlist and contextual validation
+  ├─ existing Python analytics over the fixed synthetic fixture
+  ├─ optional local-model explanation from minimized calculated evidence
+  └─ safe audit metadata; no raw question or result payload
+        ▼
+Existing response contract: verified answer, reporting period, method, citations,
+interpretation/fallback label, timestamp and conversation UUID
+```
+
+The local model proposes an existing analytics capability and bounded parameters. It has no tool execution, database connection, SQL, Python, shell, incident mutation, or authorization responsibility. The server validates model output and performs all calculations in Python. If the model is unavailable or its proposal is rejected, the existing deterministic supported-intent path remains available and labels the fallback.
+
+## Typed, bounded context
+
+`ConversationContext` and `ConversationTurn` are Pydantic models with forbidden extra fields. The context contains a UUID, short objective, prior question, bounded response summary, allowlisted capability, bounded filters, optional reporting period, optional category/channel/region, up to 24 synthetic record references, and timestamps. References must use the synthetic fixture prefixes. Context is kept in process memory, owned by the authenticated user, capped by conversation/turn limits, expires after 30 idle minutes, and is deleted on an explicit clear request. Per-conversation locking prevents concurrent turns from planning against stale state.
+
+The model receives only the latest bounded context needed for a follow-up. It does not receive a general conversation transcript, raw database content, or unrestricted records. Current-turn evidence is required for a new objective; a continuation can retain only validated prior filters or references. Unsupported, causal, ambiguous, or scope-expanding requests abstain or ask a validated clarification.
+
+## Authorization and audit
+
+The existing endpoint requires the existing incident-view or explicit oversight permission. It does not add or broaden roles. Record-level references are included only where the existing record-view permission allows them; oversight-only access remains aggregate. Conversation identifiers are user-scoped, and a foreign/expired identifier is not readable. Audit records identify the synthetic query action without retaining the question or answer payload.
+
+## Explicit limitations
+
+- Context is process-local and disappears on restart; multiple workers would not share it. The current deployment pattern for this feature must use one process until an approved shared store is designed.
+- Channel is represented in the type but is not an active analytics filter in this prototype.
+- Model behavior is not guaranteed; validation and deterministic fallback are authoritative.
+- This is synthetic demo behavior only. No live EFM-FIR retrieval, Clari5, institutional document retrieval, or production authorization model is added.
+- A future persistent conversation store requires a separate privacy, retention, access, migration, and audit decision.
