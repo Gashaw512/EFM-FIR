@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.core.config import Settings, get_settings
+from app.services.ai_runtime_control import read_requested
 
 
 @dataclass(frozen=True)
@@ -32,12 +33,13 @@ def runtime_policy(settings: Settings | None = None) -> RuntimePolicy:
             conversation_mode="disabled",
         )
     if config.efm_demo_mode:
+        ai_requested, state_error = read_requested(config)
         return RuntimePolicy(
             deployment_environment=environment,
             operating_profile="isolated_demonstration",
             enabled=True,
             data_source="synthetic_v1",
-            ai_provider=config.ai_provider.casefold() if config.ai_enabled else None,
+            ai_provider=config.ai_provider.casefold() if ai_requested and not state_error else None,
             coordination_mode="process_local_synthetic",
             conversation_mode="process_local_user_scoped",
         )

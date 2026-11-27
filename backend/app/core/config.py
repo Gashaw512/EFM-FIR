@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     ai_base_url: str = "http://127.0.0.1:11434"
     ai_timeout: int = Field(default=20, ge=1, le=90)
     ai_max_output_tokens: int = Field(default=400, ge=64, le=1200)
+    ai_runtime_state_path: Path = Field(default_factory=lambda: Path.home() / ".local" / "state" / "efm-fir" / "ai-runtime.json")
     business_timezone: str = "Africa/Addis_Ababa"
 
     @field_validator("business_timezone")

@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
+$environmentSnapshot = Save-DemoProcessEnvironment
 try {
     Import-DemoEnvironment
     $failed = $false
@@ -35,12 +36,14 @@ print("PASS isolated demo PostgreSQL connection; no records queried")
         Write-Host $ollamaCheck.Detail
         if (-not $ollamaCheck.LoopbackOnly) { Write-Host 'FAIL Ollama listener is not confirmed loopback-only.' -ForegroundColor Red; $failed = $true }
     } else { Write-Host 'INFO Ollama not installed; local AI is unavailable. Deterministic mode remains available.' -ForegroundColor Yellow }
-    if ($env:AI_ENABLED -eq 'true' -and (-not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly)) {
-        Write-Host 'FAIL AI_ENABLED=true but Ollama endpoint, configured model, or loopback binding is missing.' -ForegroundColor Red; $failed = $true
-    }
+    $summary = Get-DemoRuntimeSummary
+    if ($summary) { Write-Host "AI requested=$($summary.ai_requested); effective=$($summary.ai_effective): $($summary.ai_message)" }
+    else { Write-Host 'WARN AI runtime status could not be read; application health checks remain independent.' -ForegroundColor Yellow }
     if ($failed) { throw 'One or more local demo checks failed. Review the specific diagnostic above.' }
     Write-Host 'All required local demo checks passed.' -ForegroundColor Green
 } catch {
     Write-Error $_
     exit 1
+} finally {
+    Restore-DemoProcessEnvironment $environmentSnapshot
 }

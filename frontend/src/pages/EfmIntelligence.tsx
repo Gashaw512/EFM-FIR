@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ArrowDownToLine, Bot, Check, Clipboard, FileSpreadsheet, Info, MessageSquareText, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { Activity, ArrowDownToLine, Bot, Check, Clipboard, FileSpreadsheet, Info, LoaderCircle, MessageSquareText, Power, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -20,7 +20,7 @@ type RuntimePolicy = { deployment_environment: string; operating_profile: string
 type Answer = { answer: string; asked_question?: string; answer_kind?: "analytics" | "product_information" | "unsupported" | "clarification" | "execution_error"; conversation_id?: string; ai_summary?: string; ai_fallback_reason?: string; interpretation_engine?: string; planned_operations?: string[]; planner_status: "model_not_needed" | "model_used" | "model_unavailable" | "provider_timeout" | "provider_error" | "invalid_model_output" | "rejected_model_plan"; response_status: "answer_ready" | "unsupported_request" | "clarification_required" | "deterministic_fallback_failed"; execution_method: "model_planned_python" | "python_analytics" | "deterministic_fallback_used" | "none"; explanation_status: "not_attempted" | "generated" | "provider_timeout" | "provider_error" | "invalid_model_output" | "rejected_model_output"; model_used: boolean; fallback_used: boolean; analysis_results?: { capability: string; answer: string; reporting_period: unknown; facts: Record<string, unknown>; source: string; calculation: string; interpretation: string; citations: string[] }[]; mode: string; mode_label: string; source: string; generated_at: string; reporting_period: { from?: string | null; to?: string | null; first?: { from: string | null; to: string | null }; second?: { from: string | null; to: string | null } }; calculation: string; interpretation: string; citations: string[] };
 type ConversationTurn = { question: string; answer: Answer };
 type DemoConfig = { dataset: string; suggested_questions: string[]; report_types: { value: string; label: string }[]; departments: string[]; priorities: string[]; coordination_statuses: string[]; incident_references: string[]; capabilities: { key: string; label: string; description: string; filters: string[]; source: string; evidence: string }[] };
-type AiStatus = { status: string; message: string; model: string | null; model_version?: string | null; available: boolean; runtime: RuntimePolicy; configuration: DemoConfig };
+type AiStatus = { status: string; message: string; model: string | null; model_version?: string | null; available: boolean; requested_enabled: boolean; effective_state: "deployment_disabled" | "runtime_state_error" | "disabled" | "blocked_memory" | "provider_unavailable" | "model_unavailable" | "available"; inference_preflight: "passed" | "blocked"; runtime: RuntimePolicy; configuration: DemoConfig };
 type CoordinationRequest = { id: string; incident_reference: string; department: string; subject: string; description: string; due_date: string; priority: string; status: string; response: string | null; overdue?: boolean; history: { at: string; event: string; note?: string; previous_department?: string; new_department?: string }[] };
 type Report = { report_type: string; executive_summary: string; ai_summary?: string; counts: Analytics["counts"]; period: Analytics["period"]; by_category: Analytics["by_category"]; by_method: Analytics["by_method"]; by_month: Analytics["by_month"]; by_region: Analytics["by_region"]; financial_exposure_by_currency: Analytics["financial_exposure_by_currency"]; sources: Analytics["sources"]; calculation: string; recommendations: string[]; coordination_summary?: { request_count: number; overdue_count: number; by_status: Record<string, number> } };
 type SampleReport = { summary: string; report_id: string; imported_at: string; counts: { accepted_rows: number; rejected_rows: number; alerts: number; report_rows: number }; aggregates_by_currency: { currency: string; alert_count: number; amount_under_monitoring: string }[]; rows: { row: number; reference: string; date: string; scenario: string; alert_count: number; status: string }[]; rejected_rows: { row: number; reasons: string[] }[]; cross_source_comparison: { interpretation: string; periods: { month: string; confirmed_incidents: number; monitoring_report_rows: number }[] } };
@@ -56,6 +56,20 @@ const responseMessage = (status: Answer["response_status"]) => ({
   clarification_required: "Please clarify the question before analysis can continue.",
   deterministic_fallback_failed: "The analysis could not be completed. No result or citations were produced.",
 }[status]);
+const aiStatusLabel = (state: AiStatus["effective_state"] | undefined, requested: boolean, checking = false) => checking ? "Checking AI availability" : ({
+  deployment_disabled: "AI disabled",
+  runtime_state_error: "AI temporarily unavailable",
+  disabled: "AI disabled",
+  blocked_memory: "AI blocked by memory requirements",
+  provider_unavailable: requested ? "AI enabled but temporarily unavailable" : "AI provider unavailable",
+  model_unavailable: requested ? "AI enabled but temporarily unavailable" : "AI provider unavailable",
+  available: "AI enabled and available",
+} as const)[state ?? "deployment_disabled"];
+function aiControlError(error: unknown) {
+  const candidate = error as { response?: { data?: { detail?: string | { message?: string } } } };
+  const detail = candidate.response?.data?.detail;
+  return typeof detail === "string" ? detail : detail?.message ?? errorMessage(error);
+}
 
 function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor: string }) { return <label htmlFor={htmlFor} className="mb-1 block text-xs font-semibold text-ink">{children}</label>; }
 
@@ -66,6 +80,7 @@ export default function EfmIntelligence() {
   const canCreate = can("incident.edit");
   const canReview = can("incident.review");
   const canReport = can("report.view");
+  const canManageAi = can("system.health.manage");
   const [section, setSection] = useState<Section>(canQuery ? "Intelligence" : "Report demo");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -91,6 +106,9 @@ export default function EfmIntelligence() {
   });
   const aiStatus = useQuery({ queryKey: ["intelligence-ai-status"], enabled: canQuery || canReport, refetchInterval: 30000, queryFn: async () => (await api.get<AiStatus>("/intelligence-demo/ai-status")).data });
   const runtimeEnabled = aiStatus.data?.runtime.enabled === true;
+  const aiRuntime = useMutation({ mutationFn: async (requested_enabled: boolean) => (await api.put<AiStatus>("/intelligence-demo/ai-runtime", { requested_enabled })).data,
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-status"] }); },
+    onError: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-status"] }); } });
   const suggestions = aiStatus.data?.configuration.suggested_questions ?? [];
   const demoConfig = aiStatus.data?.configuration;
   const workflowStatus = (key: string) => demoConfig?.coordination_statuses.find((status) => status.toLowerCase().replace(/ /g, "_") === key) ?? key;
@@ -146,8 +164,21 @@ export default function EfmIntelligence() {
     <PageHeader title="EFM Intelligence" description="Ask evidence-led questions about the isolated synthetic confirmed-incident dataset." />
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-ink">
       <Info size={17} className="shrink-0 text-warning" aria-hidden /><span className="min-w-0 flex-1"><strong>{runtimeEnabled ? "ISOLATED DEMONSTRATION · SYNTHETIC DATA ONLY" : aiStatus.data?.runtime ? "EFM INTELLIGENCE DISABLED FOR THIS DEPLOYMENT" : "VERIFYING DEPLOYMENT PROFILE"}</strong><br /><span className="text-xs text-ink-muted">{runtimeEnabled ? "No live incident records, Clari5 connection, or external AI service is used." : aiStatus.isError ? "Deployment profile could not be verified. Intelligence data is not available." : aiStatus.data?.runtime ? "The server has disabled this Intelligence workspace." : "Synthetic or operational data mode will not be assumed until the server responds."}</span></span>
-      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-xs"><Bot size={14} />{!runtimeEnabled ? "Unavailable" : aiStatus.data?.available ? `Local model ready` : "Deterministic fallback"}</span>
+      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-xs"><Bot size={14} />{aiStatus.isLoading ? "Checking AI availability" : aiStatus.data ? aiStatusLabel(aiStatus.data.effective_state, aiStatus.data.requested_enabled) : "AI status unavailable"}</span>
+      {canManageAi && runtimeEnabled && aiStatus.data && <div className="flex items-center gap-2">
+        <span className="text-xs text-ink-muted">{aiStatus.data.requested_enabled ? "Requested on" : "Requested off"}</span>
+        <button type="button" role="switch" aria-checked={aiStatus.data.requested_enabled} aria-label={aiStatus.data.requested_enabled ? "Disable local AI" : "Request local AI enablement"}
+          disabled={aiRuntime.isPending || aiStatus.isFetching || (aiStatus.data.effective_state === "runtime_state_error")}
+          onClick={() => aiRuntime.mutate(!aiStatus.data?.requested_enabled)}
+          className={`inline-flex min-h-9 items-center gap-2 rounded-md border px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${aiStatus.data.requested_enabled ? "border-brand bg-brand text-white" : "border-line bg-white text-ink"}`}>
+          {aiRuntime.isPending || aiStatus.isFetching ? <LoaderCircle size={15} className="animate-spin" /> : <Power size={15} />}
+          {aiStatus.data.requested_enabled ? "Disable AI" : "Enable AI"}
+        </button>
+      </div>}
     </div>
+    {aiStatus.data && runtimeEnabled && <p className="-mt-3 text-xs text-ink-muted">{aiStatus.data.message}{aiStatus.data.effective_state === "blocked_memory" ? " The server will not run inference until at least 2 GiB is available." : ""}</p>}
+    {aiRuntime.isError && <p role="alert" className="-mt-3 rounded border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-ink">{aiControlError(aiRuntime.error)}</p>}
+    {aiRuntime.isSuccess && <p role="status" className="-mt-3 text-xs text-ink-muted">AI setting saved. Availability is determined by the server preflight.</p>}
     {runtimeEnabled && <nav aria-label="Related EFM-FIR workspaces" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">{canQuery && <Link to="/intelligence" className="font-medium text-brand underline underline-offset-2">Historical Intelligence</Link>}{canReport && <Link to="/reports" className="font-medium text-brand underline underline-offset-2">Reports & Analytics</Link>}{canQuery && <Link to="/incidents" className="font-medium text-brand underline underline-offset-2">Incident Registry</Link>}</nav>}
     {!runtimeEnabled && <Card><EmptyState title={aiStatus.isError ? "Deployment profile could not be verified" : "EFM Intelligence is unavailable"} description={aiStatus.isError ? "The server has not confirmed an enabled Intelligence operating profile. No synthetic or operational data is shown." : "The server has disabled this workspace for the current deployment."} /></Card>}
     {runtimeEnabled && <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="EFM Intelligence workspace">

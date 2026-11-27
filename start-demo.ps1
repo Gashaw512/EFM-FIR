@@ -1,5 +1,6 @@
 param([switch]$NoBrowser)
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
+$environmentSnapshot = Save-DemoProcessEnvironment
 
 try {
     $createdDemoState = $false
@@ -9,17 +10,13 @@ try {
     }
 
     $ollamaCheck = Get-OllamaDiagnostics
-    if ($env:AI_ENABLED -eq 'true' -and (-not $ollamaCheck.Installed -or -not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly)) {
-        throw "AI_ENABLED=true but the actual local model preflight failed: $($ollamaCheck.Detail). Disable AI in .env.demo for deterministic fallback, or install/start Ollama and explicitly pull $script:DemoModel."
-    }
-    if ($env:AI_ENABLED -eq 'true') {
-        $hardware = Get-DemoHardware
-        if ($hardware.Available -and ($hardware.TotalGiB -lt 6 -or $hardware.AvailableGiB -lt 2)) {
-            throw "AI is enabled but available memory is below the small-model minimum (6 GiB total / 2 GiB free). $($hardware.Gpu)"
-        }
-        if (-not $hardware.Available) {
-            Write-Warning "Could not inspect RAM using Windows CIM. Startup will continue because configured Ollama is reachable; confirm the actual question test before presenting. $($hardware.Gpu)"
-        }
+    $hardware = Get-DemoHardware
+    $aiRequested = $env:AI_ENABLED -eq 'true'
+    $aiMemorySafe = $hardware.Available -and $hardware.AvailableGiB -ge 2
+    if ($aiRequested -and -not $aiMemorySafe) {
+        Write-Warning "AI was requested but is blocked because available RAM is below 2 GiB or could not be checked. The application will start with deterministic fallback; AI inference remains blocked. $($hardware.Gpu)"
+    } elseif ($aiRequested -and (-not $ollamaCheck.Installed -or -not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly)) {
+        Write-Warning "AI was requested but local Ollama preflight is unavailable: $($ollamaCheck.Detail). The application will start with deterministic fallback."
     }
 
     $backend = Join-Path $script:RepoRoot 'backend'
@@ -94,8 +91,12 @@ try {
     Write-Host 'EFM-FIR local synthetic demo is running.' -ForegroundColor Green
     Write-Host 'Frontend: http://127.0.0.1:5173/login'
     Write-Host 'Backend:  http://127.0.0.1:8000'
-    if ($env:AI_ENABLED -eq 'true') { Write-Host "Local AI preflight passed: $($ollamaCheck.Detail)" -ForegroundColor Green }
-    else { Write-Host 'AI is disabled; the interface will state that deterministic fallback is being used.' -ForegroundColor Yellow }
+    $summary = Get-DemoRuntimeSummary
+    if ($summary) {
+        Write-Host "Profile: $($summary.profile); database: $($summary.database); AI requested: $($summary.ai_requested); AI effective: $($summary.ai_effective)"
+        if ($summary.ai_effective -eq 'available') { Write-Host $summary.ai_message -ForegroundColor Green }
+        else { Write-Host $summary.ai_message -ForegroundColor Yellow }
+    } else { Write-Warning 'Application started, but safe runtime summary could not be collected; use .\check-demo.ps1.' }
     if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:5173/login' }
 } catch {
     if ($createdDemoState -and (Test-Path -LiteralPath $script:DemoStatePath)) {
@@ -109,4 +110,6 @@ try {
     }
     Write-Error $_
     exit 1
+} finally {
+    Restore-DemoProcessEnvironment $environmentSnapshot
 }

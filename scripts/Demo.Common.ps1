@@ -4,7 +4,30 @@ $ErrorActionPreference = 'Stop'
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:DemoEnvPath = Join-Path $script:RepoRoot '.env.demo'
 $script:DemoStatePath = Join-Path $script:RepoRoot '.demo-state'
+$script:DemoRuntimeStatePath = Join-Path $env:LOCALAPPDATA 'EFM-FIR\demo-ai-runtime.json'
 $script:DemoModel = 'qwen3.5:0.8b'
+
+function Save-DemoProcessEnvironment {
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    @('APP_NAME','APP_ENV','DATABASE_URL','EFM_DEMO_MODE','JWT_SECRET','JWT_ALGORITHM','ACCESS_TOKEN_EXPIRE_MINUTES',
+      'FIELD_ENCRYPTION_KEY','HMAC_LOOKUP_KEY','CORS_ORIGINS','INCIDENT_ID_PREFIX','INCIDENT_ID_SEQ_DIGITS','BUSINESS_TIMEZONE',
+      'AI_ENABLED','AI_PROVIDER','AI_MODEL','AI_BASE_URL','AI_TIMEOUT','AI_MAX_OUTPUT_TOKENS',
+      'AI_RUNTIME_STATE_PATH','EFM_DEMO_PYTHON') | ForEach-Object { [void]$names.Add($_) }
+    if (Test-Path -LiteralPath $script:DemoEnvPath) {
+        foreach ($line in Get-Content -LiteralPath $script:DemoEnvPath) {
+            if ($line -match '^\s*#' -or $line -notmatch '=') { continue }
+            $name = ($line -split '=', 2)[0].Trim()
+            if ($name -match '^[A-Z][A-Z0-9_]*$') { [void]$names.Add($name) }
+        }
+    }
+    $values = @{}
+    foreach ($name in $names) { $values[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+    return $values
+}
+
+function Restore-DemoProcessEnvironment([hashtable]$Snapshot) {
+    foreach ($name in $Snapshot.Keys) { [Environment]::SetEnvironmentVariable($name, $Snapshot[$name], 'Process') }
+}
 
 function Import-DemoEnvironment {
     if (-not (Test-Path -LiteralPath $script:DemoEnvPath)) {
@@ -18,6 +41,8 @@ function Import-DemoEnvironment {
         if ($name -notmatch '^[A-Z][A-Z0-9_]*$') { throw "Invalid setting name in .env.demo: $name" }
         [Environment]::SetEnvironmentVariable($name, $value, 'Process')
     }
+    if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is unavailable; cannot create a private AI runtime state location.' }
+    $env:AI_RUNTIME_STATE_PATH = $script:DemoRuntimeStatePath
     if ($env:AI_MODEL) { $script:DemoModel = $env:AI_MODEL }
     if ($env:EFM_DEMO_MODE -ne 'true') { throw 'EFM_DEMO_MODE must be true for the local demo scripts.' }
     $backendPython = Join-Path $script:RepoRoot 'backend\.venv\Scripts\python.exe'
@@ -85,6 +110,24 @@ function Get-DemoHardware {
     } catch {
         return [pscustomobject]@{ Available = $false; TotalGiB = $null; AvailableGiB = $null; Gpu = 'Hardware inventory is not accessible to this process.' }
     }
+}
+
+function Get-DemoRuntimeSummary {
+    $python = $env:EFM_DEMO_PYTHON
+    $code = @'
+import json
+from sqlalchemy.engine import make_url
+from app.core.config import get_settings
+from app.services.local_ai import status
+s=get_settings(); u=make_url(s.database_url); a=status(s)
+print(json.dumps({"profile":"isolated synthetic demo", "database":u.database, "ai_requested":a["requested_enabled"], "ai_effective":a["effective_state"], "ai_message":a["message"]}))
+'@
+    Push-Location (Join-Path $script:RepoRoot 'backend')
+    try {
+        $output = $code | & $python - 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return ($output | ConvertFrom-Json)
+    } finally { Pop-Location }
 }
 
 function Get-DemoTcpListeners([int]$Port) {

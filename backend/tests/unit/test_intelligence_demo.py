@@ -1,6 +1,7 @@
 """Pure unit tests for the synthetic-only intelligence parser and answer builder."""
 from io import BytesIO, StringIO
 import csv
+from pathlib import Path
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier, Lock, Thread
 from time import sleep
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 
 from app.api.deps import AuthContext, get_auth_context
 from app.api.intelligence_demo import _require, router
+from app.api import intelligence_demo as intelligence_demo_api
 from app.db.session import get_db
 from app.services.intelligence_demo import (
     EFM_SYNTHETIC_RECORDS,
@@ -27,6 +29,16 @@ from app.services.intelligence_workspace import analytics, answer_question
 from app.services import coordination_demo, local_ai
 from app.services.intelligence_conversations import ConversationStore, conversations
 from app.core.config import Settings, require_demo_database_scope, validate_demo_database_scope
+from app.core.permissions import SYSTEM_HEALTH_MANAGE
+
+
+@pytest.fixture
+def ai_runtime_state_path():
+    path = Path(__file__).resolve().parent / f".ai-runtime-test-{uuid4()}.json"
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
 
 
 class AuditOnlyDatabase:
@@ -185,6 +197,156 @@ def test_api_requires_authentication_and_protects_sample_downloads():
     xlsx = analyst.get("/api/intelligence-demo/sample-report.xlsx")
     assert xlsx.status_code == 200
     assert xlsx.content.startswith(b"PK")
+
+
+def test_ai_runtime_control_requires_existing_admin_permission(monkeypatch, ai_runtime_state_path):
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    denied, denied_db = api_client({"incident.view"})
+    response = denied.put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": False})
+    assert response.status_code == 403
+    assert denied_db.added == []
+    assert not settings.ai_runtime_state_path.exists()
+    anonymous_app = FastAPI()
+    anonymous_app.include_router(router, prefix="/api")
+    anonymous_app.dependency_overrides[get_db] = lambda: AuditOnlyDatabase()
+    anonymous = TestClient(anonymous_app)
+    assert anonymous.put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": True}).status_code == 401
+
+
+def test_ai_runtime_enable_is_rejected_when_preflight_blocks(monkeypatch, ai_runtime_state_path):
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(intelligence_demo_api.local_ai, "enable_preflight",
+                        lambda _settings: (False, "blocked_memory", "AI requires 2 GiB; it remains disabled."))
+    client, audit_db = api_client({SYSTEM_HEALTH_MANAGE})
+    response = client.put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": True})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "blocked_memory"
+    assert not settings.ai_runtime_state_path.exists()
+    assert audit_db.added == []
+
+
+def test_authorized_ai_runtime_change_persists_shared_server_state(monkeypatch, ai_runtime_state_path):
+    from app.services.ai_runtime_control import read_requested
+
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(intelligence_demo_api.local_ai, "enable_preflight",
+                        lambda _settings: (True, "available", "Preflight passed."))
+    client, audit_db = api_client({SYSTEM_HEALTH_MANAGE})
+    response = client.put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": True})
+    assert response.status_code == 200
+    assert response.json()["requested_enabled"] is True
+    assert read_requested(settings) == (True, False)
+    assert len(audit_db.added) == audit_db.commits == 1
+    assert audit_db.added[0].action == "SYNTHETIC_AI_RUNTIME_CHANGED"
+
+
+def test_authorized_ai_disable_does_not_require_model_or_memory_preflight(monkeypatch, ai_runtime_state_path):
+    from app.services.ai_runtime_control import write_requested, read_requested
+
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=True, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    write_requested(True, settings)
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(intelligence_demo_api.local_ai, "enable_preflight",
+                        lambda *_args: pytest.fail("disable must not require enable preflight"))
+    client, audit_db = api_client({SYSTEM_HEALTH_MANAGE})
+    response = client.put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": False})
+    assert response.status_code == 200
+    assert response.json()["requested_enabled"] is False
+    assert read_requested(settings) == (False, False)
+    assert audit_db.added[0].previous_value == {"requested_enabled": True}
+    assert audit_db.added[0].new_value == {"requested_enabled": False}
+
+
+def test_ai_runtime_state_is_restored_if_audit_commit_fails(monkeypatch, ai_runtime_state_path):
+    from app.services.ai_runtime_control import read_requested
+
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(intelligence_demo_api.local_ai, "enable_preflight",
+                        lambda _settings: (True, "available", "Preflight passed."))
+
+    class FailingAuditDatabase:
+        def add(self, _record): pass
+        def commit(self): raise RuntimeError("synthetic commit failure")
+        def rollback(self): pass
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    user = SimpleNamespace(id=uuid4(), full_name="Synthetic Test Administrator")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=user, permissions={SYSTEM_HEALTH_MANAGE}, jti="synthetic-jti", token_expires_at=None
+    )
+    app.dependency_overrides[get_db] = lambda: FailingAuditDatabase()
+    response = TestClient(app).put("/api/intelligence-demo/ai-runtime", json={"requested_enabled": True})
+    assert response.status_code == 503
+    assert read_requested(settings) == (False, False)
+
+
+@pytest.mark.parametrize("memory", [None, 2 * 1024**3 - 1])
+def test_local_ai_enable_preflight_blocks_unknown_or_insufficient_memory(monkeypatch, ai_runtime_state_path, memory):
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    monkeypatch.setattr(local_ai, "available_memory_bytes", lambda: memory)
+    monkeypatch.setattr(local_ai, "provider_for", lambda *_args: pytest.fail("provider must not be contacted before memory passes"))
+    allowed, reason, _message = local_ai.enable_preflight(settings)
+    assert allowed is False
+    assert reason == ("memory_unverified" if memory is None else "blocked_memory")
+
+
+def test_local_ai_status_does_not_contact_provider_when_memory_is_low(monkeypatch, ai_runtime_state_path):
+    from app.services.ai_runtime_control import write_requested
+
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=False, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    write_requested(True, settings)
+    monkeypatch.setattr(local_ai, "available_memory_bytes", lambda: 1)
+    monkeypatch.setattr(local_ai, "provider_for", lambda *_args: pytest.fail("status must not contact Ollama below the memory threshold"))
+    result = local_ai.status(settings)
+    assert result["requested_enabled"] is True
+    assert result["available"] is False
+    assert result["effective_state"] == "blocked_memory"
+    assert "2 GiB" in result["message"]
+
+
+def test_ai_runtime_state_malformed_file_fails_closed(ai_runtime_state_path):
+    from app.services.ai_runtime_control import read_requested
+
+    settings = Settings(
+        app_env="development", efm_demo_mode=True,
+        database_url="postgresql+psycopg://demo:demo@127.0.0.1/efm_fir_demo",
+        ai_enabled=True, ai_runtime_state_path=ai_runtime_state_path,
+    )
+    settings.ai_runtime_state_path.write_text("not-json", encoding="utf-8")
+    assert read_requested(settings) == (False, True)
 
 
 def test_authorized_api_query_and_upload_write_only_minimal_audit_events():
@@ -1139,9 +1301,9 @@ def test_local_ai_status_reports_memory_gate_without_claiming_model_available(mo
     monkeypatch.setattr("app.services.local_ai.available_memory_bytes", lambda: MIN_FREE_MEMORY_BYTES - 1)
     monkeypatch.setattr("app.services.local_ai.provider_for", lambda *_args: type("Provider", (), {"health": lambda self: Health})())
     result = local_ai.status(config)
-    assert result["model_available"] is True
+    assert result["model_available"] is False
     assert result["available"] is False
-    assert result["status"] == "deterministic_fallback"
+    assert result["effective_state"] == "blocked_memory"
     assert result["inference_preflight"] == "blocked"
     assert "below the safe 2 GiB" in result["message"]
 

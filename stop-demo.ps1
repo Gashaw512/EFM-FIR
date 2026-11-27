@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
+$environmentSnapshot = Save-DemoProcessEnvironment
 try {
     if (-not (Test-Path -LiteralPath $script:DemoStatePath)) { Write-Host 'Demo process state was not found; nothing was stopped.'; exit 0 }
     $stateFile = Join-Path $script:DemoStatePath 'processes.json'
@@ -32,4 +33,6 @@ try {
 } catch {
     Write-Error $_
     exit 1
+} finally {
+    Restore-DemoProcessEnvironment $environmentSnapshot
 }

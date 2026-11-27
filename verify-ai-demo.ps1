@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
+$environmentSnapshot = Save-DemoProcessEnvironment
 try {
     Import-DemoEnvironment
     if ($env:AI_ENABLED -ne 'true') { throw 'AI_ENABLED is not true in the local .env.demo. Run .\setup-demo.ps1 -EnableAI first.' }
@@ -15,4 +16,6 @@ try {
 } catch {
     Write-Error $_
     exit 1
+} finally {
+    Restore-DemoProcessEnvironment $environmentSnapshot
 }

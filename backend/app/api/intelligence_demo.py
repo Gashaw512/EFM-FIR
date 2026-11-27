@@ -1,6 +1,7 @@
 """Administrator-neutral synthetic demonstration endpoints using existing permissions only."""
 from datetime import date
 from io import BytesIO
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -9,7 +10,8 @@ from openpyxl import Workbook
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import AuthContext, get_auth_context
+from app.api.deps import AuthContext, get_auth_context, require_permission
+from app.core.permissions import SYSTEM_HEALTH_MANAGE
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.services.audit import record_audit
@@ -19,9 +21,11 @@ from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
 from app.services.intelligence_capabilities import business_semantics, capability_metadata
 from app.services.intelligence_runtime import public_policy, runtime_policy
+from app.services.ai_runtime_control import read_requested, write_requested
 from app.schemas.intelligence import IntelligenceResponse
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
+_LOGGER = logging.getLogger(__name__)
 INCIDENT_VIEW = "incident.view"
 INCIDENT_OVERSIGHT = "incident.oversight.view"
 REPORT_VIEW = "report.view"
@@ -41,6 +45,10 @@ def _require(ctx: AuthContext, *permissions: str) -> None:
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     conversation_id: UUID | None = None
+
+
+class AiRuntimeRequest(BaseModel):
+    requested_enabled: bool
 
 
 class CoordinationCreate(BaseModel):
@@ -105,6 +113,43 @@ def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
                                    ctx.permissions, result["runtime"]["operating_profile"], choices=semantic_choices
                                )}
     return result
+
+
+@router.put("/ai-runtime")
+def update_ai_runtime(
+    body: AiRuntimeRequest,
+    ctx: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE)),
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    if not runtime_policy(settings).enabled:
+        raise HTTPException(status_code=404, detail="AI runtime control is only available in the isolated synthetic demonstration profile.")
+    previous, state_error = read_requested(settings)
+    if state_error:
+        raise HTTPException(status_code=503, detail="AI runtime state is unavailable. Contact the system administrator.")
+    if body.requested_enabled:
+        allowed, reason, message = local_ai.enable_preflight(settings)
+        if not allowed:
+            raise HTTPException(status_code=409, detail={"code": reason, "message": message})
+    try:
+        previous = write_requested(body.requested_enabled, settings)
+    except OSError:
+        raise HTTPException(status_code=503, detail="AI runtime setting could not be saved. Contact the system administrator.") from None
+    record_audit(
+        db, user_id=ctx.user.id, action="SYNTHETIC_AI_RUNTIME_CHANGED", record_type="intelligence_runtime",
+        previous_value={"requested_enabled": previous}, new_value={"requested_enabled": body.requested_enabled},
+        details="System Administrator changed the requested local AI state for the synthetic demonstration.",
+    )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            write_requested(previous, settings)
+        except OSError:
+            _LOGGER.exception("Failed to restore synthetic AI runtime state after audit commit failure")
+        raise HTTPException(status_code=503, detail="AI setting could not be audited and was not applied. Contact the System Administrator.") from None
+    return local_ai.status(settings)
 
 
 @router.get("/analytics")

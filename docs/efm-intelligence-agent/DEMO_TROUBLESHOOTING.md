@@ -22,9 +22,9 @@ Confirm `setup-demo.ps1` completed user creation, use exact local-demo credentia
 
 ## Ollama or model unavailable
 
-Run `.\check-demo.ps1`. Ensure Ollama is installed and serving on loopback port 11434, then run the explicit `ollama pull qwen3.5:0.8b` command only after approval. Verify `ollama list`. If Ollama listens on a LAN/wildcard address, stop and correct that binding before using it; the preflight fails AI startup when loopback-only cannot be verified. Do not expose port 11434 to the LAN.
+Run `.\check-demo.ps1`. Ensure Ollama is installed and serving on loopback port 11434, then run the explicit `ollama pull qwen3.5:0.8b` command only after approval. Verify `ollama list`. If Ollama listens on a LAN/wildcard address, correct that binding before enabling AI; do not expose port 11434 to the LAN. `start-demo.ps1` no longer fails application startup when Ollama/model/memory checks fail.
 
-`AI_ENABLED=false` means actual model use is off; deterministic results remain available and are labeled. `AI_ENABLED=true` with missing Ollama/model is a startup error, not a silent AI fallback. For a deliberate fallback, edit local ignored `.env.demo` to `AI_ENABLED=false` and restart.
+The System Administrator can request enable/disable in EFM Intelligence. The backend rejects enablement unless memory is known and at least 2 GiB is available, and loopback Ollama and the configured model are ready. Rejection leaves server state unchanged. Supported questions use clearly labelled deterministic fallback when AI is unavailable. Low memory continues to block inference even if AI was previously requested.
 
 ## Port already in use or process startup failed
 
@@ -41,3 +41,11 @@ After setup and with Ollama enabled, run `..\..\verify-ai-demo.ps1` from this di
 ## Browser sign-in does not start
 
 The demo starter requires ports 8000 and 5173 to be free and binds its own services to `127.0.0.1`. Do not stop an existing listener unless you recognize it as your own demo process. `setup-demo.ps1` creates local synthetic accounts only after the strict demo database guard and data-safety check pass; see the setup guide for usernames and local-only passwords. Use `check-demo.ps1` after both services are running.
+
+## MVP1 stabilization correction (supersedes older startup guidance above)
+
+`start-demo.ps1` starts EFM-FIR even when AI is requested but unavailable. It reports low/unknown memory, missing provider/model, or non-loopback binding and leaves the backend to enforce the same inference guard. Insufficient or unverifiable available memory blocks AI inference at the unchanged 2 GiB threshold; it does not stop EFM-FIR or supported deterministic fallback.
+
+An administrator with the existing `system.health.manage` permission can request AI enable/disable from the Intelligence page. The backend rechecks memory and local Ollama/model availability before accepting enablement, audits accepted changes, and stores requested state in the local user state directory shared across workers. Reloading the page reads server state. A failed preflight is shown to the user and does not change the requested setting.
+
+Demo scripts restore the caller's PowerShell environment when they finish. For normal local startup using the previous `backend/.env` profile, stop only demo-owned processes, close a shell left by an older script version, open a fresh PowerShell window, and follow the normal startup commands in [Local Setup and Run Guide](LOCAL_SETUP_AND_RUN_GUIDE.md). Normal local database `efm_fir_ap` and synthetic demo database `efm_fir_demo` are separate. Never run demo setup, migration, or seeding against `efm_fir_ap`.

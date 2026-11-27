@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.config import Settings, get_settings
 from app.services.ai_providers import MIN_FREE_MEMORY_BYTES, available_memory_bytes, provider_for
 from app.services.business_time import business_date
+from app.services.ai_runtime_control import read_requested
 from app.services.intelligence_capabilities import (
     CAPABILITIES, business_semantics, unavailable_metric_mentions, unsupported_objective_mentions,
 )
@@ -145,7 +146,9 @@ def _loopback_url(value: str) -> bool:
 
 
 def _configured(settings: Settings) -> bool:
-    return settings.efm_demo_mode and settings.ai_enabled and settings.ai_provider.casefold() == "ollama" and _loopback_url(settings.ai_base_url)
+    requested, state_error = read_requested(settings)
+    return (not state_error and requested and settings.efm_demo_mode
+            and settings.ai_provider.casefold() == "ollama" and _loopback_url(settings.ai_base_url))
 
 
 def _enabled(settings: Settings) -> bool:
@@ -169,14 +172,17 @@ def _request(messages: list[dict[str, str]], *, json_output: bool = False,
 
 def status(settings: Settings | None = None) -> dict:
     config = settings or get_settings()
-    configured = _configured(config)
-    memory_bytes = available_memory_bytes() if configured else None
+    requested, state_error = read_requested(config)
+    demo_allowed = config.efm_demo_mode
+    provider_configured = demo_allowed and config.ai_provider.casefold() == "ollama" and _loopback_url(config.ai_base_url)
+    configured = not state_error and requested and provider_configured
+    memory_bytes = available_memory_bytes() if demo_allowed else None
     memory_safe = memory_bytes is not None and memory_bytes >= MIN_FREE_MEMORY_BYTES
     installed = False
     endpoint_available = False
     model_version = None
     latency_ms = None
-    if configured:
+    if configured and memory_safe:
         provider = provider_for(config, _open)
         if provider is not None:
             health = provider.health()
@@ -186,10 +192,14 @@ def status(settings: Settings | None = None) -> dict:
             latency_ms = health.latency_ms
     if not config.efm_demo_mode:
         message = "Local model use is restricted to explicitly enabled synthetic demo mode."
-    elif not config.ai_enabled:
-        message = "Local AI is disabled. Set AI_ENABLED=true only for this synthetic local demo."
+    elif state_error:
+        message = "AI runtime state could not be read. Contact the System Administrator; AI remains disabled."
+    elif not requested:
+        message = "AI is disabled by the current server-side setting."
     elif not _loopback_url(config.ai_base_url):
         message = "The configured AI endpoint is not an allowed loopback HTTP URL."
+    elif config.ai_provider.casefold() != "ollama":
+        message = "The configured local AI provider is not supported."
     elif memory_bytes is None:
         message = "Local AI is paused because available memory could not be verified against the safe inference threshold."
     elif memory_bytes < MIN_FREE_MEMORY_BYTES:
@@ -202,11 +212,21 @@ def status(settings: Settings | None = None) -> dict:
         message = f"Local model {config.ai_model} is installed and the loopback API is reachable."
     policy = runtime_policy(config)
     return {
-        "enabled": configured,
+        "enabled": requested and demo_allowed and not state_error,
+        "requested_enabled": requested and demo_allowed and not state_error,
         "available": bool(configured and memory_safe and endpoint_available and installed),
+        "effective_state": (
+            "deployment_disabled" if not demo_allowed else
+            "runtime_state_error" if state_error else
+            "disabled" if not requested else
+            "blocked_memory" if not memory_safe else
+            "provider_unavailable" if not provider_configured or not endpoint_available else
+            "model_unavailable" if not installed else
+            "available"
+        ),
         "endpoint_available": endpoint_available,
         "model_available": installed,
-        "provider": "ollama" if configured else None,
+        "provider": "ollama" if provider_configured else None,
         "model": config.ai_model if config.efm_demo_mode else None,
         "model_version": model_version,
         "health_latency_ms": latency_ms,
@@ -215,6 +235,30 @@ def status(settings: Settings | None = None) -> dict:
         "status": "local_model_available" if configured and memory_safe and endpoint_available and installed else "deterministic_fallback",
         "message": message,
     }
+
+
+def enable_preflight(settings: Settings | None = None) -> tuple[bool, str, str]:
+    """Check server-side policy/resources before accepting an enable request."""
+    config = settings or get_settings()
+    if not config.efm_demo_mode:
+        return False, "deployment_disabled", "AI can only be enabled in the isolated synthetic demonstration profile."
+    available = available_memory_bytes()
+    if available is None:
+        return False, "memory_unverified", "AI cannot be enabled because available memory could not be verified."
+    if available < MIN_FREE_MEMORY_BYTES:
+        available_gib = round(available / (1024 ** 3), 2)
+        return False, "blocked_memory", f"AI requires at least 2 GiB of available memory; this server has {available_gib} GiB. AI remains disabled."
+    if config.ai_provider.casefold() != "ollama" or not _loopback_url(config.ai_base_url):
+        return False, "provider_unavailable", "AI requires the approved Ollama provider at a loopback address."
+    provider = provider_for(config, _open)
+    if provider is None:
+        return False, "provider_unavailable", "The configured local AI provider is unavailable."
+    health = provider.health()
+    if not health.endpoint_available:
+        return False, "provider_unavailable", "Ollama is not responding at the configured local endpoint."
+    if not health.model_available:
+        return False, "model_unavailable", "The configured Ollama model is not installed."
+    return True, "available", "AI passed the current memory and local-provider checks."
 
 
 def _bounded_conversation_context(context: list[dict] | None) -> list[dict[str, str]]:

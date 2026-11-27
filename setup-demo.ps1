@@ -1,23 +1,20 @@
 param([switch]$EnableAI, [string]$Model = 'qwen3.5:0.8b')
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
 $script:DemoModel = $Model
-$environmentNames = @('DATABASE_URL','EFM_DEMO_MODE','JWT_SECRET','FIELD_ENCRYPTION_KEY','HMAC_LOOKUP_KEY',
-    'AI_ENABLED','AI_PROVIDER','AI_MODEL','AI_BASE_URL','AI_TIMEOUT','AI_MAX_OUTPUT_TOKENS','EFM_DEMO_PYTHON')
-$originalEnvironment = @{}
-foreach ($name in $environmentNames) { $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+$environmentSnapshot = Save-DemoProcessEnvironment
+$aiEnableApproved = [bool]$EnableAI
 
 try {
     if ($EnableAI) {
         $preflight = Get-OllamaDiagnostics
         if (-not $preflight.Installed -or -not $preflight.Api -or -not $preflight.Model -or -not $preflight.LoopbackOnly) {
-            throw "Cannot enable actual AI; local Ollama/model preflight failed: $($preflight.Detail). Install Ollama and explicitly pull $script:DemoModel first."
+            Write-Warning "AI enable request was not accepted because local Ollama/model preflight failed: $($preflight.Detail). Demo setup will continue with AI unavailable."
+            $aiEnableApproved = $false
         }
         $hardware = Get-DemoHardware
-        if ($hardware.Available -and ($hardware.TotalGiB -lt 6 -or $hardware.AvailableGiB -lt 2)) {
-            throw "Not enough memory for the configured small local model. Requires at least 6 GiB total and 2 GiB currently available; detected total=$($hardware.TotalGiB), available=$($hardware.AvailableGiB). $($hardware.Gpu)"
-        }
-        if (-not $hardware.Available) {
-            Write-Warning "Could not inspect memory using Windows CIM. Ollama and the exact model are reachable, so setup will continue; verify RAM and run the inference check before presenting. $($hardware.Gpu)"
+        if (-not $hardware.Available -or $hardware.AvailableGiB -lt 2) {
+            Write-Warning "AI enable request was not accepted because memory is below 2 GiB or could not be checked. Demo setup will continue; AI inference remains blocked. $($hardware.Gpu)"
+            $aiEnableApproved = $false
         }
     }
     $backend = Join-Path $script:RepoRoot 'backend'
@@ -58,7 +55,7 @@ try {
         $jwt = (& $venvPython -c 'import secrets; print(secrets.token_urlsafe(48))').Trim()
         $fernet = (& $venvPython -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())').Trim()
         $hmac = (& $venvPython -c 'import secrets; print(secrets.token_urlsafe(48))').Trim()
-        $aiFlag = if ($EnableAI) { 'true' } else { 'false' }
+        $aiFlag = if ($aiEnableApproved) { 'true' } else { 'false' }
         $lines = @(
             'APP_NAME=EFM-FIR', 'APP_ENV=development', 'EFM_DEMO_MODE=true',
             "DATABASE_URL=$dbUrl", "JWT_SECRET=$jwt", 'JWT_ALGORITHM=HS256', 'ACCESS_TOKEN_EXPIRE_MINUTES=120',
@@ -71,18 +68,20 @@ try {
         & icacls.exe $script:DemoEnvPath /inheritance:r /grant:r "${identity}:(R,W)" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not restrict access to .env.demo; remove it securely and retry setup.' }
         $secureUrl = $null; $dbUrl = $null; $jwt = $null; $fernet = $null; $hmac = $null
-    } elseif ($EnableAI) {
+    } elseif ($aiEnableApproved) {
         Import-DemoEnvironment
         $script:DemoModel = $Model
         $env:AI_MODEL = $Model
         $ollamaCheck = Get-OllamaDiagnostics
         if (-not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly) {
-            throw "Cannot enable AI because preflight failed: $($ollamaCheck.Detail) Install/start Ollama and explicitly pull only $script:DemoModel, then rerun setup with -EnableAI."
+            Write-Warning "AI enable request was not accepted because preflight changed: $($ollamaCheck.Detail). Existing configuration was left unchanged; startup will still honor the memory guard."
+            $aiEnableApproved = $false
+        } else {
+            $content = Get-Content -LiteralPath $script:DemoEnvPath -Raw
+            $content = $content -replace '(?m)^AI_ENABLED=.*$', 'AI_ENABLED=true'
+            $content = $content -replace '(?m)^AI_MODEL=.*$', "AI_MODEL=$script:DemoModel"
+            Set-Content -LiteralPath $script:DemoEnvPath -Value $content -Encoding ascii
         }
-        $content = Get-Content -LiteralPath $script:DemoEnvPath -Raw
-        $content = $content -replace '(?m)^AI_ENABLED=.*$', 'AI_ENABLED=true'
-        $content = $content -replace '(?m)^AI_MODEL=.*$', "AI_MODEL=$script:DemoModel"
-        Set-Content -LiteralPath $script:DemoEnvPath -Value $content -Encoding ascii
     }
 
     Import-DemoEnvironment
@@ -100,9 +99,7 @@ try {
     $hardware = Get-DemoHardware
     if ($hardware.Available) { Write-Host "Hardware preflight: RAM $($hardware.AvailableGiB) GiB free / $($hardware.TotalGiB) GiB total; GPU: $($hardware.Gpu)" }
     else { Write-Host "Hardware preflight unavailable: $($hardware.Gpu)" -ForegroundColor Yellow }
-    if ($EnableAI -and (-not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly)) {
-        throw "Requested AI-enabled setup did not pass local model preflight: $($ollamaCheck.Detail)"
-    }
+    if ($EnableAI -and -not $aiEnableApproved) { Write-Host 'AI enable request was blocked by preflight. EFM-FIR demo setup continues with safe deterministic fallback.' -ForegroundColor Yellow }
     Write-Host ''
     Write-Host 'Demo setup completed. No AI model was installed or downloaded.' -ForegroundColor Green
     Write-Host "Ollama preflight: $($ollamaCheck.Detail)"
@@ -112,9 +109,5 @@ try {
     Write-Error $_
     exit 1
 } finally {
-    foreach ($name in $environmentNames) {
-        $value = $originalEnvironment[$name]
-        if ($null -eq $value) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
-        else { [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
-    }
+    Restore-DemoProcessEnvironment $environmentSnapshot
 }
