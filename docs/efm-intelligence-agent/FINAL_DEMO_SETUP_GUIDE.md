@@ -58,7 +58,7 @@ If Ollama/model is unavailable, leave `AI_ENABLED=false`; the UI says determinis
 .\stop-demo.ps1
 ```
 
-`start-demo.ps1` binds both Vite and FastAPI to loopback, checks an enabled model, waits for both servers, and opens the browser. If startup fails, inspect ignored `.demo-state` logs; secrets are not printed. `check-demo.ps1` checks the guarded local DB, backend health, anonymous API denial, frontend, Ollama model and listener. Run `verify-ai-demo.ps1` for one actual model-backed FastAPI question without making a database connection. Do not use a tunnel or LAN bind in demo mode.
+`start-demo.ps1` binds Vite and any backend it starts to loopback. It reuses an existing backend only after verifying the backend virtualenv executable, Uvicorn command, EFM-FIR API identity, liveness/readiness, loopback listener, and active synthetic-demo boundary. The reused backend is recorded as unmanaged and left running by `stop-demo.ps1`. An unrelated or non-demo listener is refused; the frontend port must be free. If startup fails, inspect ignored `.demo-state` logs; secrets are not printed. `check-demo.ps1` checks the guarded local DB, backend health, anonymous API denial, frontend, Ollama model and listener. Run `verify-ai-demo.ps1` for one actual model-backed FastAPI question without making a database connection. Do not use a tunnel or LAN bind in demo mode.
 
 ## Synthetic credentials
 

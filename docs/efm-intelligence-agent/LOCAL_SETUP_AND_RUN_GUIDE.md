@@ -17,7 +17,9 @@ Then start both servers and open the login page with one command:
 .\start-demo.ps1
 ```
 
-Run `.\check-demo.ps1` for preflight and `.\stop-demo.ps1` to stop the two recorded demo processes. Both servers bind only to `127.0.0.1`. No authentication bypass is used.
+To exercise duplicate-start and shutdown ownership checks without connecting to PostgreSQL, run `.scripts	ests	est-demo-lifecycle.ps1` after local demo setup. The script requires an existing port-8000 listener so it can confirm reused-process shutdown behavior; it refuses to run if `.demo-state` already exists.
+
+Run `.\check-demo.ps1` for preflight and `.\stop-demo.ps1` to stop only processes started by the demo script. A verified existing demo backend may be reused and is not stopped. Any backend the script starts and the Vite server bind only to `127.0.0.1`. No authentication bypass is used.
 
 ## Test command
 

@@ -28,7 +28,7 @@ Run `.\check-demo.ps1`. Ensure Ollama is installed and serving on loopback port 
 
 ## Port already in use or process startup failed
 
-Stop only the EFM demo processes with `.\stop-demo.ps1`. If a port is held by another application, identify it before stopping it. Inspect `.demo-state\backend.err.log` and `frontend.err.log`; scripts do not print secret configuration. A partial startup stops the other demo process.
+Stop only EFM demo processes recorded by `.\stop-demo.ps1`. Port 8000 may be reused only when the listener is bound exclusively to loopback, runs the repository backend virtualenv Uvicorn command, reports EFM-FIR API identity, passes liveness/readiness, and has the synthetic-demo boundary active. A reused backend is recorded as unmanaged and left running by shutdown. Port 5173 must be free; other frontends are not reused. If a port is held by another or unverified process, identify it before changing anything. Inspect `.demo-state\backend.err.log` and `frontend.err.log`; secrets are not printed. Partial-startup cleanup stops only processes started by that run.
 
 ## API returns 403 in demo mode
 

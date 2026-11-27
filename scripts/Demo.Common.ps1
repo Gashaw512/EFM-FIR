@@ -87,6 +87,120 @@ function Get-DemoHardware {
     }
 }
 
+function Get-DemoTcpListeners([int]$Port) {
+    $listeners = [System.Collections.Generic.List[object]]::new()
+    $netstatCommand = Get-Command netstat.exe -ErrorAction SilentlyContinue
+    if (-not $netstatCommand) {
+        try {
+            return @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | ForEach-Object {
+                [pscustomobject]@{ Address = $_.LocalAddress; Port = $_.LocalPort; PID = $_.OwningProcess }
+            })
+        } catch { return @() }
+    }
+    $lines = @(& $netstatCommand.Source -ano -p tcp 2>$null)
+    foreach ($line in $lines) {
+        if ($line -notmatch '^\s*TCP\s+(?<local>\S+)\s+\S+\s+LISTENING\s+(?<pid>\d+)\s*$') { continue }
+        $processId = [int]$Matches.pid
+        $endpoint = $Matches.local
+        if ($endpoint -match '^\[(?<address>.*)\]:(?<port>\d+)$') {
+            $address = $Matches.address
+            $localPort = [int]$Matches.port
+        } elseif ($endpoint -match '^(?<address>.*):(?<port>\d+)$') {
+            $address = $Matches.address
+            $localPort = [int]$Matches.port
+        } else { continue }
+        if ($localPort -eq $Port) {
+            $listeners.Add([pscustomobject]@{ Address = $address; Port = $localPort; PID = $processId })
+        }
+    }
+    return @($listeners.ToArray())
+}
+
+function Get-DemoProcessCommandLine([int]$ProcessId) {
+    try {
+        $item = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+        return [string]$item.CommandLine
+    } catch { return '' }
+}
+
+function Get-DemoBoundaryStatus([int]$Port) {
+    try {
+        $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/users" -TimeoutSec 3 -UseBasicParsing
+        return 200
+    } catch {
+        if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+        return 0
+    }
+}
+
+function Test-ExistingDemoBackend([int]$Port, [string]$ExpectedPython, [string]$ExpectedUvicorn) {
+    $result = [ordered]@{ Found = $false; Reusable = $false; PID = 0; Path = ''; Reason = 'No listener is present.' }
+    $listeners = @(Get-DemoTcpListeners -Port $Port)
+    if ($listeners.Count -eq 0) { return [pscustomobject]$result }
+    $result.Found = $true
+    if ($listeners.Count -ne 1 -or $listeners[0].Address -ne '127.0.0.1') {
+        $result.Reason = "Port $Port is occupied by a listener that is not exclusively bound to the loopback address 127.0.0.1. It will not be reused or stopped."
+        return [pscustomobject]$result
+    }
+    $listener = $listeners[0]
+    $result.PID = $listener.PID
+    $process = Get-Process -Id $listener.PID -ErrorAction SilentlyContinue
+    if (-not $process -or -not $process.Path) {
+        $result.Reason = "Port $Port owner could not be identified safely; it will not be reused or stopped."
+        return [pscustomobject]$result
+    }
+    $actualPath = [IO.Path]::GetFullPath($process.Path)
+    $allowedPaths = @($ExpectedPython, $ExpectedUvicorn) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_) }
+    if (-not @($allowedPaths | Where-Object { [string]::Equals($actualPath, $_, [StringComparison]::OrdinalIgnoreCase) }).Count) {
+        $result.Reason = "Port $Port is not owned by the repository backend virtualenv executable; it will not be reused or stopped."
+        return [pscustomobject]$result
+    }
+    $commandLine = Get-DemoProcessCommandLine -ProcessId $listener.PID
+    if ($commandLine -notmatch '(?i)(?:-m\s+uvicorn|uvicorn(?:\.exe)?)' -or
+        $commandLine -notmatch '(?i)app\.main:app' -or
+        $commandLine -notmatch '(?i)--host\s+127\.0\.0\.1' -or
+        $commandLine -notmatch "(?i)--port\s+$Port(?:\s|$)") {
+        $result.Reason = "Port $Port owner does not match the expected loopback EFM-FIR Uvicorn command; it will not be reused or stopped."
+        return [pscustomobject]$result
+    }
+    try {
+        $spec = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/openapi.json" -TimeoutSec 3
+        if ($spec.info.title -ne 'EFM-FIR API') { throw 'Unexpected API identity.' }
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 3
+        if ($health.status -ne 'ok') { throw 'Liveness check failed.' }
+        # The demo middleware blocks ordinary business APIs before auth. This
+        # confirms the running app was started with EFM_DEMO_MODE=true; startup
+        # validates that mode against the exact loopback efm_fir_demo URL.
+        $demoProbeStatus = Get-DemoBoundaryStatus -Port $Port
+        if ($demoProbeStatus -ne 403) { throw 'The synthetic-demo API boundary is not active.' }
+        $dbHealth = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health/db" -TimeoutSec 3
+        if ($dbHealth.status -ne 'ok' -or $dbHealth.database -ne 'connected') { throw 'Database readiness check failed.' }
+    } catch {
+        $result.Reason = "Port $Port is not a healthy EFM-FIR synthetic-demo backend; it will not be reused or stopped."
+        return [pscustomobject]$result
+    }
+    $result.Reusable = $true
+    $result.Path = $actualPath
+    $result.Reason = 'Healthy EFM-FIR synthetic-demo backend verified on loopback with the isolated demo guard active.'
+    return [pscustomobject]$result
+}
+
+function Test-DemoProcessCommandLine([string]$Kind, [int]$Port, [string]$CommandLine) {
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $false }
+    if ($Kind -eq 'backend') {
+        return $CommandLine -match '(?i)(?:-m\s+uvicorn|uvicorn(?:\.exe)?)' -and
+            $CommandLine -match '(?i)app\.main:app' -and
+            $CommandLine -match '(?i)--host\s+127\.0\.0\.1' -and
+            $CommandLine -match "(?i)--port\s+$Port(?:\s|$)"
+    }
+    if ($Kind -eq 'frontend') {
+        return $CommandLine -match '(?i)vite(?:\.js|\.mjs)' -and
+            $CommandLine -match '(?i)--host\s+127\.0\.0\.1' -and
+            $CommandLine -match "(?i)--port\s+$Port(?:\s|$)"
+    }
+    return $false
+}
+
 function Test-HttpEndpoint([string]$Uri, [string]$Label) {
     try {
         $response = Invoke-WebRequest -Uri $Uri -TimeoutSec 5 -UseBasicParsing
