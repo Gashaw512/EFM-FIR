@@ -908,11 +908,27 @@ def test_runtime_profile_is_deployment_derived_and_synthetic_api_fails_closed(mo
 
 
 def test_capability_registry_filters_by_existing_permission_and_profile():
-    from app.services.intelligence_capabilities import available_capabilities
+    from app.services.intelligence_capabilities import available_capabilities, business_semantics
     oversight = available_capabilities({"incident.oversight.view"}, "isolated_demonstration")
     assert "incident_count" in {item.key for item in oversight}
     assert "coordination_summary" not in {item.key for item in oversight}
     assert available_capabilities({"incident.view"}, "production") == []
+    semantics = business_semantics({"incident.oversight.view"}, "isolated_demonstration")
+    assert "confirmed_incident_count" in semantics["metrics"]
+    assert "open_coordination_requests" not in semantics["metrics"]
+    assert semantics["metrics"]["financial_loss_by_currency"]["limitations"]
+
+
+def test_suggested_questions_follow_enabled_capabilities_and_permissions():
+    oversight, _ = api_client({"incident.oversight.view"})
+    oversight_config = oversight.get("/api/intelligence-demo/ai-status").json()["configuration"]
+    assert oversight_config["suggested_questions"]
+    assert not any("coordination request" in item.casefold() for item in oversight_config["suggested_questions"])
+    assert "confirmed_incident_count" in oversight_config["business_semantics"]["metrics"]
+    assert "open_coordination_requests" not in oversight_config["business_semantics"]["metrics"]
+    operator, _ = api_client({"incident.view"})
+    operator_config = operator.get("/api/intelligence-demo/ai-status").json()["configuration"]
+    assert any("coordination request" in item.casefold() for item in operator_config["suggested_questions"])
 
 
 def test_ollama_provider_adapter_reports_model_version_and_returns_chat_content(monkeypatch):
@@ -1009,6 +1025,13 @@ def test_relative_period_uses_bounded_calendar_month_arithmetic():
         date(2026, 1, 31), date(2026, 3, 31)
     )
     assert resolve_relative_period("Show the last 1000 months", today=date(2026, 11, 27)) is None
+
+
+def test_financial_loss_semantics_do_not_equate_amount_involved_with_loss():
+    from app.services.local_ai import _operation_requested
+
+    assert not _operation_requested("financial_exposure", "What was the total amount involved?", {})
+    assert _operation_requested("financial_exposure", "What was the recorded financial loss?", {})
 
 
 def test_api_returns_evidence_for_a_validated_multi_operation_question(monkeypatch):

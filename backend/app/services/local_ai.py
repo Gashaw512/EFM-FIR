@@ -273,8 +273,8 @@ def interpret_contextual_question(question: str, *, choices: dict,
                                   settings: Settings | None = None) -> ContextualInterpretation | None:
     """Interpret one turn as a bounded plan of one or more approved operations.
 
-    This is called only in the isolated synthetic demo. The model can propose one
-    existing analytics intent and allow-listed parameters; it cannot invoke code.
+    This runs only in the isolated synthetic demo. The model proposes bounded
+    operations from the caller's permitted semantic catalogue; it cannot invoke code.
     """
     config = settings or get_settings()
     options = {
@@ -301,7 +301,8 @@ def interpret_contextual_question(question: str, *, choices: dict,
             "relevant_result_references": context.relevant_result_references,
         }
     system = (
-        "Interpret the current user turn for the synthetic EFM-FIR analytics assistant. Return only the required JSON. "
+        "Interpret the current user turn for the synthetic EFM-FIR analytics assistant using the supplied business metric "
+        "definitions, dimensions, aliases, and source limitations. Return only the required JSON. "
         "Build an ordered operations list with one operation for each distinct analysis explicitly requested, up to six. "
         "The first operation must exactly match the primary capability and parameters. Do not add operations that the "
         "user did not request. Every operation is a proposal, not an executable instruction. Use only listed capabilities. "
@@ -326,6 +327,7 @@ def interpret_contextual_question(question: str, *, choices: dict,
             "current_question_untrusted": question[:500],
             "prior_context_untrusted": prior,
             "available_capabilities": options["capabilities"],
+            "authorized_business_semantics": choices.get("business_semantics", {}),
             "available_synthetic_choices": options,
         }, ensure_ascii=False)},
     ], json_output=True, json_schema=schema, settings=config)
@@ -540,29 +542,29 @@ def resolve_relative_period(question: str, *, today: date | None = None) -> tupl
 
 
 def _operation_requested(intent: str, question: str, options: dict) -> bool:
-    """Require textual evidence for every operation proposed by the model."""
+    """Check a proposed operation against the semantic registry's business terms."""
     lower = question.casefold()
-    if intent == "incident_count":
-        return bool(re.search(r"\b(?:how many|count|number of|total number|incident volume|case volume|frequency|how often)\b", lower))
-    if intent == "category_distribution":
-        return any(term in lower for term in ("categor", "fraud type", "scheme type"))
-    if intent == "region_distribution":
-        return any(term in lower for term in ("region", "regional", "geograph", "location", "area")) or any(
-            value.casefold() in lower for value in options.get("regions", [])
-        )
-    if intent == "method_distribution":
-        return any(term in lower for term in ("method", "scheme", "pattern", "technique", "approach"))
-    if intent == "financial_exposure":
-        return any(term in lower for term in ("financial", "money", "loss", "exposure", "recovery", "amount", "currency"))
+    capability = CAPABILITIES.get(intent)
+    if capability is None:
+        return False
+    if any(_semantic_term_matches(term, lower) for term in capability.request_terms):
+        return True
+    if intent == "region_distribution" and any(value.casefold() in lower for value in options.get("regions", [])):
+        return True
     if intent == "period_comparison":
         return bool(_explicit_comparison_periods(question)) or bool(re.search(
-            r"\b(?:compare|comparison|versus|vs\.?|previous period|current quarter|previous quarter)\b", lower
+            r"\b(?:previous period|current quarter|previous quarter)\b", lower
         ))
-    if intent == "trend":
-        return any(term in lower for term in ("trend", "increase", "increased", "rise", "growth", "decrease", "decline", "change", "over time", "monthly"))
-    if intent == "coordination_summary":
-        return any(term in lower for term in ("coordination", "request", "outstanding", "overdue", "follow-up", "task status"))
     return False
+
+
+def _semantic_term_matches(term: str, question: str) -> bool:
+    normalized = term.casefold().strip()
+    if not normalized:
+        return False
+    if len(normalized) <= 3:
+        return bool(re.search(rf"\b{re.escape(normalized)}\b", question))
+    return normalized in question
 
 
 def _explicit_comparison_periods(question: str) -> tuple[date, date, date, date] | None:

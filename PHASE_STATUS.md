@@ -1,5 +1,14 @@
 # EFM-FIR Status
 
+## EFM Intelligence master product assessment and semantic registry (2026-11-27)
+
+- Phase 0 source review is recorded in `docs/efm-intelligence-agent/MASTER_PRODUCT_EVOLUTION_ASSESSMENT.md`. It verifies the synthetic-only assistant, existing five-role/RBAC boundary, process-local incident-bound coordination demo, and absence of document ingestion, durable employee coordination, model registry/training, and live EFM retrieval.
+- Added a controlled synthetic business-semantic catalog for metrics, dimensions, definitions, calculation methods, source, aliases, and limitations. The model receives only semantics covered by the user's existing capability permissions.
+- Suggested assistant questions are generated from that same permission-filtered capability catalog; a duplicate global list was removed from demo JSON.
+- Financial loss is explicitly distinct from amount involved, recovered amount, and outstanding balance. Currency remains grouped and unconverted.
+- Verification: focused safe intelligence API suite **65 passed, 0 failed**, with one upstream Starlette/httpx deprecation warning. Python compilation and `git diff --check` are verified for this slice. No frontend source changed in this slice; no database integration or frontend browser journey was run. No schema, migration, permission, role, production source, Clari5, or deployment changes.
+- Proposed Phase 2 durable coordination and Phase 3 knowledge ingestion remain gated on bank workflow/security approvals and an independently verified disposable PostgreSQL target.
+
 ## EFM Intelligence Increment 3 (2026-11-27)
 
 - P0 workspace refinement: assistant is now the default experience; navigation is reduced to Intelligence, Historical Analysis, Department Coordination, and Reports & Briefings. The synthetic report importer remains under Reports & Briefings. Technical profile/capability catalogue detail is no longer foregrounded; the synthetic-data disclosure, model/fallback state, evidence, and runtime security gate remain.

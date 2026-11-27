@@ -1,13 +1,5 @@
 {
   "dataset": "synthetic_v1",
-  "suggested_questions": [
-    "How many confirmed fraud incidents were registered during the last six months?",
-    "Which fraud categories have the highest occurrence?",
-    "Which regions have the highest incident concentration?",
-    "Compare the current quarter with the previous quarter.",
-    "What are the most common confirmed fraud schemes?",
-    "Generate an executive summary of the available incident data."
-  ],
   "departments": [
     "Operations",
     "Digital Banking",

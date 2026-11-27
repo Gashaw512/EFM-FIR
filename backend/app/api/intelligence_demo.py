@@ -17,7 +17,7 @@ from app.services import coordination_demo, intelligence_workspace, intelligence
 from app.services.intelligence_orchestrator import ConversationUnavailable, answer_question as orchestrate_question
 from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
-from app.services.intelligence_capabilities import capability_metadata
+from app.services.intelligence_capabilities import business_semantics, capability_metadata
 from app.services.intelligence_runtime import public_policy, runtime_policy
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
@@ -84,11 +84,16 @@ def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT, REPORT_VIEW)
     result = local_ai.status()
     config = get_demo_config()
-    result["configuration"] = {"dataset": config["dataset"], "suggested_questions": config["suggested_questions"],
+    capabilities = capability_metadata(ctx.permissions, result["runtime"]["operating_profile"])
+    suggested_questions = list(dict.fromkeys(
+        question for capability in capabilities for question in capability["suggested_questions"]
+    ))
+    result["configuration"] = {"dataset": config["dataset"], "suggested_questions": suggested_questions,
                                "report_types": config["report_types"], "departments": config["departments"],
                                "priorities": config["priorities"], "coordination_statuses": config["coordination_statuses"],
                                "incident_references": sorted(row["reference"] for row in intelligence_workspace.EFM_SYNTHETIC_RECORDS),
-                               "capabilities": capability_metadata(ctx.permissions, result["runtime"]["operating_profile"])}
+                               "capabilities": capabilities,
+                               "business_semantics": business_semantics(ctx.permissions, result["runtime"]["operating_profile"])}
     return result
 
 

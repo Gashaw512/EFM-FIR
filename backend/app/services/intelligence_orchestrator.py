@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW
 from app.services import intelligence_conversations, intelligence_workspace, local_ai
 from app.services.audit import record_audit
-from app.services.intelligence_capabilities import CAPABILITIES, available_capabilities
+from app.services.intelligence_capabilities import CAPABILITIES, available_capabilities, business_semantics
 from app.services.intelligence_conversations import ConversationContext, ReportingPeriod
 from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
 from app.services.intelligence_runtime import public_policy, runtime_policy
@@ -28,6 +28,7 @@ def _choices(permissions: set[str]) -> dict:
         "departments": sorted({row["department"] for row in EFM_SYNTHETIC_RECORDS}),
         "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
         "capabilities": [item.key for item in available_capabilities(permissions, policy.operating_profile)],
+        "business_semantics": business_semantics(permissions, policy.operating_profile),
     }
 
 
