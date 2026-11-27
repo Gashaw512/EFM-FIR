@@ -8,6 +8,10 @@ Install the supported Python version and Node.js LTS, reopen PowerShell, then re
 
 The demo accepts only PostgreSQL using a loopback host and database name exactly `efm_fir_demo`. Confirm the server is local, the database exists, and the prompted role can connect. On first setup the database must have no public tables; setup never empties an existing database. Do not change the guard to accept UAT or production.
 
+## Demo user seeding reports rows in `permissions`
+
+Revisions 0004, 0005, and 0008 add permission-catalog and role-permission configuration. The demo seeder now tolerates only rows in `roles`, `permissions`, and `role_permissions`; any populated user, audit, reference, incident, victim, entity, or other application table still blocks initial account creation. The seeder adds missing approved RBAC entries without deleting or rewriting existing ones. After updating to this fix, rerun `setup-demo.ps1` only after its strict guard confirms `.env.demo` targets loopback PostgreSQL `efm_fir_demo`. If any other application table contains rows, stop and investigate; do not clear tables.
+
 ## Alembic fails
 
 Read the migration output. Confirm this is a newly created, empty local demo DB. Do not drop tables or edit old migrations to force setup through. Preserve the error and request review. No other application records should be used as a test target.
@@ -33,3 +37,7 @@ The API still applies the existing user's permissions. Use the provided local su
 ## Live API model check
 
 After setup and with Ollama enabled, run `..\..\verify-ai-demo.ps1` from this directory, or `verify-ai-demo.ps1` from the repository root. The wrapper requires the ignored `.env.demo` created by setup. It runs one synthetic query through the FastAPI route using a test authentication context and audit sink; it does not connect to PostgreSQL or validate a real JWT login. The check fails if model inference, Python figures, reporting periods, citations, or the AI explanation do not meet the assertions.
+
+## Browser sign-in does not start
+
+The demo starter requires ports 8000 and 5173 to be free and binds its own services to `127.0.0.1`. Do not stop an existing listener unless you recognize it as your own demo process. `setup-demo.ps1` creates local synthetic accounts only after the strict demo database guard and data-safety check pass; see the setup guide for usernames and local-only passwords. Use `check-demo.ps1` after both services are running.

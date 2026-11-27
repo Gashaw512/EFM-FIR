@@ -24,8 +24,8 @@ function Import-DemoEnvironment {
     if (-not (Test-Path -LiteralPath $backendPython)) { throw "Backend virtual environment is missing: $backendPython. Run .\setup-demo.ps1." }
     $env:EFM_DEMO_PYTHON = $backendPython
     $guard = @'
-from app.core.config import get_settings, validate_demo_database_scope
-s=get_settings(); validate_demo_database_scope(s)
+from app.core.config import get_settings, require_demo_database_scope
+s=get_settings(); require_demo_database_scope(s)
 print('Demo database guard passed for loopback database efm_fir_demo')
 '@
     Push-Location (Join-Path $script:RepoRoot 'backend')

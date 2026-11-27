@@ -25,7 +25,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\setup-demo.ps1
 ```
 
-The setup script installs only the repository's declared Python and locked JavaScript dependencies when needed, asks for the local demo DB URL with hidden input, verifies the URL is loopback PostgreSQL database `efm_fir_demo`, and refuses any non-empty database on first setup. It generates local-only JWT/encryption/HMAC keys into ignored `.env.demo`, runs the existing migrations against the new demo database, then creates two synthetic accounts using existing roles. It does not install Ollama or download models.
+The setup script installs only the repository's declared Python and locked JavaScript dependencies when needed, asks for the local demo DB URL with hidden input, requires explicit demo mode, verifies loopback PostgreSQL database `efm_fir_demo`, and refuses any populated non-RBAC application table on first setup. Migration-created roles, permissions, and role-permission links are treated as configuration, not business records. It generates local-only JWT/encryption/HMAC keys into ignored `.env.demo`, runs the existing migrations against the demo database, then adds only missing approved RBAC rows and creates the two synthetic accounts. Existing roles, permission entries, grants, and any preexisting application data are never deleted or rewritten. It does not install Ollama or download models.
 
 If the isolated database does not exist, create it locally first. If PostgreSQL is not installed or will not start, the script reports that prerequisite; it does not install or alter PostgreSQL services.
 

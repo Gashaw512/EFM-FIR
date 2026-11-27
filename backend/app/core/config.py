@@ -91,3 +91,11 @@ def validate_demo_database_scope(settings: Settings | None = None) -> None:
         raise RuntimeError("EFM_DEMO_MODE requires a valid local demo DATABASE_URL") from exc
     if url.drivername != "postgresql+psycopg" or url.host not in {"127.0.0.1", "localhost", "::1"} or url.database != "efm_fir_demo":
         raise RuntimeError("EFM_DEMO_MODE only permits PostgreSQL database efm_fir_demo on loopback")
+
+
+def require_demo_database_scope(settings: Settings | None = None) -> None:
+    """Fail closed for scripts that must never run outside explicit demo mode."""
+    config = settings or get_settings()
+    if not config.efm_demo_mode:
+        raise RuntimeError("EFM_DEMO_MODE must be true for this synthetic demonstration operation")
+    validate_demo_database_scope(config)

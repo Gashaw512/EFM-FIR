@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import AuthContext, get_auth_context
 from app.api.intelligence_demo import router
-from app.core.config import get_settings, validate_demo_database_scope
+from app.core.config import get_settings, require_demo_database_scope
 from app.db.session import get_db
 from app.services import local_ai
 
@@ -29,7 +29,7 @@ class _AuditSink:
 
 def main() -> int:
     settings = get_settings()
-    validate_demo_database_scope(settings)
+    require_demo_database_scope(settings)
     if not settings.ai_enabled:
         raise SystemExit("AI_ENABLED must be true for this live model verification.")
     model_status = local_ai.status(settings)

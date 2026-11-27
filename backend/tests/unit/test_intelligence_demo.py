@@ -22,7 +22,7 @@ from app.services.intelligence_demo import (
 from app.services import intelligence_workspace
 from app.services.intelligence_workspace import analytics, answer_question
 from app.services import coordination_demo, local_ai
-from app.core.config import Settings, validate_demo_database_scope
+from app.core.config import Settings, require_demo_database_scope, validate_demo_database_scope
 
 
 class AuditOnlyDatabase:
@@ -384,6 +384,7 @@ def test_local_model_query_plan_is_schema_validated_and_rejects_unknown_filter(m
 def test_demo_mode_database_guard_accepts_only_dedicated_loopback_postgres():
     allowed = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo", efm_demo_mode=True)
     validate_demo_database_scope(allowed)
+    require_demo_database_scope(allowed)
     for url in (
         "postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir",
         "postgresql+psycopg://demo:demo@192.168.1.5:5432/efm_fir_demo",
@@ -391,6 +392,12 @@ def test_demo_mode_database_guard_accepts_only_dedicated_loopback_postgres():
     ):
         with pytest.raises(RuntimeError):
             validate_demo_database_scope(Settings(database_url=url, efm_demo_mode=True))
+
+
+def test_demo_script_guard_requires_explicit_demo_mode_even_when_database_url_is_local():
+    settings = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo", efm_demo_mode=False)
+    with pytest.raises(RuntimeError, match="EFM_DEMO_MODE must be true"):
+        require_demo_database_scope(settings)
 
 
 def test_allowlisted_period_comparison_runs_exact_python_filtering():

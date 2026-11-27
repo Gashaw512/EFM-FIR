@@ -1,6 +1,10 @@
 param([switch]$EnableAI, [string]$Model = 'qwen3.5:0.8b')
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
 $script:DemoModel = $Model
+$environmentNames = @('DATABASE_URL','EFM_DEMO_MODE','JWT_SECRET','FIELD_ENCRYPTION_KEY','HMAC_LOOKUP_KEY',
+    'AI_ENABLED','AI_PROVIDER','AI_MODEL','AI_BASE_URL','AI_TIMEOUT','AI_MAX_OUTPUT_TOKENS','EFM_DEMO_PYTHON')
+$originalEnvironment = @{}
+foreach ($name in $environmentNames) { $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 
 try {
     if ($EnableAI) {
@@ -45,8 +49,9 @@ try {
         $secureUrl = Read-Host 'Enter the LOCAL demo DATABASE_URL (input hidden)' -AsSecureString
         $dbUrl = [System.Net.NetworkCredential]::new('', $secureUrl).Password
         if ($dbUrl -match '[\r\n]') { throw 'DATABASE_URL must be a single line.' }
+        $env:EFM_DEMO_MODE = 'true'
         $env:DATABASE_URL = $dbUrl
-        $guardCode = "from app.core.config import get_settings,validate_demo_database_scope; s=get_settings(); validate_demo_database_scope(s); from sqlalchemy import create_engine,inspect; i=inspect(create_engine(s.database_url)); t=i.get_table_names(schema='public'); print('Fresh demo database verified' if not t else 'Database is not empty'); raise SystemExit(0 if not t else 3)"
+        $guardCode = "from app.core.config import get_settings,require_demo_database_scope; s=get_settings(); require_demo_database_scope(s); from sqlalchemy import create_engine,inspect; i=inspect(create_engine(s.database_url)); t=i.get_table_names(schema='public'); print('Fresh demo database verified' if not t else 'Database is not empty'); raise SystemExit(0 if not t else 3)"
         Push-Location $backend
         try { & $venvPython -c $guardCode; if ($LASTEXITCODE -ne 0) { throw 'Refusing setup: the database must be empty and exactly efm_fir_demo on loopback.' } } finally { Pop-Location }
 
@@ -106,4 +111,10 @@ try {
 } catch {
     Write-Error $_
     exit 1
+} finally {
+    foreach ($name in $environmentNames) {
+        $value = $originalEnvironment[$name]
+        if ($null -eq $value) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        else { [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
+    }
 }
