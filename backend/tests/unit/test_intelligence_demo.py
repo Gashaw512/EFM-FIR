@@ -226,10 +226,13 @@ def test_product_question_bypasses_analytics_model_and_is_not_labeled_ai(monkeyp
     assert "Enterprise Fraud Management" in body["answer"]
     assert "ai_summary" not in body
     assert body["citations"] == []
+    assert body["model_execution"] == "not_needed"
+    assert body["model_used"] is False
+    assert body["fallback_used"] is False
 
 
 def test_unsupported_question_returns_clarification_not_fixture_count(monkeypatch):
-    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": False, "message": "Ollama missing"})
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"enabled": True, "available": False, "message": "Ollama missing"})
     client, _audit_db = api_client({"incident.view"})
     response = client.post("/api/intelligence-demo/query", json={"question": "What is the weather today?"})
     assert response.status_code == 200
@@ -238,6 +241,8 @@ def test_unsupported_question_returns_clarification_not_fixture_count(monkeypatc
     assert "Try asking about incident counts" in body["answer"]
     assert "22 confirmed incidents" not in body["answer"]
     assert body["citations"] == []
+    assert body["model_execution"] == "unavailable"
+    assert body["fallback_used"] is True
 
 
 def test_followup_question_receives_same_user_recent_conversation_context(monkeypatch):
@@ -502,16 +507,22 @@ def test_assistant_forwards_question_only_to_local_synthetic_model_and_returns_a
     assert captured["question"] == captured["summary_question"] == prompt
     assert captured["evidence"]["source_references"] == response.json()["citations"]
     assert response.json()["mode"] == "local_ai_query_plan_and_summary"
+    assert response.json()["model_execution"] == "model_assisted"
+    assert response.json()["model_used"] is True
+    assert response.json()["fallback_used"] is False
 
 
 def test_assistant_uses_deterministic_fallback_when_local_model_is_unavailable(monkeypatch):
-    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": False, "model": None, "message": "Ollama missing"})
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"enabled": True, "available": False, "model": None, "message": "Ollama missing"})
     client, _ = api_client({"incident.view"})
     response = client.post("/api/intelligence-demo/query", json={"question": "Which categories occur most?"})
     assert response.status_code == 200
     assert response.json()["mode"] == "deterministic_demo"
     assert "ai_summary" not in response.json()
     assert response.json()["ai_fallback_reason"] == "Ollama missing"
+    assert response.json()["model_execution"] == "unavailable"
+    assert response.json()["model_used"] is False
+    assert response.json()["fallback_used"] is True
 
 
 def test_assistant_keeps_local_ai_explanation_when_plan_fails_semantic_validation(monkeypatch):
@@ -524,8 +535,11 @@ def test_assistant_keeps_local_ai_explanation_when_plan_fails_semantic_validatio
     body = response.json()
     assert body["mode"] == "local_ai_summary_only"
     assert body["interpretation_engine"] == "Deterministic validated fallback"
-    assert "plan did not pass contextual validation" in body["ai_fallback_reason"]
+    assert "No valid, authorized plan" in body["ai_fallback_reason"]
     assert body["ai_summary"].startswith("The recorded")
+    assert body["model_execution"] == "summary_only_fallback"
+    assert body["model_used"] is True
+    assert body["fallback_used"] is True
 
 
 def test_ollama_chat_request_disables_thinking_and_applies_structured_schema(monkeypatch):

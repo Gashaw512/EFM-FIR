@@ -19,6 +19,7 @@ from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
 from app.services.intelligence_capabilities import business_semantics, capability_metadata
 from app.services.intelligence_runtime import public_policy, runtime_policy
+from app.schemas.intelligence import IntelligenceResponse
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
 INCIDENT_VIEW = "incident.view"
@@ -57,7 +58,7 @@ class CoordinationAction(BaseModel):
     department: str | None = Field(default=None, max_length=80)
 
 
-@router.post("/query")
+@router.post("/query", response_model=IntelligenceResponse, response_model_exclude_none=True)
 def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
     try:

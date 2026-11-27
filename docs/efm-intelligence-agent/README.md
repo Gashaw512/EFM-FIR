@@ -5,6 +5,10 @@
 **Status:** Phase D synthetic prototype plus Increment 1 conversational orchestration and Increment 2 initial productization work on `feature/efm-intelligence-platform-foundation`; not merged, deployed, approved, or production-ready
 **Assessment date:** 26 November 2026
 
+## Current Increment 4 status (27 November 2026)
+
+Increment 4 keeps the assistant as the default synthetic workspace, adds truthful per-response model/fallback metadata to its typed API contract, improves the bounded assistant request/error/retry experience, and labels the fixture-only analytics, coordination and report tools as demonstrations. Contextual links direct users to the authoritative operational Historical Intelligence, Incident Registry and Reports & Analytics modules. The focused backend suite passed **71 tests** and the frontend TypeScript/production build passed. Browser, PostgreSQL and live Ollama evaluation were not performed. See [Increment 4 Implementation Report](INCREMENT_4_IMPLEMENTATION_REPORT.md).
+
 ## Current Phase 1 semantic-planning status (27 November 2026)
 
 The synthetic semantic catalogue now separates metrics, dimensions, business terminology and capabilities. The assistant's active local-model planner proposes bounded structured operations with metric IDs and operation-level question evidence; backend validation checks permissions, filters, dates, context and operation scope before deterministic Python calculations. Financial loss, amount involved, amount recovered and outstanding loss remain distinct; unavailable synthetic fields are refused rather than substituted. Relative reporting dates use configurable `BUSINESS_TIMEZONE` (development default `Africa/Addis_Ababa`).
@@ -251,6 +255,12 @@ The Intelligence workspace now opens directly on the assistant and presents four
 The bounded contextual planner can propose up to six distinct approved analytics operations for one request. The backend validates every operation against the permission-filtered capability set, checks that it was requested, enforces shared filters/periods and operation limits, then executes each operation through Python and returns per-operation evidence and citations. Relative reporting windows are resolved and validated by Python. No arbitrary SQL/tools or direct model data access were introduced. The model remains optional and only explains minimized verified results.
 
 Focused backend/API tests passed (**63 passed, 0 failed**, one upstream deprecation warning); Python compilation and the frontend production build passed. `git diff --check` is being recorded in the final review. No full backend suite, database integration, authenticated browser walkthrough, responsive browser verification, or live Ollama planning evaluation was performed. No database, migration, permission, production configuration, Clari5, external AI or deployment change occurred. This is still synthetic-only development functionality. Admin configuration/model lifecycle and durable department-scoped coordination remain unavailable. See [Increment 3 implementation status](INCREMENT_3_IMPLEMENTATION_STATUS.md) for the exact scope and limitations.
+
+## Increment 4 end-to-end MVP refinements (27 November 2026)
+
+The authoritative workflow remains the existing authenticated `/api/intelligence-demo/query` route and orchestrator; no parallel conversation engine or calculation service was added. The response is now typed at the API boundary and explicitly reports whether a local model contributed, deterministic fallback was used, clarification was returned, or the model was not needed. Request timeout is bounded for local inference; failures preserve the question for explicit retry. Operational module ownership is documented in the [Increment 4 Implementation Report](INCREMENT_4_IMPLEMENTATION_REPORT.md).
+
+Verification for this increment: focused unit/API file **71 passed, 0 failed**; frontend `npm run build` passed after sandbox process-spawn denial was resolved through approved execution. No PostgreSQL, browser or live Ollama evaluation was performed. No migration, role/permission, production, Clari5 or deployment change occurred.
 
 ## Master product evolution: Phase 0 and semantic foundation (27 November 2026)
 

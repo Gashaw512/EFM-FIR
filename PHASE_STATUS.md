@@ -1,5 +1,13 @@
 # EFM-FIR Status
 
+## EFM Intelligence Increment 4 (2026-11-27)
+
+- Consolidated the synthetic Intelligence navigation labels so the assistant is primary and fixture-only tools are explicitly marked as demos. Added contextual links to authoritative Historical Intelligence, Incident Registry, and Reports & Analytics routes; operational registries and APIs remain unchanged.
+- The `/api/intelligence-demo/query` response now has a typed outer response contract for the verified answer, period, source, calculations, citations, operation evidence, and execution/fallback metadata. Null optional fields are omitted to preserve the existing response shape. Metadata distinguishes actual accepted model contribution, deterministic fallback, no-model product information, and model clarification.
+- The assistant request allows a bounded 185-second client timeout to accommodate the existing local planner-plus-summary workflow; a request remains single-flight, and the question remains available to retry after an error. The page labels model readiness separately from whether a model contributed to the particular answer.
+- Focused backend suite: **71 passed, 0 failed**, one Starlette/httpx deprecation warning. Frontend `npm run build` (`tsc -b` plus Vite production build): passed after sandbox `spawn EPERM` was retried with approved elevated process execution. No browser walkthrough, PostgreSQL connection, or live Ollama inference was run in this increment; live-model evaluation remains blocked by the recorded memory preflight.
+- No database schema/migrations, permissions, roles, production data, Clari5, external AI services, deployments, commits, or pushes were changed. See `docs/efm-intelligence-agent/INCREMENT_4_IMPLEMENTATION_REPORT.md` for the capability ownership map and remaining limitations.
+
 ## EFM Intelligence Phase 1 semantic-planning continuation (2026-11-27)
 
 - Evolved the synthetic semantic registry into separate metric, dimension, terminology, and capability definitions, including aliases, calculation meaning, source/evidence, supported filters, existing permissions, reporting-period and currency behavior, operating profile, limitations, and unavailable measures. Calculations remain in deterministic services.

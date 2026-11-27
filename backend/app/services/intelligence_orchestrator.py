@@ -134,11 +134,17 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
 
             if is_product_answer:
                 result = known
+                model_execution = "not_needed"
+                model_used = False
+                fallback_used = False
             elif interpretation is not None and interpretation.clarification_required:
                 result = intelligence_workspace.model_clarification(interpretation.clarifying_question)
                 result["interpretation_engine"] = "Ollama contextual clarification"
                 result["mode"] = "local_ai_clarification"
                 result["mode_label"] = f"Local AI clarification; {ai_state['model']}; no analysis performed"
+                model_execution = "clarification"
+                model_used = True
+                fallback_used = False
             elif interpretation is not None:
                 operations = interpretation.operations or [interpretation.parameters]
                 if len(operations) > 1:
@@ -167,14 +173,26 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
                     result["ai_summary"] = summary
                     result["mode"] = "local_ai_query_plan_and_summary"
                     result["mode_label"] = f"Actual local AI interpretation and explanation; {ai_state['model']}; Python remains authoritative"
+                    model_execution = "model_assisted"
+                    model_used = True
+                    fallback_used = False
                 else:
                     result["ai_fallback_reason"] = "The contextual plan was accepted, but the optional model explanation was unavailable or rejected."
+                    model_execution = "plan_only"
+                    model_used = True
+                    fallback_used = False
             else:
                 message = ai_state.get("message") if ai_state and not ai_state.get("available") else None
                 result = _fallback(text, can_view_records=can_view_records, ai_message=message)
+                model_execution = (
+                    "disabled" if not ai_state or not ai_state.get("enabled") else
+                    "unavailable" if not ai_state.get("available") else "no_validated_plan"
+                )
+                model_used = False
+                fallback_used = True
                 if ai_state and ai_state.get("available"):
                     result["interpretation_engine"] = "Deterministic validated fallback"
-                    result["ai_fallback_reason"] = "The local model plan did not pass contextual validation; Python used its supported deterministic interpretation."
+                    result["ai_fallback_reason"] = "No valid, authorized plan was returned; this may reflect a provider error, invalid model output, or semantic validation rejection. Python used the supported deterministic path."
                     if result.get("answer_kind") not in {"unsupported", "clarification", "product_information"}:
                         evidence = {"verified_answer": result["answer"],
                                     "reporting_period": result["reporting_period"],
@@ -187,8 +205,13 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
                             result["ai_summary"] = summary
                             result["mode"] = "local_ai_summary_only"
                             result["mode_label"] = f"Actual local AI explanation; {ai_state['model']}; Python result remains authoritative"
+                            model_execution = "summary_only_fallback"
+                            model_used = True
 
             result.setdefault("answer_kind", "analytics")
+            result["model_execution"] = model_execution
+            result["model_used"] = model_used
+            result["fallback_used"] = fallback_used
             result["conversation_id"] = str(current_id)
             result["runtime"] = public_policy(runtime_policy())
             if interpretation is not None and interpretation.capability != "clarification":
