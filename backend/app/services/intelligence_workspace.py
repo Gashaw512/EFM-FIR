@@ -206,6 +206,43 @@ def execute_plan(plan, *, can_view_records: bool = True) -> dict[str, Any]:
             "citations": data["sources"][0]["references"]}
 
 
+def execute_operations(operations, *, can_view_records: bool = True) -> dict[str, Any]:
+    """Execute a bounded, prevalidated multi-operation plan and retain per-operation evidence."""
+    if not operations or len(operations) > 6:
+        raise ValueError("An analytical plan must contain between one and six operations.")
+    results = [execute_plan(operation, can_view_records=can_view_records) for operation in operations]
+    evidence = []
+    citations: list[str] = []
+    for operation, result in zip(operations, results, strict=True):
+        evidence.append({
+            "capability": operation.intent,
+            "answer": result["answer"],
+            "reporting_period": result["reporting_period"],
+            "facts": result.get("facts", {}),
+            "source": result["source"],
+            "calculation": result["calculation"],
+            "interpretation": result["interpretation"],
+            "citations": result["citations"],
+        })
+        citations.extend(result["citations"])
+    unique_citations = list(dict.fromkeys(citations))
+    return {
+        "answer": "Verified analysis results:\n" + "\n".join(
+            f"- {item['capability'].replace('_', ' ').title()}: {item['answer']}" for item in evidence
+        ),
+        "mode": "deterministic_demo",
+        "mode_label": "Deterministic multi-operation analysis Â· Python-calculated results",
+        "source": "; ".join(dict.fromkeys(item["source"] for item in evidence)),
+        "generated_at": datetime.now(UTC).isoformat(),
+        "reporting_period": results[0]["reporting_period"],
+        "calculation": "Each requested operation was calculated independently by its approved Python service. See operation evidence for periods and methods.",
+        "facts": {"analysis_results": evidence},
+        "analysis_results": evidence,
+        "interpretation": "Recorded facts and descriptive calculations only; differences do not establish causation or prove a recurring fraud pattern.",
+        "citations": unique_citations[:120],
+    }
+
+
 def answer_question(question: str, *, can_view_records: bool = True) -> dict[str, Any]:
     """Interpret common question intents with deterministic analytics, never generated SQL."""
     text = " ".join(question.split())
@@ -250,13 +287,14 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
             "facts": {"outstanding_requests": len(open_requests), "overdue_requests": len(overdue), "by_department": dict(by_department)},
             "interpretation": "Synthetic demonstration requests only. This does not describe real department performance.",
             "citations": [item["id"] for item in open_requests] if can_view_records else []}
-    start = None
-    if "last six months" in lower or "past six months" in lower:
-        start = today - timedelta(days=183)
-    elif "this quarter" in lower or "current quarter" in lower:
+    from app.services.local_ai import resolve_relative_period
+    relative_period = resolve_relative_period(text, today=today)
+    start = relative_period[0] if relative_period else None
+    end = relative_period[1] if relative_period else today
+    if not relative_period and ("this quarter" in lower or "current quarter" in lower):
         quarter_month = ((today.month - 1) // 3) * 3 + 1
         start = date(today.year, quarter_month, 1)
-    data = analytics(start=start, end=today, can_view_records=can_view_records)
+    data = analytics(start=start, end=end, can_view_records=can_view_records)
     if "region" in lower or "regional" in lower:
         focus, rows = "regional distribution", data["by_region"]
     elif "department" in lower or "outstanding" in lower or "coordination" in lower:

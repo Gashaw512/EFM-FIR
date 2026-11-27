@@ -1,5 +1,12 @@
 # EFM-FIR Status
 
+## EFM Intelligence Increment 3 (2026-11-27)
+
+- P0 workspace refinement: assistant is now the default experience; navigation is reduced to Intelligence, Historical Analysis, Department Coordination, and Reports & Briefings. The synthetic report importer remains under Reports & Briefings. Technical profile/capability catalogue detail is no longer foregrounded; the synthetic-data disclosure, model/fallback state, evidence, and runtime security gate remain.
+- P1 orchestration: validated contextual plans can include up to six unique approved analytical operations. Server-side permission/cue/scope checks precede bounded Python execution. Each result includes operation-specific facts, reporting period, calculation, source, and permission-filtered citations. Relative period windows are resolved deterministically by Python and checked against model-proposed dates.
+- Verification: focused safe backend/API suite **63 passed**, one upstream deprecation warning; Python compilation passed; frontend TypeScript and production build passed after an initial TypeScript target compatibility fix (Vite/esbuild required approved process-spawn execution after sandbox `EPERM`); final `git diff --check` passed with line-ending notices only. No PostgreSQL integration, migration, full backend suite, authenticated browser, responsive-browser or live Ollama evaluation was performed.
+- No schema, permissions, deployment config, production data, Clari5, external AI service or deployment changes. Admin settings/model lifecycle and durable department-scoped coordination remain unimplemented. See `docs/efm-intelligence-agent/INCREMENT_3_IMPLEMENTATION_STATUS.md`.
+
 ## Current product scope
 
 EFM-FIR is a standalone manual incident registry and historical information service for the Enterprise Fraud Management Division. Clari5 remains the bank's separate monitoring and investigation platform. EFM-FIR does not monitor or block transactions.

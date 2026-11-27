@@ -120,8 +120,12 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
                     text, choices=_choices(permissions), context=prior_context,
                 )
                 if interpretation is not None and interpretation.capability != "clarification":
-                    capability = CAPABILITIES.get(interpretation.capability)
-                    if capability is None or not capability.allowed_for(permissions):
+                    planned_operations = interpretation.operations or [interpretation.parameters]
+                    if any(
+                        CAPABILITIES.get(operation.intent) is None
+                        or not CAPABILITIES[operation.intent].allowed_for(permissions)
+                        for operation in planned_operations
+                    ):
                         interpretation = None
 
             if is_product_answer:
@@ -132,11 +136,18 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
                 result["mode"] = "local_ai_clarification"
                 result["mode_label"] = f"Local AI clarification; {ai_state['model']}; no analysis performed"
             elif interpretation is not None:
-                result = intelligence_workspace.execute_plan(interpretation.parameters,
-                                                              can_view_records=can_view_records)
-                result["interpretation_engine"] = "Ollama contextual interpretation; validated capability"
-                result["mode"] = "local_ai_plan_only"
-                result["mode_label"] = f"Local AI plan accepted; Python-calculated result; {ai_state['model']}"
+                operations = interpretation.operations or [interpretation.parameters]
+                if len(operations) > 1:
+                    result = intelligence_workspace.execute_operations(operations, can_view_records=can_view_records)
+                    result["interpretation_engine"] = "Ollama structured multi-operation plan; validated capabilities"
+                    result["mode"] = "local_ai_multi_operation_plan"
+                    result["mode_label"] = f"Local AI planned {len(operations)} analyses; Python-calculated results; {ai_state['model']}"
+                else:
+                    result = intelligence_workspace.execute_plan(interpretation.parameters,
+                                                                  can_view_records=can_view_records)
+                    result["interpretation_engine"] = "Ollama contextual interpretation; validated capability"
+                    result["mode"] = "local_ai_plan_only"
+                    result["mode_label"] = f"Local AI plan accepted; Python-calculated result; {ai_state['model']}"
                 if interpretation.prior_context_references:
                     result["context_references"] = interpretation.prior_context_references
                 evidence = {
@@ -178,6 +189,8 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
             result["runtime"] = public_policy(runtime_policy())
             if interpretation is not None and interpretation.capability != "clarification":
                 result["capability"] = interpretation.capability
+                operations = interpretation.operations or [interpretation.parameters]
+                result["planned_operations"] = [operation.intent for operation in operations]
             updated = _context_after(text, result, context, interpretation)
             intelligence_conversations.conversations.append(
                 user_id, current_id, text, updated.assistant_response_summary or "", context=updated,

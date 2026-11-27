@@ -945,3 +945,105 @@ def test_ollama_provider_adapter_reports_model_version_and_returns_chat_content(
     assert provider.chat([{"role": "user", "content": "Count synthetic records"}]) == "Synthetic answer"
     assert [request.get_method() for request, _timeout in calls] == ["GET", "POST"]
     assert all(timeout <= config.ai_timeout for _request, timeout in calls)
+
+
+def test_contextual_planner_accepts_only_requested_multi_operation_plan(monkeypatch):
+    import json
+    from app.services.local_ai import QueryPlan, interpret_contextual_question
+
+    primary = QueryPlan(intent="region_distribution")
+    plan = {
+        "objective_kind": "new_objective", "objective": "Review several historical dimensions",
+        "prior_context_references": [], "capability": "region_distribution",
+        "parameters": primary.model_dump(mode="json"),
+        "operations": [primary.model_dump(mode="json"),
+                       QueryPlan(intent="method_distribution").model_dump(mode="json"),
+                       QueryPlan(intent="financial_exposure").model_dump(mode="json")],
+        "retained_filters": [], "replaced_filters": [], "missing_information": [],
+        "clarification_required": False, "clarifying_question": None,
+    }
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(plan))
+    choices = {"capabilities": ["region_distribution", "method_distribution", "financial_exposure"],
+               "regions": ["Addis Ababa"], "categories": [], "departments": [], "methods": [],
+               "date_range": ["2026-01-18", "2026-11-24"]}
+    parsed = interpret_contextual_question(
+        "Compare regions, identify common methods, and examine financial exposure.",
+        choices=choices, context=None,
+    )
+    assert parsed is not None
+    assert [item.intent for item in parsed.operations] == [
+        "region_distribution", "method_distribution", "financial_exposure"
+    ]
+
+    plan["operations"].append(QueryPlan(intent="coordination_summary").model_dump(mode="json"))
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: json.dumps(plan))
+    rejected = interpret_contextual_question(
+        "Compare regions, identify common methods, and examine financial exposure.",
+        choices={**choices, "capabilities": [*choices["capabilities"], "coordination_summary"]},
+        context=None,
+    )
+    assert rejected is None
+
+
+def test_multi_operation_execution_keeps_evidence_and_record_access_scoped():
+    from app.services.local_ai import QueryPlan
+
+    operations = [QueryPlan(intent="region_distribution"), QueryPlan(intent="financial_exposure")]
+    result = intelligence_workspace.execute_operations(operations, can_view_records=True)
+    assert len(result["analysis_results"]) == 2
+    assert result["analysis_results"][0]["capability"] == "region_distribution"
+    assert result["analysis_results"][1]["capability"] == "financial_exposure"
+    assert all(reference.startswith("SYN-EFM-") for reference in result["citations"])
+    oversight = intelligence_workspace.execute_operations(operations, can_view_records=False)
+    assert oversight["citations"] == []
+    assert all(item["citations"] == [] for item in oversight["analysis_results"])
+
+
+def test_relative_period_uses_bounded_calendar_month_arithmetic():
+    from app.services.local_ai import resolve_relative_period
+
+    assert resolve_relative_period("Analyze incidents over the last six months", today=date(2026, 11, 27)) == (
+        date(2026, 5, 27), date(2026, 11, 27)
+    )
+    assert resolve_relative_period("Show the past 2 months", today=date(2026, 3, 31)) == (
+        date(2026, 1, 31), date(2026, 3, 31)
+    )
+    assert resolve_relative_period("Show the last 1000 months", today=date(2026, 11, 27)) is None
+
+
+def test_api_returns_evidence_for_a_validated_multi_operation_question(monkeypatch):
+    from app.services.local_ai import ContextualInterpretation, QueryPlan
+
+    plans = [QueryPlan(intent="region_distribution"), QueryPlan(intent="method_distribution"),
+             QueryPlan(intent="financial_exposure")]
+    interpretation = ContextualInterpretation(
+        objective_kind="new_objective", objective="Compare historical dimensions",
+        capability=plans[0].intent, parameters=plans[0], operations=plans,
+    )
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "model": "synthetic-test-model", "message": "ready"})
+    monkeypatch.setattr("app.services.local_ai.interpret_contextual_question", lambda *_args, **_kwargs: interpretation)
+    monkeypatch.setattr("app.services.local_ai.summarize", lambda *_args, **_kwargs: "The recorded regional and method summaries are descriptive.")
+    client, audit_db = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={
+        "question": "Compare regions, methods and financial exposure",
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "local_ai_query_plan_and_summary"
+    assert body["planned_operations"] == ["region_distribution", "method_distribution", "financial_exposure"]
+    assert len(body["analysis_results"]) == 3
+    assert "Financial Exposure" in body["answer"]
+    assert body["ai_summary"] == "The recorded regional and method summaries are descriptive."
+    assert len(audit_db.added) == 1
+    assert "question text" in audit_db.added[0].details
+
+
+def test_deterministic_fallback_uses_resolved_relative_period():
+    from app.services.local_ai import resolve_relative_period
+
+    result = answer_question("How many confirmed incidents were recorded over the last six months?", can_view_records=False)
+    expected_start, expected_end = resolve_relative_period(
+        "How many confirmed incidents were recorded over the last six months?"
+    )
+    assert result["reporting_period"] == {"from": expected_start.isoformat(), "to": expected_end.isoformat()}
+    assert result["facts"]["counts"]["confirmed_incidents"] <= len(EFM_SYNTHETIC_RECORDS)

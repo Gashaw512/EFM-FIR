@@ -57,6 +57,7 @@ class ContextualInterpretation(BaseModel):
     prior_context_references: list[str] = Field(default_factory=list, max_length=24)
     capability: _INTENTS
     parameters: QueryPlan
+    operations: list[QueryPlan] = Field(default_factory=list, max_length=6)
     retained_filters: list[Literal["category", "region", "department", "method", "period"]] = Field(default_factory=list, max_length=5)
     replaced_filters: list[Literal["category", "region", "department", "method", "period"]] = Field(default_factory=list, max_length=5)
     missing_information: list[str] = Field(default_factory=list, max_length=8)
@@ -270,7 +271,7 @@ def interpret_question(question: str, *, choices: dict, settings: Settings | Non
 def interpret_contextual_question(question: str, *, choices: dict,
                                   context: ConversationContext | None,
                                   settings: Settings | None = None) -> ContextualInterpretation | None:
-    """Interpret one turn against typed, bounded state and reject scope expansion.
+    """Interpret one turn as a bounded plan of one or more approved operations.
 
     This is called only in the isolated synthetic demo. The model can propose one
     existing analytics intent and allow-listed parameters; it cannot invoke code.
@@ -301,7 +302,10 @@ def interpret_contextual_question(question: str, *, choices: dict,
         }
     system = (
         "Interpret the current user turn for the synthetic EFM-FIR analytics assistant. Return only the required JSON. "
-        "Choose only one listed capability; parameters are a proposal, not executable instructions. "
+        "Build an ordered operations list with one operation for each distinct analysis explicitly requested, up to six. "
+        "The first operation must exactly match the primary capability and parameters. Do not add operations that the "
+        "user did not request. Every operation is a proposal, not an executable instruction. Use only listed capabilities. "
+        "All operations in one plan must use the same reporting period and filters. "
         "Use continuation only when the current request depends on the supplied previous objective; a clear new topic "
         "must be new_objective and must not inherit filters. Retain a filter only when the user has not changed it and "
         "the prior state contains it. Replace a filter only when the current question explicitly changes it. "
@@ -333,6 +337,7 @@ def interpret_contextual_question(question: str, *, choices: dict,
         return None
 
     plan = proposed.parameters
+    current = question.casefold()
     if proposed.capability != plan.intent:
         return None
     if proposed.capability != "clarification" and proposed.capability not in options["capabilities"]:
@@ -356,6 +361,41 @@ def interpret_contextual_question(question: str, *, choices: dict,
         return proposed.model_copy(update={"clarifying_question": text})
     if proposed.clarifying_question is not None or proposed.missing_information:
         return None
+
+    # Keep compatibility with already-supported model responses that omit the
+    # optional bundle, but normalize every accepted result to an explicit plan.
+    operations = proposed.operations or [plan]
+    if len(operations) > 6 or operations[0] != plan:
+        return None
+    operation_intents = [operation.intent for operation in operations]
+    if len(operation_intents) != len(set(operation_intents)):
+        return None
+    for operation in operations:
+        if operation.intent not in options["capabilities"]:
+            return None
+        if operation.intent == "clarification" or operation.clarifying_question is not None:
+            return None
+        if any(getattr(operation, field) != getattr(plan, field) for field in (
+            "period_start", "period_end", "comparison_start", "comparison_end",
+            "category", "region", "department", "method",
+        )):
+            return None
+        if operation.period_start and operation.period_end and operation.period_start > operation.period_end:
+            return None
+        if operation.comparison_start and operation.comparison_end and operation.comparison_start > operation.comparison_end:
+            return None
+        if operation.intent == "period_comparison" and not all((
+            operation.period_start, operation.period_end, operation.comparison_start, operation.comparison_end
+        )):
+            return None
+        if operation.intent != "period_comparison" and (operation.comparison_start or operation.comparison_end):
+            return None
+        context_continuation = (
+            proposed.objective_kind == "continuation" and context is not None
+            and operation.intent == context.active_capability and operation is operations[0]
+        )
+        if not _operation_requested(operation.intent, current, options) and not context_continuation:
+            return None
     if proposed.prior_context_references and (
         context is None or any(ref not in context.relevant_result_references for ref in proposed.prior_context_references)
     ):
@@ -364,8 +404,6 @@ def interpret_contextual_question(question: str, *, choices: dict,
         return None
     if plan.comparison_start and plan.comparison_end and plan.comparison_start > plan.comparison_end:
         return None
-
-    current = question.casefold()
     previous_filters = context.active_filters if context else {}
     for field in ("category", "region", "department", "method"):
         value = getattr(plan, field)
@@ -426,8 +464,13 @@ def interpret_contextual_question(question: str, *, choices: dict,
                 or (plan.period_start, plan.period_end, plan.comparison_start, plan.comparison_end) != expected):
             return None
     if any(dates) and options["date_range"]:
-        latest_source_date = date.fromisoformat(options["date_range"][1])
-        if any(value and value > latest_source_date for value in (plan.period_end, plan.comparison_end)):
+        if any(value and value > date.today() for value in (plan.period_end, plan.comparison_end)):
+            return None
+    relative_period = resolve_relative_period(question)
+    if relative_period and proposed.objective_kind == "new_objective":
+        if plan.intent == "period_comparison":
+            return None
+        if (plan.period_start, plan.period_end) != relative_period:
             return None
     explicit_periods = _explicit_comparison_periods(validation_text)
     if explicit_periods and (plan.period_start, plan.period_end, plan.comparison_start, plan.comparison_end) != explicit_periods:
@@ -464,7 +507,62 @@ def interpret_contextual_question(question: str, *, choices: dict,
         proposed.objective_kind == "continuation" and (filter_mentioned or context_reference)
     ):
         return None
-    return proposed
+    return proposed.model_copy(update={"operations": operations})
+
+
+def resolve_relative_period(question: str, *, today: date | None = None) -> tuple[date, date] | None:
+    """Resolve bounded relative windows deterministically, with calendar-month arithmetic."""
+    number_words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                    "eleven": 11, "twelve": 12}
+    match = re.search(
+        r"\b(?:over\s+the\s+)?(?:last|past)\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(day|week|month|year)s?\b",
+        question.casefold(),
+    )
+    if not match:
+        return None
+    amount = int(match.group(1)) if match.group(1).isdigit() else number_words[match.group(1)]
+    unit = match.group(2)
+    if amount < 1 or amount > 120:
+        return None
+    end = today or date.today()
+    if unit == "day":
+        start = end - timedelta(days=amount)
+    elif unit == "week":
+        start = end - timedelta(weeks=amount)
+    else:
+        months = amount * (12 if unit == "year" else 1)
+        month_index = end.year * 12 + end.month - 1 - months
+        year, month_zero = divmod(month_index, 12)
+        month = month_zero + 1
+        start = date(year, month, min(end.day, calendar.monthrange(year, month)[1]))
+    return start, end
+
+
+def _operation_requested(intent: str, question: str, options: dict) -> bool:
+    """Require textual evidence for every operation proposed by the model."""
+    lower = question.casefold()
+    if intent == "incident_count":
+        return bool(re.search(r"\b(?:how many|count|number of|total number|incident volume|case volume|frequency|how often)\b", lower))
+    if intent == "category_distribution":
+        return any(term in lower for term in ("categor", "fraud type", "scheme type"))
+    if intent == "region_distribution":
+        return any(term in lower for term in ("region", "regional", "geograph", "location", "area")) or any(
+            value.casefold() in lower for value in options.get("regions", [])
+        )
+    if intent == "method_distribution":
+        return any(term in lower for term in ("method", "scheme", "pattern", "technique", "approach"))
+    if intent == "financial_exposure":
+        return any(term in lower for term in ("financial", "money", "loss", "exposure", "recovery", "amount", "currency"))
+    if intent == "period_comparison":
+        return bool(_explicit_comparison_periods(question)) or bool(re.search(
+            r"\b(?:compare|comparison|versus|vs\.?|previous period|current quarter|previous quarter)\b", lower
+        ))
+    if intent == "trend":
+        return any(term in lower for term in ("trend", "increase", "increased", "rise", "growth", "decrease", "decline", "change", "over time", "monthly"))
+    if intent == "coordination_summary":
+        return any(term in lower for term in ("coordination", "request", "outstanding", "overdue", "follow-up", "task status"))
+    return False
 
 
 def _explicit_comparison_periods(question: str) -> tuple[date, date, date, date] | None:
@@ -584,6 +682,18 @@ def summarize(question: str, evidence: dict, *, settings: Settings | None = None
 def _qualitative_summary_context(evidence: dict) -> dict[str, str]:
     """Reduce verified results to nonnumeric findings before sending them to the LLM."""
     facts = evidence.get("facts") if isinstance(evidence.get("facts"), dict) else {}
+    operation_results = facts.get("analysis_results")
+    if isinstance(operation_results, list):
+        findings = []
+        for item in operation_results[:6]:
+            if not isinstance(item, dict):
+                continue
+            qualitative = _qualitative_summary_context({"facts": item.get("facts", {})})
+            findings.append(f"{str(item.get('capability', 'analysis')).replace('_', ' ')}: {qualitative['finding']}")
+        if findings:
+            return {"finding": " ".join(findings),
+                    "limitation": "These are descriptive summaries of synthetic records and do not establish causation.",
+                    "source": "Synthetic EFM-FIR confirmed incident fixture"}
     if "difference" in facts and isinstance(facts.get("first"), dict) and isinstance(facts.get("second"), dict):
         difference = facts["difference"]
         direction = "declined" if difference < 0 else "increased" if difference > 0 else "was unchanged"
