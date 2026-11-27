@@ -876,12 +876,72 @@ def test_coordination_report_uses_request_due_dates_and_workbook_not_incident_to
     assert workbook_response.status_code == 200
     sheet = load_workbook(BytesIO(workbook_response.content), read_only=True).active
     rows = list(sheet.iter_rows(values_only=True))
-    assert rows[4] == ("Request reference", "Incident reference", "Department", "Status", "Due date", "Overdue")
-    assert len(rows) == 7
-    assert all(str(row[0]).startswith("SYN-REQ-") for row in rows[5:])
+    assert rows[5] == ("Request reference", "Incident reference", "Department", "Status", "Due date", "Overdue")
+    assert len(rows) == 8
+    assert all(str(row[0]).startswith("SYN-REQ-") for row in rows[6:])
 
 
 def test_invalid_date_range_is_rejected_at_api_boundary():
     client, _ = api_client({"incident.view"})
     response = client.get("/api/intelligence-demo/analytics", params={"start": "2026-11-01", "end": "2026-01-01"})
     assert response.status_code == 422
+
+
+def test_runtime_profile_is_deployment_derived_and_synthetic_api_fails_closed(monkeypatch):
+    from app.api import intelligence_demo
+    from app.services.intelligence_runtime import runtime_policy
+    development = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                          app_env="development", efm_demo_mode=False)
+    assert runtime_policy(development).operating_profile == "development_synthetic"
+    assert runtime_policy(development).enabled is False
+    isolated = development.model_copy(update={"efm_demo_mode": True})
+    assert runtime_policy(isolated).operating_profile == "isolated_demonstration"
+    assert runtime_policy(isolated).data_source == "synthetic_v1"
+    production = isolated.model_copy(update={"app_env": "production"})
+    assert runtime_policy(production).operating_profile == "production"
+    assert runtime_policy(production).enabled is False
+    monkeypatch.setattr(intelligence_demo, "get_settings", lambda: development)
+    actor = SimpleNamespace(permissions={"incident.view"})
+    with pytest.raises(HTTPException) as denied:
+        intelligence_demo._require(actor, "incident.view")
+    assert denied.value.status_code == 404
+
+
+def test_capability_registry_filters_by_existing_permission_and_profile():
+    from app.services.intelligence_capabilities import available_capabilities
+    oversight = available_capabilities({"incident.oversight.view"}, "isolated_demonstration")
+    assert "incident_count" in {item.key for item in oversight}
+    assert "coordination_summary" not in {item.key for item in oversight}
+    assert available_capabilities({"incident.view"}, "production") == []
+
+
+def test_ollama_provider_adapter_reports_model_version_and_returns_chat_content(monkeypatch):
+    import json
+    from app.services.ai_providers import provider_for
+
+    config = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo",
+                      efm_demo_mode=True, ai_enabled=True, ai_provider="ollama",
+                      ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    class FakeResponse:
+        status = 200
+        def __init__(self, body):
+            self.body = body
+        def __enter__(self): return self
+        def __exit__(self, *_args): return None
+        def read(self, _limit): return json.dumps(self.body).encode()
+
+    calls = []
+    def fake_open(request, timeout):
+        calls.append((request, timeout))
+        if request.get_method() == "GET":
+            return FakeResponse({"models": [{"name": "qwen3.5:0.8b", "digest": "0123456789abcdef-fedcba"}]})
+        return FakeResponse({"message": {"content": "Synthetic answer"}})
+
+    provider = provider_for(config, fake_open)
+    assert provider is not None
+    health = provider.health()
+    assert health.endpoint_available and health.model_available
+    assert health.model_version == "0123456789abcdef"
+    assert provider.chat([{"role": "user", "content": "Count synthetic records"}]) == "Synthetic answer"
+    assert [request.get_method() for request, _timeout in calls] == ["GET", "POST"]
+    assert all(timeout <= config.ai_timeout for _request, timeout in calls)

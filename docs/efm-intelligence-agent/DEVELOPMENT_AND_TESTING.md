@@ -1,4 +1,4 @@
-# EFM Intelligence Increment 1 — Development and Testing
+# EFM Intelligence — Safe Development and Testing
 
 ## Safe focused backend test
 
@@ -15,13 +15,13 @@ $env:AI_ENABLED = 'false'
 .\.venv\Scripts\python.exe -m pytest --confcutdir=tests/unit tests/unit/test_intelligence_demo.py -q -p no:cacheprovider
 ```
 
-The focused suite verifies typed context bounds and ownership, expiry, per-conversation serialization, continuation/filter handling, new-topic filter reset, previous-period validation, malformed and invented model output rejection, API authorization, and deterministic behavior. Mocked model calls are used; no live Ollama service is required. The inert local URL is required for configuration construction but tests do not connect to it.
+The focused suite verifies typed context bounds and ownership, expiry, per-conversation serialization, continuation/filter handling, new-topic filter reset, previous-period validation, malformed and invented model output rejection, API authorization, deployment-profile fail-closed behavior, capability permission filtering, provider adapter response parsing, and deterministic behavior. Mocked model calls are used; no live Ollama service is required. The inert local URL is required for configuration construction but tests do not connect to it.
 
 Do not run the normal full backend suite unless its configured PostgreSQL database has been independently verified as disposable and synthetic. A database name alone is not proof of isolation.
 
 ## Frontend validation
 
-No frontend source or response contract change was required for Increment 1; the current page already sends a conversation UUID, shows prior turns, handles clarification, and supports clearing a conversation. From `frontend`:
+The current page sends a conversation UUID, shows prior turns, handles clarification, supports clearing a conversation, and now renders the server-provided overview/profile/capability metadata. From `frontend`:
 
 ```powershell
 npm run build
@@ -31,7 +31,7 @@ The production build runs TypeScript project checks and Vite compilation. A buil
 
 ## Evidence record for this increment
 
-- Backend focused suite: **55 passed, 0 failed** using the safe command above; one Starlette/httpx deprecation warning was reported.
+- Backend focused suite: **58 passed, 0 failed** using the safe command above; one Starlette/httpx deprecation warning was reported.
 - PostgreSQL: not connected; no migration or database-backed test was run.
 - Live Ollama/contextual follow-up: not run in this verification. The contextual interpreter tests mock the provider.
 - Frontend `npm run build`: **passed** (TypeScript project build and Vite production bundle). The first sandbox run was blocked when esbuild could not spawn (`EPERM`); the same build passed when rerun with approved elevated execution.

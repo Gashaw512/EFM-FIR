@@ -1,7 +1,7 @@
-# EFM Intelligence — Increment 1 Architecture
+# EFM Intelligence — Current Synthetic Architecture
 
 **Status:** Implemented as a synthetic-only development-branch increment; not approved for production.  
-**Scope:** Typed conversational context and server-side orchestration. No persistence, schema change, new role, or Clari5 integration.
+**Scope:** Typed conversational context and server-side orchestration, plus the initial deployment-policy, capability registry, and Ollama provider boundaries. No persistent conversation/coordination schema, new role, production data source, or Clari5 integration.
 
 ## Request flow
 
@@ -22,6 +22,12 @@ Intelligence orchestrator
 Existing response contract: verified answer, reporting period, method, citations,
 interpretation/fallback label, timestamp and conversation UUID
 ```
+
+The other synthetic endpoints pass through a deployment-derived runtime gate. They are enabled only when explicit local demo mode is active and the deployment environment is not production. The client cannot select or alter an operating profile. With the gate closed, the `/api/intelligence-demo/*` surface is unavailable; other EFM-FIR APIs keep their independent existing behavior.
+
+`intelligence_capabilities.py` is the current allowlist of existing synthetic analytics, including source, permission set, filter dimensions and evidence description. The API exposes only metadata applicable to the caller's existing grants. The orchestrator supplies the same filtered capability keys to contextual interpretation and rechecks the selected capability before calculation.
+
+`ai_providers.py` defines the provider protocol and current Ollama implementation. It reports endpoint/model availability and a short model digest identifier, applies the existing request timeout, disallows concurrent generations above one, and has no database/session access. `local_ai.py` selects this provider only for the currently supported Ollama identifier; provider credentials/configuration remain server-side. A health digest is not equivalent to a formally approved model registry or license record.
 
 The local model proposes an existing analytics capability and bounded parameters. It has no tool execution, database connection, SQL, Python, shell, incident mutation, or authorization responsibility. The server validates model output and performs all calculations in Python. If the model is unavailable or its proposal is rejected, the existing deterministic supported-intent path remains available and labels the fallback.
 

@@ -10,12 +10,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_auth_context
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.services.audit import record_audit
 from app.services import coordination_demo, intelligence_workspace, intelligence_conversations, local_ai
 from app.services.intelligence_orchestrator import ConversationUnavailable, answer_question as orchestrate_question
 from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
+from app.services.intelligence_capabilities import capability_metadata
+from app.services.intelligence_runtime import public_policy, runtime_policy
 
 router = APIRouter(prefix="/intelligence-demo", tags=["intelligence-demo"])
 INCIDENT_VIEW = "incident.view"
@@ -25,6 +28,11 @@ REPORT_TYPES = {item["value"] for item in get_demo_config()["report_types"]}
 
 
 def _require(ctx: AuthContext, *permissions: str) -> None:
+    # These routes read/write only the fixed synthetic demonstration data. A
+    # production or ordinary development deployment must not expose that fixture
+    # as though it were operational EFM-FIR information.
+    if not runtime_policy(get_settings()).enabled:
+        raise HTTPException(status_code=404, detail="This synthetic intelligence workspace is not enabled in this deployment")
     if not ctx.permissions.intersection(permissions):
         raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
 
@@ -79,7 +87,8 @@ def get_ai_status(ctx: AuthContext = Depends(get_auth_context)):
     result["configuration"] = {"dataset": config["dataset"], "suggested_questions": config["suggested_questions"],
                                "report_types": config["report_types"], "departments": config["departments"],
                                "priorities": config["priorities"], "coordination_statuses": config["coordination_statuses"],
-                               "incident_references": sorted(row["reference"] for row in intelligence_workspace.EFM_SYNTHETIC_RECORDS)}
+                               "incident_references": sorted(row["reference"] for row in intelligence_workspace.EFM_SYNTHETIC_RECORDS),
+                               "capabilities": capability_metadata(ctx.permissions, result["runtime"]["operating_profile"])}
     return result
 
 
@@ -92,6 +101,7 @@ def get_synthetic_analytics(start: date | None = None, end: date | None = None, 
         raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
     result = intelligence_workspace.analytics(start=start, end=end, category=category, region=region,
         department=department, can_view_records=INCIDENT_VIEW in ctx.permissions)
+    result["runtime"] = public_policy(runtime_policy())
     _audit_action(db, ctx, "SYNTHETIC_ANALYTICS_VIEWED", "analytics", "Synthetic analytical summary viewed; no source data retained in the audit event.")
     return result
 
@@ -108,6 +118,7 @@ def get_management_report(start: date | None = None, end: date | None = None, ca
         raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
     data = intelligence_workspace.analytics(start=start, end=end, category=category, region=region, department=department,
         can_view_records=INCIDENT_VIEW in ctx.permissions)
+    data["runtime"] = public_policy(runtime_policy())
     data["executive_summary"] = (f"The selected synthetic reporting period contains {data['counts']['confirmed_incidents']} confirmed incidents. "
         "Category, regional and financial summaries below describe this fixed fixture. Recommendations require human review.")
     data["report_type"] = report_type
@@ -169,6 +180,7 @@ def download_management_report(start: date | None = None, end: date | None = Non
     sheet = workbook.active
     sheet.title = "Synthetic Summary"
     sheet.append(["DEMONSTRATION ENVIRONMENT — SYNTHETIC DATA ONLY"])
+    sheet.append(["Operating profile", runtime_policy().operating_profile])
     sheet.append(["Report type", report_type.replace("_", " ").title()])
     if report_type == "coordination_performance":
         requests = [item for item in coordination_demo.list_requests()

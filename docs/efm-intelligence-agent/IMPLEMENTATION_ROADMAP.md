@@ -6,6 +6,12 @@
 
 This does not complete model quality evaluation, persistent/multi-worker context, production retrieval, or authorization redesign. Continue to require business, data-owner, IT, and Information Security approval before any non-synthetic data access.
 
+## Increment 2 initial productization slice
+
+The current branch adds (1) deployment-derived runtime policy that enables the synthetic APIs only under explicit demo mode, (2) a source-aware overview with permission-filtered capability metadata, and (3) an Ollama adapter boundary with health/model digest and a single concurrent chat call. Provider settings remain trusted server environment settings; there is no admin configuration UI, approval/version history, training execution, or provider activation workflow. No role permissions were expanded.
+
+Durable department coordination is not started: no verified isolated PostgreSQL test service or department ownership authorization model is established in this increment, and existing roles alone cannot safely express department scope. Do not operationalize the current process-local workflow. Before proceeding, approve the department directory/membership source, requester/assignee/reviewer authority, SLA calendar, escalation recipients, attachment policy, closure separation, retention, and migration/backup approach. A later migration must be forward-only and tested against an independently verified disposable PostgreSQL database.
+
 **Planning basis:** assessment as of 26 November 2026. Timeline is indicative and depends on approvals, infrastructure and resource availability.
 
 ## 1. Phase overview

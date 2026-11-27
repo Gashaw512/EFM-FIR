@@ -2,7 +2,7 @@
 
 **Wegagen Bank | Enterprise Fraud Management Division**  
 **Tagline:** Intelligent Coordination. Institutional Fraud Intelligence. Better Management Decisions.  
-**Status:** Phase D synthetic prototype implemented on `prototype/efm-intelligence-synthetic`; not merged, deployed, approved, or production-ready
+**Status:** Phase D synthetic prototype plus Increment 1 conversational orchestration and Increment 2 initial productization work on `feature/efm-intelligence-platform-foundation`; not merged, deployed, approved, or production-ready
 **Assessment date:** 26 November 2026
 
 ## 1. Project overview
@@ -233,3 +233,7 @@ This does not verify a real JWT login, PostgreSQL-backed demo setup, React brows
 ## Context-aware assistant increment (27 November 2026)
 
 The assistant now keeps a short-lived, authenticated-user-scoped **typed** conversation context in process memory. When the optional local model is available, it interprets the current question together with bounded prior context, proposes only an existing allowlisted capability, and can request a validated clarification. Python remains authoritative for calculations and source references; rejected or unavailable model plans use the clearly labelled deterministic fallback. Context expires after 30 minutes idle and does not survive backend restart. Increment 1 verification used mocked model responses; it does not establish live contextual Qwen quality or production suitability. See [Increment 1 Architecture](ARCHITECTURE.md), [Development and Testing](DEVELOPMENT_AND_TESTING.md), [Known Limitations](KNOWN_LIMITATIONS.md), and [AI Configuration Guide](AI_CONFIGURATION_GUIDE.md).
+
+## Increment 2 initial productization status (27 November 2026)
+
+The workspace now has an overview with source/profile disclosure, permission-filtered capability descriptions, and clearer destinations for asking questions, historical analytics, coordination, reports, and synthetic report import. Backend synthetic routes now fail closed unless the trusted deployment configuration explicitly enables isolated demo mode. The existing Ollama HTTP logic is behind a small provider interface and exposes a bounded model digest/health latency. These changes do not add admin setting writes, model activation/training, durable coordination, new permissions, a database migration, production data retrieval, or a Clari5 connection. See [Increment 2 status](INCREMENT_2_IMPLEMENTATION_STATUS.md), [Architecture](ARCHITECTURE.md), and [Development and Testing](DEVELOPMENT_AND_TESTING.md).

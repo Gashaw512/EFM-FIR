@@ -8,15 +8,18 @@ from sqlalchemy.orm import Session
 from app.core.permissions import INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW
 from app.services import intelligence_conversations, intelligence_workspace, local_ai
 from app.services.audit import record_audit
+from app.services.intelligence_capabilities import CAPABILITIES, available_capabilities
 from app.services.intelligence_conversations import ConversationContext, ReportingPeriod
 from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
+from app.services.intelligence_runtime import public_policy, runtime_policy
 
 
 class ConversationUnavailable(Exception):
     """Conversation is expired or belongs to another authenticated user."""
 
 
-def _choices() -> dict:
+def _choices(permissions: set[str]) -> dict:
+    policy = runtime_policy()
     return {
         "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(),
                        max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
@@ -24,6 +27,7 @@ def _choices() -> dict:
         "regions": sorted({row["region"] for row in EFM_SYNTHETIC_RECORDS}),
         "departments": sorted({row["department"] for row in EFM_SYNTHETIC_RECORDS}),
         "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
+        "capabilities": [item.key for item in available_capabilities(permissions, policy.operating_profile)],
     }
 
 
@@ -113,8 +117,12 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
             interpretation = None
             if not is_product_answer and ai_state and ai_state.get("available"):
                 interpretation = local_ai.interpret_contextual_question(
-                    text, choices=_choices(), context=prior_context,
+                    text, choices=_choices(permissions), context=prior_context,
                 )
+                if interpretation is not None and interpretation.capability != "clarification":
+                    capability = CAPABILITIES.get(interpretation.capability)
+                    if capability is None or not capability.allowed_for(permissions):
+                        interpretation = None
 
             if is_product_answer:
                 result = known
@@ -167,6 +175,9 @@ def answer_question(*, question: str, conversation_id: UUID | None, user_id: str
 
             result.setdefault("answer_kind", "analytics")
             result["conversation_id"] = str(current_id)
+            result["runtime"] = public_policy(runtime_policy())
+            if interpretation is not None and interpretation.capability != "clarification":
+                result["capability"] = interpretation.capability
             updated = _context_after(text, result, context, interpretation)
             intelligence_conversations.conversations.append(
                 user_id, current_id, text, updated.assistant_response_summary or "", context=updated,

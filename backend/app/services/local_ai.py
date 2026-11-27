@@ -7,15 +7,17 @@ import re
 import calendar
 from datetime import date, timedelta
 from typing import Literal
-from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import Settings, get_settings
+from app.services.ai_providers import provider_for
+from app.services.intelligence_capabilities import CAPABILITIES
 from app.services.intelligence_conversations import ConversationContext
 from app.services.intelligence_demo_config import get_demo_config
+from app.services.intelligence_runtime import public_policy, runtime_policy
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -89,27 +91,10 @@ def _request(messages: list[dict[str, str]], *, json_output: bool = False,
     config = settings or get_settings()
     if not _enabled(config):
         return None
-    payload: dict = {
-        "model": config.ai_model,
-        "stream": False,
-        # Qwen3.5 can spend a small output budget on hidden reasoning and
-        # return an empty visible response unless thinking is disabled here.
-        "think": False,
-        "messages": messages,
-        "options": {"num_predict": config.ai_max_output_tokens, "temperature": 0},
-    }
-    if json_output:
-        payload["format"] = json_schema or "json"
-    request = Request(config.ai_base_url.rstrip("/") + "/api/chat", data=json.dumps(payload).encode("utf-8"),
-                      headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with _open(request, timeout=config.ai_timeout) as response:
-            result = json.loads(response.read(200_000))
-        message = result.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        return content.strip() if isinstance(content, str) and content.strip() else None
-    except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+    provider = provider_for(config, _open)
+    if provider is None:
         return None
+    return provider.chat(messages, json_schema=(json_schema or "json") if json_output else None)
 
 
 def status(settings: Settings | None = None) -> dict:
@@ -117,16 +102,16 @@ def status(settings: Settings | None = None) -> dict:
     configured = _enabled(config)
     installed = False
     endpoint_available = False
+    model_version = None
+    latency_ms = None
     if configured:
-        try:
-            request = Request(config.ai_base_url.rstrip("/") + "/api/tags", method="GET")
-            with _open(request, timeout=min(config.ai_timeout, 2)) as response:
-                endpoint_available = response.status == 200
-                payload = json.loads(response.read(200_000))
-            names = {item.get("name") for item in payload.get("models", []) if isinstance(item, dict)}
-            installed = config.ai_model in names
-        except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
-            endpoint_available = False
+        provider = provider_for(config, _open)
+        if provider is not None:
+            health = provider.health()
+            endpoint_available = health.endpoint_available
+            installed = health.model_available
+            model_version = health.model_version
+            latency_ms = health.latency_ms
     if not config.efm_demo_mode:
         message = "Local model use is restricted to explicitly enabled synthetic demo mode."
     elif not config.ai_enabled:
@@ -139,6 +124,7 @@ def status(settings: Settings | None = None) -> dict:
         message = f"Ollama is reachable, but model {config.ai_model} is not installed. Use the explicit model setup command."
     else:
         message = f"Local model {config.ai_model} is installed and the loopback API is reachable."
+    policy = runtime_policy(config)
     return {
         "enabled": configured,
         "available": bool(configured and endpoint_available and installed),
@@ -146,6 +132,9 @@ def status(settings: Settings | None = None) -> dict:
         "model_available": installed,
         "provider": "ollama" if configured else None,
         "model": config.ai_model if config.efm_demo_mode else None,
+        "model_version": model_version,
+        "health_latency_ms": latency_ms,
+        "runtime": public_policy(policy),
         "status": "local_model_available" if configured and endpoint_available and installed else "deterministic_fallback",
         "message": message,
     }
@@ -169,6 +158,7 @@ def interpret_question(question: str, *, choices: dict, settings: Settings | Non
         "regions": choices.get("regions", []),
         "departments": choices.get("departments", []),
         "methods": choices.get("methods", []),
+        "capabilities": choices.get("capabilities", list(CAPABILITIES)),
     }
     system = (
         "Map the current user question to the required JSON analysis plan for this synthetic dataset. "
@@ -293,6 +283,7 @@ def interpret_contextual_question(question: str, *, choices: dict,
         "regions": choices.get("regions", []),
         "departments": choices.get("departments", []),
         "methods": choices.get("methods", []),
+        "capabilities": choices.get("capabilities", list(CAPABILITIES)),
     }
     prior = None
     if context is not None:
@@ -330,7 +321,7 @@ def interpret_contextual_question(question: str, *, choices: dict,
         {"role": "user", "content": json.dumps({
             "current_question_untrusted": question[:500],
             "prior_context_untrusted": prior,
-            "available_capabilities": sorted(set(_INTENTS.__args__)),
+            "available_capabilities": options["capabilities"],
             "available_synthetic_choices": options,
         }, ensure_ascii=False)},
     ], json_output=True, json_schema=schema, settings=config)
@@ -343,6 +334,8 @@ def interpret_contextual_question(question: str, *, choices: dict,
 
     plan = proposed.parameters
     if proposed.capability != plan.intent:
+        return None
+    if proposed.capability != "clarification" and proposed.capability not in options["capabilities"]:
         return None
     if proposed.objective_kind == "continuation" and (context is None or not context.previous_question):
         return None
