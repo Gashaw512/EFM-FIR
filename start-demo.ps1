@@ -11,8 +11,11 @@ try {
     }
     if ($env:AI_ENABLED -eq 'true') {
         $hardware = Get-DemoHardware
-        if (-not $hardware.Available -or $hardware.TotalGiB -lt 8 -or $hardware.AvailableGiB -lt 5) {
-            throw "AI is enabled but available hardware cannot be verified as sufficient (minimum 8 GiB total / 5 GiB free). $($hardware.Gpu)"
+        if ($hardware.Available -and ($hardware.TotalGiB -lt 6 -or $hardware.AvailableGiB -lt 2)) {
+            throw "AI is enabled but available memory is below the small-model minimum (6 GiB total / 2 GiB free). $($hardware.Gpu)"
+        }
+        if (-not $hardware.Available) {
+            Write-Warning "Could not inspect RAM using Windows CIM. Startup will continue because configured Ollama is reachable; confirm the actual question test before presenting. $($hardware.Gpu)"
         }
     }
     foreach ($port in @(8000, 5173)) {

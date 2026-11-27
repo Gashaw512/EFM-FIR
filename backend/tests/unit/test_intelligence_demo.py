@@ -308,6 +308,45 @@ def test_assistant_uses_deterministic_fallback_when_local_model_is_unavailable(m
     assert response.json()["ai_fallback_reason"] == "Ollama missing"
 
 
+def test_assistant_keeps_local_ai_explanation_when_plan_fails_semantic_validation(monkeypatch):
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "model": "qwen3.5:0.8b", "message": "ready"})
+    monkeypatch.setattr("app.services.local_ai.interpret_question", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("app.services.local_ai.summarize", lambda *_args, **_kwargs: "The recorded incident count declined across the comparison periods.")
+    client, _ = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "Compare confirmed fraud incidents in the first and second quarters of 2026."})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "local_ai_summary_only"
+    assert body["interpretation_engine"] == "Deterministic validated fallback"
+    assert "plan did not pass semantic validation" in body["ai_fallback_reason"]
+    assert body["ai_summary"].startswith("The recorded")
+
+
+def test_ollama_chat_request_disables_thinking_and_applies_structured_schema(monkeypatch):
+    import json
+    from app.services.local_ai import _request
+    settings = Settings(database_url="postgresql+psycopg://demo:demo@127.0.0.1:5432/efm_fir_demo", efm_demo_mode=True,
+                        ai_enabled=True, ai_provider="ollama", ai_model="qwen3.5:0.8b", ai_base_url="http://127.0.0.1:11434")
+    captured = {}
+
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size): return b'{"message":{"content":"{}"}}'
+
+    def open_request(request, *, timeout):
+        captured["payload"] = json.loads(request.data)
+        captured["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr("app.services.local_ai._open", open_request)
+    assert _request([{"role": "user", "content": "synthetic question"}], json_output=True,
+                    json_schema={"type": "object"}, settings=settings) == "{}"
+    assert captured["payload"]["think"] is False
+    assert captured["payload"]["format"] == {"type": "object"}
+    assert captured["payload"]["model"] == "qwen3.5:0.8b"
+
+
 def test_local_ai_summary_rejects_unsupported_figures_and_record_references(monkeypatch):
     from app.services.local_ai import summarize
     settings = Settings(efm_demo_mode=True, ai_enabled=True, ai_provider="ollama", ai_base_url="http://127.0.0.1:11434")
@@ -316,21 +355,26 @@ def test_local_ai_summary_rejects_unsupported_figures_and_record_references(monk
     assert summarize("How many?", evidence, settings=settings) is None
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: "SYN-EFM-999 shows 3 incidents.")
     assert summarize("How many?", evidence, settings=settings) is None
-    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: "SYN-EFM-001 shows 3 incidents.")
-    assert summarize("How many?", evidence, settings=settings) == "SYN-EFM-001 shows 3 incidents."
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: "Two incidents were identified.")
+    assert summarize("How many?", evidence, settings=settings) is None
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: "The first period was higher than the second period.")
+    assert summarize("Compare periods", evidence, settings=settings) == "The first period was higher than the second period."
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: "The selected records come from the approved synthetic source.")
+    assert summarize("How many?", evidence, settings=settings) == "The selected records come from the approved synthetic source."
 
 
 def test_local_model_query_plan_is_schema_validated_and_rejects_unknown_filter(monkeypatch):
     from app.services.local_ai import QueryPlan
     allowed = {"categories": ["Digital channel fraud"], "regions": ["Amhara"], "departments": [], "methods": [], "date_range": ["2026-01-01", "2026-11-01"]}
     captured = {}
-    def request(messages, *, json_output=False, settings=None):
-        captured.update({"messages": messages, "json_output": json_output})
+    def request(messages, *, json_output=False, json_schema=None, settings=None):
+        captured.update({"messages": messages, "json_output": json_output, "json_schema": json_schema})
         return '{"intent":"period_comparison","period_start":"2026-01-01","period_end":"2026-03-31","comparison_start":"2026-04-01","comparison_end":"2026-06-30","category":"Digital channel fraud"}'
     monkeypatch.setattr("app.services.local_ai._request", request)
     plan = local_ai.interpret_question("Compare the first two quarters for digital channel fraud", choices=allowed)
     assert isinstance(plan, QueryPlan)
     assert captured["json_output"] is True
+    assert "Digital channel fraud" in captured["json_schema"]["properties"]["category"]["anyOf"][0]["enum"]
     assert "Compare the first two quarters" in captured["messages"][1]["content"]
     assert not hasattr(plan, "sql")
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: '{"intent":"category_distribution","category":"Invented category"}')
@@ -359,6 +403,16 @@ def test_allowlisted_period_comparison_runs_exact_python_filtering():
     assert result["facts"]["difference"] == -2
     assert result["citations"] == ["SYN-EFM-001", "SYN-EFM-003", "SYN-EFM-005", "SYN-EFM-008"]
     assert result["reporting_period"]["first"]["from"] == "2026-01-01"
+
+
+def test_explicit_month_comparison_fallback_filters_department_and_cites_fixture_records():
+    result = answer_question("Compare confirmed fraud incidents in Digital Banking between January to March 2026 and April to June 2026.")
+    assert result["facts"]["first"]["filters"]["department"] == "Digital Banking"
+    assert result["facts"]["first"]["counts"]["confirmed_incidents"] == 3
+    assert result["facts"]["second"]["counts"]["confirmed_incidents"] == 1
+    assert result["facts"]["difference"] == -2
+    assert result["reporting_period"]["second"]["to"] == "2026-06-30"
+    assert result["citations"] == ["SYN-EFM-001", "SYN-EFM-003", "SYN-EFM-005", "SYN-EFM-008"]
 
 
 def test_all_new_protected_routes_require_authentication():

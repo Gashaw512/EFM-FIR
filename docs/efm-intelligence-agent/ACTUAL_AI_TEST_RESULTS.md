@@ -1,38 +1,43 @@
 # Actual AI Test Results
 
-**As of 27 November 2026.** No local model execution has been verified in this environment.
+**Updated:** 27 November 2026. **Scope:** synthetic local inference/API only. No production/UAT database, real banking data, Clari5, external AI, merge, or deployment was used.
 
-| Check | Actual outcome |
+## Environment observed
+
+- Ollama's local `/api/tags` listed `qwen3.5:0.8b`; reported model blob size was 1,322,069,277 bytes.
+- `http://127.0.0.1:11434` responded. `netstat` showed only `127.0.0.1:11434` listening. The initial `Get-Command ollama` lookup did not find the CLI, but diagnostics resolved it from the Windows install path and verified the local API/model.
+- User-reported hardware: Windows 10 Pro, 7.69 GB RAM, Intel UHD 770. CIM hardware inventory was denied to this process, so no GPU or performance claims are made.
+
+## Live model and FastAPI query
+
+Executed `backend/scripts/verify_local_ai_demo.py` with the configured 500-token limit. It sends a question through the existing FastAPI `/api/intelligence-demo/query` router to local Ollama and Python analytics. The test supplies an in-memory synthetic authentication context and audit sink; it makes no PostgreSQL connection and does not test actual JWT login.
+
+Question: "Compare confirmed fraud incidents in Digital Banking between January to March 2026 and April to June 2026 and explain the major change."
+
+Observed: HTTP 200. Python resolved the explicit date ranges and Digital Banking filter; it calculated 3 confirmed incidents for Jan-Mar and 1 for Apr-Jun, returning `SYN-EFM-001`, `SYN-EFM-003`, `SYN-EFM-005`, and `SYN-EFM-008`. Ollama generated this qualitative explanation: "Confirmed fraud incidents in Digital Banking decreased between the first and second periods, indicating a reduction in activity rather than an increase." It contained no digits or incident IDs.
+
+**Plan limitation:** The 0.8B model returned valid JSON but selected an unrelated financial intent and unrelated filters during the live comparison attempt. Semantic validation rejected that plan. Python handled the explicit comparison, and the API labeled the interpretation engine `Deterministic validated fallback`; the qualitative wording was an actual local AI output. The product does not claim the model successfully interpreted that question's analytical plan.
+
+A raw completion during tuning included unsupported currency totals and cause-like commentary. The application rejected that text. Summarization was then restricted to qualitative Python-derived findings, and generated numeric values or synthetic source IDs are rejected. This does not establish general model factuality.
+
+## Verification results
+
+| Check | Result |
 |---|---|
-| Ollama installation | Not found on PATH during inspection |
-| Configured model `qwen3.5:4b` available locally | Not verified; Ollama unavailable |
-| Ollama API connectivity | Not available to test |
-| Windows hardware/RAM/GPU | WMI/CIM inventory access denied; GPU inventory unavailable |
-| Model inference | Not run; no model installed/downloaded |
-| Natural-language model plan | Unit tested with synthetic model-output fixtures only; not a real inference result |
-| AI summary factuality/citation | Not evaluated on generated model output |
-| Amharic | Not evaluated |
+| Ollama API, exact model tag, loopback-only listener | Passed |
+| Live model-backed FastAPI query | Passed: HTTP 200 |
+| Python periods, counts, filters, source references | Passed: 3 vs 1; four fixture references |
+| Actual generated qualitative explanation | Passed |
+| Unsupported numeric/reference output rejection | Passed in unit tests and live-response assertion |
+| Focused Intelligence backend/API suite | 32 passed, 0 failed; one Starlette `httpx` deprecation warning |
+| Python compilation | Passed |
+| PowerShell script syntax and Ollama preflight | Passed: 6 scripts parsed; installed/API/model/loopback checks passed |
+| Frontend TypeScript and production build | Passed: `tsc -b` and Vite production build |
+| `verify-ai-demo.ps1` wrapper | Not run successfully: `.env.demo` is absent because database-backed demo setup was not performed; the Python route verifier was run directly with temporary synthetic process environment settings |
+| Real JWT login, PostgreSQL-backed demo setup, React browser flow | Not tested; no safe empty local demo DB/account was verified |
+| Full DB-backed test suite | Not run; fixture can drop/rebuild `public` and no isolated disposable database was verified |
+| General factuality, full prompt-injection evaluation, Amharic, performance benchmark | Not certified; only the synthetic test described above was run |
 
-## Current implementation verification (27 November 2026)
+## Model provenance
 
-| Check | Actual outcome |
-|---|---|
-| Focused synthetic Intelligence backend/API tests | 29 passed, 0 failed; one Starlette `httpx` deprecation warning |
-| Python compilation (`app` and `tests/unit`) | Passed |
-| PowerShell parsing for setup/start/stop/check/common scripts | Passed |
-| Frontend TypeScript + production Vite build | Passed (2,311 modules transformed) |
-| `git diff --check` | Passed; Git emitted line-ending conversion notices only |
-| Local PostgreSQL demo setup, migration and login | Not run: a safe empty local `efm_fir_demo` database was not verified |
-| Full backend suite | Not run: repository DB fixtures may drop/rebuild `public`, and no verified disposable PostgreSQL test DB was available |
-| Authenticated browser walkthrough / responsive behavior | Not run: no local DB-backed demo account was available |
-| Actual Ollama inference | Not run: Ollama/model unavailable and hardware inventory access denied |
-
-Therefore the required result “actual AI response from a local model” is **not yet achieved or verified** in this environment. The application now contains a real Ollama request path and honest model availability check, but actual model execution depends on a user-approved local Ollama/model setup. It does not fake the result.
-
-## Candidate details
-
-Ollama's model catalog lists `qwen3.5:4b` around 3.3–4.0 GB. The official Qwen/Qwen3.5-4B model card identifies Apache-2.0. The local quantized package, runtime, checksum/provenance, hardware compatibility and Bank approval still require review. [Ollama model catalog](https://ollama.com/library/qwen3.5), [official model card](https://huggingface.co/Qwen/Qwen3.5-4B), [Ollama Windows install](https://ollama.com/download/windows).
-
-## Synthetic regression checks
-
-Backend tests verify query text reaches the local-model adapter when the local model reports available, the returned plan is validated against a strict Pydantic schema and approved fixture labels, calculations are performed with Python, source references are returned from the fixture, model output cannot add arbitrary query fields, and unavailable local AI returns a labeled deterministic fallback. These tests use mocked model responses; they do not demonstrate inference or model quality.
+The Ollama catalog lists `qwen3.5:0.8b` around 1.2 to 1.3 GB; the official Qwen/Qwen3.5-0.8B model card identifies Apache-2.0. This upstream identification is not Bank approval or verification of the exact local quantized artifact. [Ollama Qwen3.5 catalog](https://ollama.com/library/qwen3.5), [official Qwen 0.8B model card](https://huggingface.co/Qwen/Qwen3.5-0.8B).

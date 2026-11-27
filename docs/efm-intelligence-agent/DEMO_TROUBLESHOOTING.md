@@ -18,7 +18,7 @@ Confirm `setup-demo.ps1` completed user creation, use exact local-demo credentia
 
 ## Ollama or model unavailable
 
-Run `.\check-demo.ps1`. Ensure Ollama is installed and serving on loopback port 11434, then run the explicit `ollama pull qwen3.5:4b` command only after approval. Verify `ollama list`. If Ollama listens on a LAN/wildcard address, stop and correct that binding before using it; the preflight fails AI startup when loopback-only cannot be verified. Do not expose port 11434 to the LAN.
+Run `.\check-demo.ps1`. Ensure Ollama is installed and serving on loopback port 11434, then run the explicit `ollama pull qwen3.5:0.8b` command only after approval. Verify `ollama list`. If Ollama listens on a LAN/wildcard address, stop and correct that binding before using it; the preflight fails AI startup when loopback-only cannot be verified. Do not expose port 11434 to the LAN.
 
 `AI_ENABLED=false` means actual model use is off; deterministic results remain available and are labeled. `AI_ENABLED=true` with missing Ollama/model is a startup error, not a silent AI fallback. For a deliberate fallback, edit local ignored `.env.demo` to `AI_ENABLED=false` and restart.
 
@@ -29,3 +29,7 @@ Stop only the EFM demo processes with `.\stop-demo.ps1`. If a port is held by an
 ## API returns 403 in demo mode
 
 The API still applies the existing user's permissions. Use the provided local supervisor for create/edit/report functions and the local manager for review/report. The supervisor must not review or close their own request. Do not edit role grants to ease the demo.
+
+## Live API model check
+
+After setup and with Ollama enabled, run `..\..\verify-ai-demo.ps1` from this directory, or `verify-ai-demo.ps1` from the repository root. The wrapper requires the ignored `.env.demo` created by setup. It runs one synthetic query through the FastAPI route using a test authentication context and audit sink; it does not connect to PostgreSQL or validate a real JWT login. The check fails if model inference, Python figures, reporting periods, citations, or the AI explanation do not meet the assertions.

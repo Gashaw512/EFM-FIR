@@ -118,19 +118,27 @@ def answer_question(question: str, *, can_view_records: bool = True) -> dict[str
         raise ValueError("Enter a question of 1 to 500 characters.")
     today = date.today()
     lower = text.casefold()
-    if "compar" in lower and (("first" in lower and "second" in lower and "quarter" in lower) or ("q1" in lower and "q2" in lower)):
-        from app.services.local_ai import QueryPlan
-        year = max(row["date"].year for row in EFM_SYNTHETIC_RECORDS)
-        department = next((value for value in sorted({r["department"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
-        category = next((value for value in sorted({r["category"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
-        method = next((value for value in sorted({r["method"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
-        plan = QueryPlan(intent="period_comparison", period_start=date(year, 1, 1), period_end=date(year, 3, 31),
-                         comparison_start=date(year, 4, 1), comparison_end=date(year, 6, 30),
-                         department=department, category=category, method=method)
-        result = execute_plan(plan, can_view_records=can_view_records)
-        result["interpretation_engine"] = "Deterministic fallback"
-        result["ai_fallback_reason"] = "Local AI is unavailable or did not return an approved analysis plan."
-        return result
+    if "compar" in lower:
+        from app.services.local_ai import QueryPlan, _explicit_comparison_periods
+        periods = _explicit_comparison_periods(text)
+        if periods is None and ("quarter" in lower and ("first two" in lower or ("first" in lower and "second" in lower)) or ("q1" in lower and "q2" in lower)):
+            year = max(row["date"].year for row in EFM_SYNTHETIC_RECORDS)
+            periods = (date(year, 1, 1), date(year, 3, 31), date(year, 4, 1), date(year, 6, 30))
+        if periods:
+            department = next((value for value in sorted({r["department"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+            category = next((value for value in sorted({r["category"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+            method = next((value for value in sorted({r["method"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+            region = next((value for value in sorted({r["region"] for r in EFM_SYNTHETIC_RECORDS}, key=len, reverse=True) if value.casefold() in lower), None)
+            plan = QueryPlan(intent="period_comparison", period_start=periods[0], period_end=periods[1],
+                             comparison_start=periods[2], comparison_end=periods[3],
+                             department=department, category=category, method=method, region=region)
+        else:
+            plan = None
+        if plan:
+            result = execute_plan(plan, can_view_records=can_view_records)
+            result["interpretation_engine"] = "Deterministic validated fallback"
+            result["ai_fallback_reason"] = "The local model plan did not match the requested comparison; Python resolved the explicit periods and filters."
+            return result
     if "coordination" in lower and ("request" in lower or "outstanding" in lower or "department" in lower):
         from app.services.coordination_demo import list_requests
         open_requests = [item for item in list_requests() if item["status"] != "Closed"]

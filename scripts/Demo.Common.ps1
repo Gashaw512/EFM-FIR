@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:DemoEnvPath = Join-Path $script:RepoRoot '.env.demo'
 $script:DemoStatePath = Join-Path $script:RepoRoot '.demo-state'
-$script:DemoModel = 'qwen3.5:4b'
+$script:DemoModel = 'qwen3.5:0.8b'
 
 function Import-DemoEnvironment {
     if (-not (Test-Path -LiteralPath $script:DemoEnvPath)) {
@@ -18,6 +18,7 @@ function Import-DemoEnvironment {
         if ($name -notmatch '^[A-Z][A-Z0-9_]*$') { throw "Invalid setting name in .env.demo: $name" }
         [Environment]::SetEnvironmentVariable($name, $value, 'Process')
     }
+    if ($env:AI_MODEL) { $script:DemoModel = $env:AI_MODEL }
     if ($env:EFM_DEMO_MODE -ne 'true') { throw 'EFM_DEMO_MODE must be true for the local demo scripts.' }
     $backendPython = Join-Path $script:RepoRoot 'backend\.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $backendPython)) { throw "Backend virtual environment is missing: $backendPython. Run .\setup-demo.ps1." }
@@ -37,17 +38,39 @@ print('Demo database guard passed for loopback database efm_fir_demo')
 function Get-OllamaDiagnostics {
     $result = [ordered]@{ Installed = $false; Api = $false; Model = $false; ListenerPresent = $false; LoopbackOnly = $false; Detail = '' }
     $ollama = Get-Command ollama -ErrorAction SilentlyContinue
-    if (-not $ollama) { $result.Detail = 'Ollama is not installed or not on PATH.'; return [pscustomobject]$result }
-    $result.Installed = $true
+    if (-not $ollama) {
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'),
+            (Join-Path $env:ProgramFiles 'Ollama\ollama.exe')
+        )
+        $installedPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if ($installedPath) { $ollama = [pscustomobject]@{ Source = $installedPath } }
+    }
     try { $listener = @(Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction Stop) } catch { $listener = @() }
-    $result.ListenerPresent = $listener.Count -gt 0
+    $addresses = @($listener | ForEach-Object { $_.LocalAddress })
+    if (-not $addresses.Count) {
+        # Some managed Windows environments block Get-NetTCPConnection; use
+        # netstat as a read-only fallback rather than assuming loopback.
+        try {
+            $netstat = @(netstat.exe -ano -p tcp | Select-String '\s+LISTENING\s+\d+$' | ForEach-Object {
+                $columns = (($_.Line.Trim()) -split '\s+')
+                if ($columns.Count -ge 4 -and $columns[1] -match ':11434$') { $columns[1] }
+            } | Where-Object { $_ })
+            $addresses = @($netstat | ForEach-Object { $_ -replace ':11434$', '' -replace '^\[|\]$', '' })
+        } catch { $addresses = @() }
+    }
+    $result.ListenerPresent = $addresses.Count -gt 0
     try {
         $tags = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 3
         $result.Api = $true
         $result.Model = @($tags.models | Where-Object { $_.name -eq $script:DemoModel }).Count -gt 0
     } catch { }
-    $result.LoopbackOnly = if ($listener.Count -gt 0) { @($listener | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count -eq 0 } else { -not $result.Api }
-    $result.Detail = "Ollama installed=$($result.Installed); loopback API=$($result.Api); model $($script:DemoModel)=$($result.Model); listener present=$($result.ListenerPresent); loopback-only=$($result.LoopbackOnly)."
+    # A functioning local API is sufficient to prove the runtime is active;
+    # the CLI may be installed but omitted from this user's PATH.
+    $result.Installed = [bool]$ollama -or $result.Api
+    $result.LoopbackOnly = if ($addresses.Count -gt 0) { @($addresses | Where-Object { $_ -notin @('127.0.0.1', '::1') }).Count -eq 0 } else { -not $result.Api }
+    $cli = if ($ollama) { 'available' } else { 'not on PATH/known install paths' }
+    $result.Detail = "Ollama runtime=$($result.Installed); CLI=$cli; loopback API=$($result.Api); model $($script:DemoModel)=$($result.Model); listener present=$($result.ListenerPresent); loopback-only=$($result.LoopbackOnly)."
     return [pscustomobject]$result
 }
 

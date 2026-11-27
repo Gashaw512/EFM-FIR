@@ -7,8 +7,8 @@
 - Windows 10 or later, PowerShell 5.1+.
 - Repository-supported Python and Node.js LTS.
 - PostgreSQL server installed locally and a newly created empty database named `efm_fir_demo`.
-- At least 8 GB available RAM and around 5 GB free disk are practical starting points for the Qwen 3.5 4B quantized demo, but response speed depends on CPU/GPU and context. Hardware availability could not be read on the development machine for this run.
-- Ollama is optional for app startup, but required for actual AI responses. No Ollama executable/model was available in the implementation environment.
+- For `qwen3.5:0.8b`, allow at least 6 GB total RAM and 2 GB currently free as a practical preflight floor; this machine reports 7.69 GB total RAM. Windows CIM could not read hardware inventory, but live Ollama inference was verified. The model package reported by Ollama is about 1.32 GB.
+- Ollama is optional for app startup, but required for actual AI responses. In this verification, the loopback API and `qwen3.5:0.8b` were available and an actual FastAPI inference test passed.
 
 ## One-time setup
 
@@ -34,11 +34,11 @@ If the isolated database does not exist, create it locally first. If PostgreSQL 
 Install Ollama using the [official Windows download instructions](https://ollama.com/download/windows). Start Ollama and verify that port 11434 listens only on `127.0.0.1`/`::1`. Then, as a separate, explicit model-download action:
 
 ```powershell
-ollama pull qwen3.5:4b
+ollama pull qwen3.5:0.8b
 ollama list
 ```
 
-The Ollama catalog currently lists `qwen3.5:4b` at approximately 3.3–4.0 GB. The official Qwen 3.5 4B model card identifies Apache-2.0 licensing. Review the exact model artifact/license and Bank software approval before use; this is not a Bank license approval. [Ollama Qwen3.5 catalog](https://ollama.com/library/qwen3.5), [Qwen/Qwen3.5-4B model card](https://huggingface.co/Qwen/Qwen3.5-4B), [Ollama Windows download](https://ollama.com/download/windows).
+The Ollama catalog lists `qwen3.5:0.8b` at approximately 1.2 to 1.3 GB. The official Qwen 3.5 0.8B model card identifies Apache-2.0 licensing. Review the exact installed artifact/license and Bank software approval before use; this is not a Bank license approval. [Ollama Qwen3.5 catalog](https://ollama.com/library/qwen3.5), [Qwen/Qwen3.5-0.8B model card](https://huggingface.co/Qwen/Qwen3.5-0.8B), [Ollama Windows download](https://ollama.com/download/windows).
 
 Then enable it explicitly:
 
@@ -46,7 +46,7 @@ Then enable it explicitly:
 .\setup-demo.ps1 -EnableAI
 ```
 
-This does not download the model; it verifies installed model/API/loopback listener before setting AI enabled. If not ready, setup fails and explains the failed check. The app passes the user question only to this local Ollama service while `EFM_DEMO_MODE=true`; the model returns a constrained JSON analysis plan, which Pydantic validates against an allow-list. Python computes all counts, date ranges, currency totals and references. The local model then receives the question and minimized synthetic calculated evidence for a separate explanation. No SQL is accepted or executed.
+This does not download the model; it verifies the configured model/API/loopback listener before setting AI enabled. The default is `qwen3.5:0.8b`; `-Model <installed-tag>` allows a deliberate local model selection. Setup fails clearly if model/API/binding checks fail. The model receives the natural-language question only in synthetic demo mode and returns a constrained JSON plan. Pydantic schema and semantic checks reject malformed or unrelated plans; supported date/filter fallbacks are deterministic. Python computes all counts, date ranges, currency totals and references. The model explanation receives only qualitative findings; figures and source IDs remain in the authoritative Python result. Generated explanations containing numeric values or record references are rejected. No SQL is accepted or executed.
 
 If Ollama/model is unavailable, leave `AI_ENABLED=false`; the UI says deterministic fallback and does not label it AI. To switch back off, edit only the ignored local `.env.demo` and restart.
 
@@ -58,7 +58,7 @@ If Ollama/model is unavailable, leave `AI_ENABLED=false`; the UI says determinis
 .\stop-demo.ps1
 ```
 
-`start-demo.ps1` binds both Vite and FastAPI to loopback, checks enabled AI before startup, waits for both servers, and opens the browser. If startup fails, inspect logs under ignored `.demo-state`; secrets are not printed. `check-demo.ps1` verifies the DB guard/connectivity, backend health, anonymous API denial, frontend, Ollama endpoint/model and listener binding. Do not use a tunnel or LAN bind in demo mode.
+`start-demo.ps1` binds both Vite and FastAPI to loopback, checks an enabled model, waits for both servers, and opens the browser. If startup fails, inspect ignored `.demo-state` logs; secrets are not printed. `check-demo.ps1` checks the guarded local DB, backend health, anonymous API denial, frontend, Ollama model and listener. Run `verify-ai-demo.ps1` for one actual model-backed FastAPI question without making a database connection. Do not use a tunnel or LAN bind in demo mode.
 
 ## Synthetic credentials
 

@@ -1,5 +1,6 @@
-param([switch]$EnableAI)
+param([switch]$EnableAI, [string]$Model = 'qwen3.5:0.8b')
 . (Join-Path $PSScriptRoot 'scripts\Demo.Common.ps1')
+$script:DemoModel = $Model
 
 try {
     if ($EnableAI) {
@@ -8,8 +9,11 @@ try {
             throw "Cannot enable actual AI; local Ollama/model preflight failed: $($preflight.Detail). Install Ollama and explicitly pull $script:DemoModel first."
         }
         $hardware = Get-DemoHardware
-        if (-not $hardware.Available -or $hardware.TotalGiB -lt 8 -or $hardware.AvailableGiB -lt 5) {
-            throw "Cannot verify enough memory to enable the local model. Requires at least 8 GiB total and 5 GiB currently available; detected total=$($hardware.TotalGiB), available=$($hardware.AvailableGiB). $($hardware.Gpu)"
+        if ($hardware.Available -and ($hardware.TotalGiB -lt 6 -or $hardware.AvailableGiB -lt 2)) {
+            throw "Not enough memory for the configured small local model. Requires at least 6 GiB total and 2 GiB currently available; detected total=$($hardware.TotalGiB), available=$($hardware.AvailableGiB). $($hardware.Gpu)"
+        }
+        if (-not $hardware.Available) {
+            Write-Warning "Could not inspect memory using Windows CIM. Ollama and the exact model are reachable, so setup will continue; verify RAM and run the inference check before presenting. $($hardware.Gpu)"
         }
     }
     $backend = Join-Path $script:RepoRoot 'backend'
@@ -54,7 +58,7 @@ try {
             'APP_NAME=EFM-FIR', 'APP_ENV=development', 'EFM_DEMO_MODE=true',
             "DATABASE_URL=$dbUrl", "JWT_SECRET=$jwt", 'JWT_ALGORITHM=HS256', 'ACCESS_TOKEN_EXPIRE_MINUTES=120',
             "FIELD_ENCRYPTION_KEY=$fernet", "HMAC_LOOKUP_KEY=$hmac", 'CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173',
-            "AI_ENABLED=$aiFlag", 'AI_PROVIDER=ollama', 'AI_MODEL=qwen3.5:4b', 'AI_BASE_URL=http://127.0.0.1:11434',
+            "AI_ENABLED=$aiFlag", 'AI_PROVIDER=ollama', "AI_MODEL=$script:DemoModel", 'AI_BASE_URL=http://127.0.0.1:11434',
             'AI_TIMEOUT=45', 'AI_MAX_OUTPUT_TOKENS=500'
         )
         Set-Content -LiteralPath $script:DemoEnvPath -Value $lines -Encoding ascii
@@ -64,12 +68,15 @@ try {
         $secureUrl = $null; $dbUrl = $null; $jwt = $null; $fernet = $null; $hmac = $null
     } elseif ($EnableAI) {
         Import-DemoEnvironment
+        $script:DemoModel = $Model
+        $env:AI_MODEL = $Model
         $ollamaCheck = Get-OllamaDiagnostics
         if (-not $ollamaCheck.Api -or -not $ollamaCheck.Model -or -not $ollamaCheck.LoopbackOnly) {
             throw "Cannot enable AI because preflight failed: $($ollamaCheck.Detail) Install/start Ollama and explicitly pull only $script:DemoModel, then rerun setup with -EnableAI."
         }
         $content = Get-Content -LiteralPath $script:DemoEnvPath -Raw
         $content = $content -replace '(?m)^AI_ENABLED=.*$', 'AI_ENABLED=true'
+        $content = $content -replace '(?m)^AI_MODEL=.*$', "AI_MODEL=$script:DemoModel"
         Set-Content -LiteralPath $script:DemoEnvPath -Value $content -Encoding ascii
     }
 

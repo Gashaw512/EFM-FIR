@@ -62,24 +62,31 @@ def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_a
                 "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
             })
             result = intelligence_workspace.execute_plan(plan, can_view_records=can_view_records) if plan else intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
-            result["interpretation_engine"] = "Ollama local model" if plan else "Deterministic fallback"
-            if plan:
-                result["mode"] = "local_ai_plan_only"
-                result["mode_label"] = f"Local AI interpreted the question · Python-calculated result · {ai_state['model']}"
-                summary = local_ai.summarize(request.question, {
-                    "verified_answer": result["answer"], "reporting_period": result["reporting_period"],
-                    "calculation": result["calculation"], "facts": result["facts"], "source": result["source"],
-                    "source_references": result["citations"],
-                })
-                if summary:
-                    result["ai_summary"] = summary
-                    result["mode"] = "local_ai_query_plan_and_summary"
-                    result["mode_label"] = f"Actual local AI interpretation · {ai_state['model']} · verified figures remain authoritative"
-                else:
-                    result["interpretation_engine"] = "Ollama local model (summary unavailable)"
-                    result["ai_fallback_reason"] = "The local model interpreted the question, but no usable explanation was returned; only Python-calculated facts are shown."
+            result["interpretation_engine"] = "Ollama local model; validated plan" if plan else "Deterministic validated fallback"
+            result["mode"] = "local_ai_plan_only" if plan else "local_ai_summary_only"
+            result["mode_label"] = (
+                f"Local AI plan accepted; Python-calculated result; {ai_state['model']}" if plan
+                else f"Python-resolved and calculated result; local AI explanation; {ai_state['model']}"
+            )
+            if not plan:
+                result["ai_fallback_reason"] = "The local model plan did not pass semantic validation; Python interpreted this supported question and calculated the answer."
+            summary = local_ai.summarize(request.question, {
+                "verified_answer": result["answer"], "reporting_period": result["reporting_period"],
+                "calculation": result["calculation"], "facts": result["facts"], "source": result["source"],
+                "source_references": result["citations"],
+            })
+            if summary:
+                result["ai_summary"] = summary
+                result["mode"] = "local_ai_query_plan_and_summary" if plan else "local_ai_summary_only"
+                result["mode_label"] = (
+                    f"Actual local AI plan and explanation; {ai_state['model']}; verified values remain authoritative" if plan
+                    else f"Actual local AI explanation; {ai_state['model']}; Python result remains authoritative"
+                )
             else:
-                result["ai_fallback_reason"] = "The model did not return a valid approved analysis plan; deterministic interpretation was used."
+                result["ai_fallback_reason"] = (
+                    result.get("ai_fallback_reason", "The local model returned no acceptable explanation; verified Python results are shown.")
+                    + " The model explanation was unavailable or rejected by the no-unsupported-numbers-and-references check."
+                )
         else:
             result = intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
             result["interpretation_engine"] = "Deterministic fallback"
