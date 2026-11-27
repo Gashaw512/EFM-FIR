@@ -2,6 +2,8 @@
 
 Use the local-only setup in [Final Demo Setup Guide](FINAL_DEMO_SETUP_GUIDE.md). Sign in at `http://127.0.0.1:5173/login` with `demo.supervisor` for the principal walkthrough. To demonstrate checker separation, use a second browser profile for `demo.manager`.
 
+The Assistant keeps a short-lived conversation in the current browser session so supported follow-up questions can use recent context. Select **New conversation** to clear it. Context is process-local, user-scoped and expires after 30 minutes without activity; it is not restored after refresh or backend restart. Follow-up interpretation requires the local model. When AI is unavailable, restate the question fully.
+
 ## 15-minute walkthrough
 
 1. **Minutes 1–2 — Workspace:** Point out the synthetic environment banner and local model status. Explain EFM-FIR holds confirmed incident records; the imported synthetic monitoring report remains monitoring information and is not reclassified as fraud.

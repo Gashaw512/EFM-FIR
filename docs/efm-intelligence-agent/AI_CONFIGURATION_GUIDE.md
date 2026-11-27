@@ -19,6 +19,10 @@ The backend permits this path only when `EFM_DEMO_MODE=true`, the database guard
 
 The natural-language question is explicitly sent to the local model only in this isolated synthetic demo. It is enclosed as untrusted input; output must conform to a Pydantic allow-list with date/filter validation. Python remains authoritative for figures and references. The second local-model response is clearly separated from verified calculations. No model, weights or runtime are bundled or automatically downloaded. Review model license, artifact checksum/provenance, hardware, resource use, and approval before any installation. See [actual test results](ACTUAL_AI_TEST_RESULTS.md) for the live synthetic API inference outcome and its limitations.
 
+## Conversation context
+
+Within a browser session, the assistant sends the current user-scoped conversation ID with each question. Recent prior question/verified-answer pairs may be sent to local Ollama to resolve an explicit follow-up such as “What about Digital Banking?”. Conversation state is held in backend process memory only, expires after 30 minutes of inactivity, is bounded to recent turns, and is cleared with **New conversation**. It is not written to the database or audit log and is not shared across workers. Restarting the backend or refreshing the browser ends the context. The model receives context as untrusted text, never as evidence; Python still validates and calculates the current result. If AI is unavailable, the assistant asks the user to restate a follow-up as a complete question.
+
 ## Model evaluation status
 
 Actual local inference with `qwen3.5:0.8b` was verified through the FastAPI router using synthetic fixtures. This does not verify the React browser journey, JWT login, database-backed setup, general model factuality, Amharic, Bank licensing approval, or production use. The live model initially returned a schema-valid but semantically incorrect plan; semantic validation rejected it and Python handled the explicit date comparison. See [Actual AI Test Results](ACTUAL_AI_TEST_RESULTS.md).

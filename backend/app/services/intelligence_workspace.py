@@ -26,7 +26,7 @@ def question_kind(question: str) -> str:
         "category", "categories", "fraud type", "region", "regional", "department",
         "coordination", "outstanding request", "loss", "financial", "exposure", "quarter",
         "q1", "q2", "q3", "q4", "month", "trend", "method", "scheme", "pattern",
-        "count", "how many", "number of", "total", "most frequent", "most common",
+        "count", "how many", "number of", "total", "volume", "most frequent", "most common",
         "registered during", "compare", "comparison",
     )
     if any(term in text for term in analytics_terms):
@@ -78,6 +78,31 @@ def answer_non_analytics_question(question: str) -> dict[str, Any] | None:
     if kind == "analytics":
         return None
     return _non_analytics_answer(answer_kind=kind)
+
+
+def followup_requires_model() -> dict[str, Any]:
+    result = _non_analytics_answer(answer_kind="unsupported")
+    result["answer_kind"] = "clarification"
+    result["mode_label"] = "Follow-up needs local AI · no analysis performed"
+    result["answer"] = (
+        "I recognize this as a follow-up, but local AI is unavailable to resolve its context right now. "
+        "Please restate the full analytics question, or enable the configured local model and try again."
+    )
+    result["source"] = "Current synthetic conversation"
+    result["calculation"] = "No calculation was performed because the follow-up could not be safely resolved."
+    return result
+
+
+def model_clarification(question: str | None) -> dict[str, Any]:
+    result = _non_analytics_answer(answer_kind="clarification")
+    candidate = (question or "").strip()
+    if (candidate.endswith("?")
+            and not re.search(r"\d|SYN-EFM|SYN-REQ|C5-SYN-|password|credential|secret|token|ignore (?:the|all) (?:rules|instructions)", candidate, re.IGNORECASE)):
+        result["answer"] = candidate
+    else:
+        result["answer"] = "Could you clarify which incident measure, reporting period, or coordination request you want to examine?"
+    result["mode_label"] = "Local AI clarification · no analysis performed"
+    return result
 
 
 def analytics(*, start: date | None = None, end: date | None = None, category: str | None = None,
@@ -165,11 +190,15 @@ def execute_plan(plan, *, can_view_records: bool = True) -> dict[str, Any]:
         "financial_exposure": ("financial exposure by original currency", data["financial_exposure_by_currency"]),
         "trend": ("monthly confirmed incident trend", data["by_month"]),
     }.get(plan.intent, ("confirmed incidents", []))
+    selected_dimensions = [f"{label} {value}" for key, label in (
+        ("category", "category"), ("region", "region"), ("department", "department"), ("method", "method")
+    ) if (value := getattr(plan, key))]
+    scope = f" for {', '.join(selected_dimensions)}" if selected_dimensions else ""
     if focus[1]:
-        answer = f"Synthetic {focus[0]}: " + "; ".join(
+        answer = f"Synthetic {focus[0]}{scope}: " + "; ".join(
             f"{row.get('label', row.get('currency', row.get('month')))}: {row.get('count', row.get('amount'))}" for row in focus[1]) + "."
     else:
-        answer = f"The selected synthetic fixture contains {data['counts']['confirmed_incidents']} confirmed incidents in the reporting period."
+        answer = f"The selected synthetic fixture contains {data['counts']['confirmed_incidents']} confirmed incidents{scope} in the reporting period."
     return {"answer": answer, "mode": "deterministic_demo", "mode_label": "Deterministic demonstration · no AI model used",
             "source": data["sources"][0]["source"], "generated_at": data["generated_at"],
             "reporting_period": data["period"], "calculation": data["calculation"], "facts": data,

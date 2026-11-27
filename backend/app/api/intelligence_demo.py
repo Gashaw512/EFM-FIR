@@ -1,6 +1,7 @@
 """Administrator-neutral synthetic demonstration endpoints using existing permissions only."""
 from datetime import date
 from io import BytesIO
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.services.audit import record_audit
-from app.services import coordination_demo, intelligence_workspace, local_ai
+from app.services import coordination_demo, intelligence_workspace, intelligence_conversations, local_ai
 from app.services.intelligence_demo_config import get_demo_config
 from app.services.intelligence_demo import compare_synthetic_sources, import_clari5_synthetic_report
 
@@ -29,6 +30,7 @@ def _require(ctx: AuthContext, *permissions: str) -> None:
 
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    conversation_id: UUID | None = None
 
 
 class CoordinationCreate(BaseModel):
@@ -53,35 +55,61 @@ def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_a
         if not request.question.strip():
             raise ValueError("Enter a question of 1 to 500 characters.")
         can_view_records = INCIDENT_VIEW in ctx.permissions
-        result = intelligence_workspace.answer_non_analytics_question(request.question)
+        try:
+            conversation_id, history = intelligence_conversations.conversations.load(str(ctx.user.id), request.conversation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        is_followup = bool(history and intelligence_conversations.looks_like_followup(request.question))
+        recent_context = history[-1:] if is_followup else []
+        known_non_analytics = None if is_followup else intelligence_workspace.answer_non_analytics_question(request.question)
+        # The fixed product description is the only non-analytics question answered
+        # without a model. Other questions reach the model when available so natural
+        # phrasing is not rejected by a keyword gate.
+        result = known_non_analytics if known_non_analytics and known_non_analytics["answer_kind"] == "product_information" else None
         ai_state = local_ai.status() if result is None else None
-        if result is not None:
-            # Product explanations and unsupported questions should not be sent
-            # through the analytics planner or mislabeled as model answers.
-            pass
-        elif ai_state and ai_state["available"]:
+        if result is None and ai_state and ai_state["available"]:
             from app.services.intelligence_demo import EFM_SYNTHETIC_RECORDS
-            plan = local_ai.interpret_question(request.question, choices={
+            plan_args = {
                 "date_range": [min(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat(), max(row["date"] for row in EFM_SYNTHETIC_RECORDS).isoformat()],
                 "categories": sorted({row["category"] for row in EFM_SYNTHETIC_RECORDS}),
                 "regions": sorted({row["region"] for row in EFM_SYNTHETIC_RECORDS}),
                 "departments": sorted({row["department"] for row in EFM_SYNTHETIC_RECORDS}),
                 "methods": sorted({row["method"] for row in EFM_SYNTHETIC_RECORDS}),
-            })
-            result = intelligence_workspace.execute_plan(plan, can_view_records=can_view_records) if plan else intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
-            result["interpretation_engine"] = "Ollama local model; validated plan" if plan else "Deterministic validated fallback"
-            result["mode"] = "local_ai_plan_only" if plan else "local_ai_summary_only"
-            result["mode_label"] = (
-                f"Local AI plan accepted; Python-calculated result; {ai_state['model']}" if plan
-                else f"Python-resolved and calculated result; local AI explanation; {ai_state['model']}"
-            )
+            }
+            plan = local_ai.interpret_question(request.question, choices=plan_args, context=recent_context) if recent_context else local_ai.interpret_question(request.question, choices=plan_args)
+            result = (intelligence_workspace.model_clarification(plan.clarifying_question) if plan and plan.intent == "clarification" else
+                      intelligence_workspace.execute_plan(plan, can_view_records=can_view_records) if plan else
+                      intelligence_workspace.followup_requires_model() if is_followup else
+                      intelligence_workspace.answer_question(request.question, can_view_records=can_view_records))
+            if plan and plan.intent == "clarification":
+                result["interpretation_engine"] = "Ollama local model; clarification plan"
+                result["mode"] = "local_ai_clarification"
+                result["mode_label"] = f"Local AI clarification; {ai_state['model']}; no analysis performed"
+            elif result.get("answer_kind") in {"unsupported", "clarification"}:
+                result["interpretation_engine"] = "Deterministic clarification after plan validation"
+                result["mode"] = "deterministic_clarification"
+                result["mode_label"] = "Clarification needed · no analysis performed"
+            else:
+                result["interpretation_engine"] = "Ollama local model; validated plan" if plan else "Deterministic validated fallback"
+                result["mode"] = "local_ai_plan_only" if plan else "local_ai_summary_only"
+                result["mode_label"] = (
+                    f"Local AI plan accepted; Python-calculated result; {ai_state['model']}" if plan
+                    else f"Python-resolved and calculated result; local AI explanation; {ai_state['model']}"
+                )
             if not plan:
-                result["ai_fallback_reason"] = "The local model plan did not pass semantic validation; Python interpreted this supported question and calculated the answer."
-            summary = local_ai.summarize(request.question, {
+                result["ai_fallback_reason"] = (
+                    "The model could not produce a validated plan. No incident analysis was performed; please restate the request with an analytics measure or reporting scope."
+                    if result.get("answer_kind") in {"unsupported", "clarification"} else
+                    "The local model plan did not pass semantic validation; Python used its supported deterministic interpretation."
+                )
+            evidence = {
                 "verified_answer": result["answer"], "reporting_period": result["reporting_period"],
                 "calculation": result["calculation"], "facts": result["facts"], "source": result["source"],
                 "source_references": result["citations"],
-            })
+            }
+            should_summarize = result.get("answer_kind") not in {"unsupported", "clarification"} and (plan is None or plan.intent != "clarification")
+            summary = ((local_ai.summarize(request.question, evidence, context=recent_context) if recent_context else local_ai.summarize(request.question, evidence))
+                       if should_summarize and (plan or not is_followup) else None)
             if summary:
                 result["ai_summary"] = summary
                 result["mode"] = "local_ai_query_plan_and_summary" if plan else "local_ai_summary_only"
@@ -90,21 +118,38 @@ def ask_synthetic_efm(request: QuestionRequest, ctx: AuthContext = Depends(get_a
                     else f"Actual local AI explanation; {ai_state['model']}; Python result remains authoritative"
                 )
             else:
-                result["ai_fallback_reason"] = (
+                if not plan or plan.intent != "clarification":
+                    result["ai_fallback_reason"] = (
                     result.get("ai_fallback_reason", "The local model returned no acceptable explanation; verified Python results are shown.")
                     + " The model explanation was unavailable or rejected by the no-unsupported-numbers-and-references check."
-                )
-        else:
-            result = intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
-            result["interpretation_engine"] = "Deterministic fallback"
-            result["ai_fallback_reason"] = ai_state["message"] if ai_state else "Local AI was not used for this question."
+                    )
+        elif result is None:
+            if is_followup:
+                result = intelligence_workspace.followup_requires_model()
+            else:
+                result = known_non_analytics or intelligence_workspace.answer_question(request.question, can_view_records=can_view_records)
+                result["interpretation_engine"] = "Deterministic fallback"
+                result["ai_fallback_reason"] = ai_state["message"] if ai_state else "Local AI was not used for this question."
         result.setdefault("answer_kind", "analytics")
+        result["conversation_id"] = str(conversation_id)
+        intelligence_conversations.conversations.append(str(ctx.user.id), conversation_id, request.question, result["answer"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     record_audit(db, user_id=ctx.user.id, action="SYNTHETIC_INTELLIGENCE_QUERY", record_type="intelligence_demo",
                  details="Synthetic fixture query; question text and result payload not retained.")
     db.commit()
     return result
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def clear_synthetic_conversation(conversation_id: UUID, ctx: AuthContext = Depends(get_auth_context),
+                                 db: Session = Depends(get_db)):
+    _require(ctx, INCIDENT_VIEW, INCIDENT_OVERSIGHT)
+    intelligence_conversations.conversations.clear(str(ctx.user.id), conversation_id)
+    record_audit(db, user_id=ctx.user.id, action="SYNTHETIC_INTELLIGENCE_CONVERSATION_CLEARED",
+                 record_type="intelligence_conversation", details="Ephemeral synthetic conversation cleared; conversation content and identifier were not retained.")
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/ai-status")

@@ -22,6 +22,7 @@ from app.services.intelligence_demo import (
 from app.services import intelligence_workspace
 from app.services.intelligence_workspace import analytics, answer_question
 from app.services import coordination_demo, local_ai
+from app.services.intelligence_conversations import ConversationStore, conversations
 from app.core.config import Settings, require_demo_database_scope, validate_demo_database_scope
 
 
@@ -205,6 +206,104 @@ def test_unsupported_question_returns_clarification_not_fixture_count(monkeypatc
     assert "Try asking about incident counts" in body["answer"]
     assert "22 confirmed incidents" not in body["answer"]
     assert body["citations"] == []
+
+
+def test_followup_question_receives_same_user_recent_conversation_context(monkeypatch):
+    from app.services.local_ai import QueryPlan
+
+    captured = {"calls": 0, "context": None}
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "model": "qwen3.5:0.8b", "message": "ready"})
+
+    def interpret(question, *, choices, context=None):
+        captured["calls"] += 1
+        captured["context"] = context
+        if question == "Which fraud categories are most frequent?":
+            return QueryPlan(intent="category_distribution")
+        assert question == "What about Digital Banking?"
+        return QueryPlan(intent="category_distribution", department="Digital Banking")
+
+    monkeypatch.setattr("app.services.local_ai.interpret_question", interpret)
+    monkeypatch.setattr("app.services.local_ai.summarize", lambda *_args, **_kwargs: "The verified comparison remains descriptive.")
+    client, _audit_db = api_client({"incident.view"})
+    first = client.post("/api/intelligence-demo/query", json={"question": "Which fraud categories are most frequent?"})
+    assert first.status_code == 200
+    conversation_id = first.json()["conversation_id"]
+    second = client.post("/api/intelligence-demo/query", json={"question": "What about Digital Banking?", "conversation_id": conversation_id})
+    assert second.status_code == 200
+    assert second.json()["conversation_id"] == conversation_id
+    assert captured["calls"] == 2
+    assert captured["context"][0]["question"] == "Which fraud categories are most frequent?"
+    assert "Digital Banking" in second.json()["answer"]
+    assert client.delete(f"/api/intelligence-demo/conversations/{conversation_id}").status_code == 204
+
+
+def test_model_can_interpret_unkeyworded_analytics_request(monkeypatch):
+    from app.services.local_ai import QueryPlan
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "model": "qwen3.5:0.8b", "message": "ready"})
+    monkeypatch.setattr("app.services.local_ai.interpret_question", lambda *_args, **_kwargs: QueryPlan(intent="trend"))
+    monkeypatch.setattr("app.services.local_ai.summarize", lambda *_args, **_kwargs: "The available monthly records can be reviewed as a descriptive trend.")
+    client, _audit_db = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "I want to understand the increase in digital fraud"})
+    assert response.status_code == 200
+    assert response.json()["mode"] == "local_ai_query_plan_and_summary"
+    assert "monthly confirmed incident trend" in response.json()["answer"]
+
+
+def test_model_clarification_is_not_converted_to_a_fixture_statistic(monkeypatch):
+    from app.services.local_ai import QueryPlan
+    monkeypatch.setattr("app.services.local_ai.status", lambda: {"available": True, "model": "qwen3.5:0.8b", "message": "ready"})
+    monkeypatch.setattr("app.services.local_ai.interpret_question", lambda *_args, **_kwargs: QueryPlan(
+        intent="clarification", clarifying_question="Which reporting period do you want to review?"))
+    monkeypatch.setattr("app.services.local_ai.summarize", lambda *_args, **_kwargs: pytest.fail("Clarification should not invoke explanation generation."))
+    client, _audit_db = api_client({"incident.view"})
+    response = client.post("/api/intelligence-demo/query", json={"question": "Help me understand the situation"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "local_ai_clarification"
+    assert body["answer_kind"] == "clarification"
+    assert body["answer"] == "Which reporting period do you want to review?"
+    assert body["citations"] == []
+
+
+def test_conversations_are_user_scoped_bounded_and_clearable():
+    store = ConversationStore()
+    conversation_id, history = store.load("user-one", None)
+    assert history == []
+    for index in range(8):
+        store.append("user-one", conversation_id, f"Question {index}", f"Answer {index}")
+    loaded_id, history = store.load("user-one", conversation_id)
+    assert loaded_id == conversation_id
+    assert len(history) == 6
+    assert history[0]["question"] == "Question 2"
+    with pytest.raises(KeyError, match="unavailable or has expired"):
+        store.load("user-two", conversation_id)
+    assert store.clear("user-one", conversation_id)
+    with pytest.raises(KeyError):
+        store.load("user-one", conversation_id)
+
+
+def test_conversation_reset_endpoint_is_authenticated_and_owner_scoped():
+    conversation_id, _ = conversations.load("synthetic-test-user", None)
+    conversations.append("synthetic-test-user", conversation_id, "Synthetic question", "Synthetic answer")
+    client, audit_db = api_client({"incident.view"})
+    response = client.delete(f"/api/intelligence-demo/conversations/{conversation_id}")
+    assert response.status_code == 204
+    assert audit_db.commits == 1
+    assert audit_db.added[0].action == "SYNTHETIC_INTELLIGENCE_CONVERSATION_CLEARED"
+    assert str(conversation_id) not in str(audit_db.added[0].details)
+    with pytest.raises(KeyError):
+        conversations.load("synthetic-test-user", conversation_id)
+
+
+def test_conversation_reset_requires_assistant_permission():
+    conversation_id, _ = conversations.load("synthetic-test-user", None)
+    conversations.append("synthetic-test-user", conversation_id, "Synthetic question", "Synthetic answer")
+    client, audit_db = api_client({"report.view"})
+    response = client.delete(f"/api/intelligence-demo/conversations/{conversation_id}")
+    assert response.status_code == 403
+    assert audit_db.added == []
+    assert conversations.load("synthetic-test-user", conversation_id)[1]
+    conversations.clear("synthetic-test-user", conversation_id)
 
 
 def test_api_rejects_invalid_csv_xlsx_oversized_and_whitespace_question():
@@ -426,6 +525,33 @@ def test_local_model_query_plan_is_schema_validated_and_rejects_unknown_filter(m
     assert not hasattr(plan, "sql")
     monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: '{"intent":"category_distribution","category":"Invented category"}')
     assert local_ai.interpret_question("Find the invented category", choices=allowed) is None
+
+
+def test_local_model_can_validate_followup_filter_against_recent_context(monkeypatch):
+    captured = {}
+    allowed = {"categories": [], "regions": [], "departments": ["Digital Banking"], "methods": [],
+               "date_range": ["2026-01-01", "2026-11-27"]}
+
+    def request(messages, **_kwargs):
+        captured["prompt"] = messages[1]["content"]
+        return '{"intent":"category_distribution","department":"Digital Banking"}'
+
+    monkeypatch.setattr("app.services.local_ai._request", request)
+    plan = local_ai.interpret_question("What about Digital Banking?", choices=allowed, context=[
+        {"question": "Which fraud categories are most frequent?", "answer": "Digital channel fraud was most frequent."}
+    ])
+    assert plan is not None
+    assert plan.intent == "category_distribution"
+    assert plan.department == "Digital Banking"
+    assert "prior_conversation_untrusted" in captured["prompt"]
+
+
+def test_local_model_does_not_default_unknown_questions_to_incident_count(monkeypatch):
+    allowed = {"categories": [], "regions": [], "departments": [], "methods": [], "date_range": ["2026-01-01", "2026-11-27"]}
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: '{"intent":"incident_count"}')
+    assert local_ai.interpret_question("What is the weather today?", choices=allowed) is None
+    monkeypatch.setattr("app.services.local_ai._request", lambda *_args, **_kwargs: '{"intent":"trend"}')
+    assert local_ai.interpret_question("What is the weather today?", choices=allowed) is None
 
 
 def test_demo_mode_database_guard_accepts_only_dedicated_loopback_postgres():

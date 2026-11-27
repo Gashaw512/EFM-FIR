@@ -14,7 +14,8 @@ type Analytics = {
   by_month: { month: string; count: number }[]; financial_exposure_by_currency: { currency: string; amount: string }[];
   sources: { source: string; references: string[]; record_count: number }[]; calculation: string; limitations: string[];
 };
-type Answer = { answer: string; answer_kind?: "analytics" | "product_information" | "unsupported"; ai_summary?: string; ai_fallback_reason?: string; interpretation_engine?: string; mode: string; mode_label: string; source: string; generated_at: string; reporting_period: { from?: string | null; to?: string | null; first?: { from: string | null; to: string | null }; second?: { from: string | null; to: string | null } }; calculation: string; interpretation: string; citations: string[] };
+type Answer = { answer: string; answer_kind?: "analytics" | "product_information" | "unsupported" | "clarification"; conversation_id?: string; ai_summary?: string; ai_fallback_reason?: string; interpretation_engine?: string; mode: string; mode_label: string; source: string; generated_at: string; reporting_period: { from?: string | null; to?: string | null; first?: { from: string | null; to: string | null }; second?: { from: string | null; to: string | null } }; calculation: string; interpretation: string; citations: string[] };
+type ConversationTurn = { question: string; answer: Answer };
 type DemoConfig = { dataset: string; suggested_questions: string[]; report_types: { value: string; label: string }[]; departments: string[]; priorities: string[]; coordination_statuses: string[]; incident_references: string[] };
 type AiStatus = { status: string; message: string; model: string | null; available: boolean; configuration: DemoConfig };
 type CoordinationRequest = { id: string; incident_reference: string; department: string; subject: string; description: string; due_date: string; priority: string; status: string; response: string | null; overdue?: boolean; history: { at: string; event: string; note?: string; previous_department?: string; new_department?: string }[] };
@@ -38,6 +39,9 @@ export default function EfmIntelligence() {
   const [section, setSection] = useState<Section>(canQuery ? "Assistant" : "Management reports");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversation, setConversation] = useState<ConversationTurn[]>([]);
+  const [conversationError, setConversationError] = useState("");
   const [period, setPeriod] = useState({ start: "", end: "" });
   const [analyticsFilters, setAnalyticsFilters] = useState({ category: "", region: "", department: "" });
   const [reportFilters, setReportFilters] = useState({ category: "", region: "", department: "" });
@@ -68,7 +72,8 @@ export default function EfmIntelligence() {
     }));
   }, [demoConfig]);
   const requestsQuery = useQuery({ queryKey: ["synthetic-coordination"], enabled: canQuery && can("incident.view"), queryFn: async () => (await api.get<{ departments: string[]; requests: CoordinationRequest[] }>("/intelligence-demo/coordination/requests")).data });
-  const ask = useMutation({ mutationFn: async (value: string) => (await api.post<Answer>("/intelligence-demo/query", { question: value })).data, onSuccess: setAnswer });
+  const ask = useMutation({ mutationFn: async (value: string) => (await api.post<Answer>("/intelligence-demo/query", { question: value, conversation_id: conversationId })).data,
+    onSuccess: (result, value) => { setAnswer(result); setConversationId(result.conversation_id ?? conversationId); setConversation((turns) => [...turns, { question: value, answer: result }].slice(-6)); } });
   const createRequest = useMutation({ mutationFn: async () => (await api.post<CoordinationRequest>("/intelligence-demo/coordination/requests", { ...requestDraft, due_date: requestDraft.due_date })).data,
     onSuccess: async (created) => { setActionMessage(`Created ${created.id} as a synthetic demonstration request.`); setRequestDraft((old) => ({ ...old, subject: "", description: "" })); await client.invalidateQueries({ queryKey: ["synthetic-coordination"] }); } });
   const requestAction = useMutation({ mutationFn: async ({ id, action, payload = {} }: { id: string; action: string; payload?: object }) => (await api.post(`/intelligence-demo/coordination/requests/${id}/${action}`, payload)).data,
@@ -78,6 +83,14 @@ export default function EfmIntelligence() {
   const importReport = useMutation({ mutationFn: async (file: File) => { const body = new FormData(); body.append("file", file); return (await api.post<SampleReport>("/intelligence-demo/clari5-report", body, { timeout: 30000 })).data; }, onSuccess: setSampleReport });
 
   async function askQuestion(value: string) { setQuestion(value); ask.mutate(value); }
+  async function startNewConversation() {
+    setConversationError("");
+    if (conversationId) {
+      try { await api.delete(`/intelligence-demo/conversations/${conversationId}`); }
+      catch (error) { setConversationError(errorMessage(error)); return; }
+    }
+    setConversationId(null); setConversation([]); setAnswer(null); setQuestion(""); ask.reset();
+  }
   async function copyAnswer() { if (!answer) return; const periodText = answer.reporting_period.first && answer.reporting_period.second ? `First: ${answer.reporting_period.first.from ?? "Not available"} – ${answer.reporting_period.first.to ?? "Not available"}; second: ${answer.reporting_period.second.from ?? "Not available"} – ${answer.reporting_period.second.to ?? "Not available"}` : `${answer.reporting_period.from ?? "Not available"} – ${answer.reporting_period.to ?? "Not available"}`; await navigator.clipboard.writeText(`${answer.answer}${answer.ai_summary ? `\n\nLocal AI interpretation: ${answer.ai_summary}` : ""}\n\nSource: ${answer.source}\nPeriod: ${periodText}\nGenerated: ${stamp(answer.generated_at)}`); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
   async function downloadWorkbook() { const response = await api.get<Blob>("/intelligence-demo/reports.xlsx", { responseType: "blob", params: { start: period.start || undefined, end: period.end || undefined, category: reportFilters.category || undefined, region: reportFilters.region || undefined, department: reportFilters.department || undefined, report_type: reportType } }); const url = URL.createObjectURL(response.data); const link = document.createElement("a"); link.href = url; link.download = "efm-intelligence-synthetic-report.xlsx"; link.click(); URL.revokeObjectURL(url); }
   async function downloadSample(extension: "csv" | "xlsx") { const response = await api.get<Blob>(`/intelligence-demo/sample-report.${extension}`, { responseType: "blob" }); const url = URL.createObjectURL(response.data); const link = document.createElement("a"); link.href = url; link.download = `efm-fir-synthetic-clari5-report.${extension}`; link.click(); URL.revokeObjectURL(url); }
@@ -100,14 +113,16 @@ export default function EfmIntelligence() {
         <p className="mb-4 text-xs text-ink-muted">Ask about synthetic incident analytics, or ask what EFM-FIR is. Other general questions are outside this demonstration assistant’s knowledge.</p>
         <form onSubmit={(event) => { event.preventDefault(); if (question.trim()) ask.mutate(question); }} className="space-y-3">
           <label htmlFor="efm-question" className="sr-only">Ask an analytical question</label><textarea id="efm-question" value={question} onChange={(event) => setQuestion(event.target.value)} className={inputClass} rows={3} maxLength={500} placeholder="Ask about periods, categories, regional distribution, methods, or financial exposure…" />
-          <div className="flex items-center justify-between"><span className="text-xs text-ink-muted">{question.length}/500</span><div className="flex gap-2"><button type="button" className={buttonSecondary} onClick={() => { setQuestion(""); setAnswer(null); ask.reset(); }}>Clear</button><button className={buttonPrimary} disabled={ask.isPending || !question.trim()}><MessageSquareText size={16} />{ask.isPending ? "Preparing…" : "Ask"}</button></div></div>
+          <div className="flex items-center justify-between"><span className="text-xs text-ink-muted">{question.length}/500</span><div className="flex gap-2"><button type="button" className={buttonSecondary} disabled={ask.isPending} onClick={() => void startNewConversation()}>New conversation</button><button className={buttonPrimary} disabled={ask.isPending || !question.trim()}><MessageSquareText size={16} />{ask.isPending ? "Preparing…" : "Ask"}</button></div></div>
         </form>
+        {conversationError && <div className="mt-3"><ErrorState message={conversationError} /></div>}
+        {conversation.slice(0, -1).map((turn, index) => <details key={`${index}-${turn.answer.generated_at}`} className="mt-3 rounded-lg border border-line bg-white p-3"><summary className="cursor-pointer text-sm font-medium text-ink">{turn.question}</summary><p className="mt-2 whitespace-pre-line text-sm leading-6 text-ink-muted">{turn.answer.answer}</p>{turn.answer.ai_summary && <p className="mt-2 text-sm leading-6 text-info">{turn.answer.ai_summary}</p>}</details>)}
         <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-ink-muted">Suggested questions</h3>
         <div className="flex flex-wrap gap-2">{suggestions.map((item) => <button key={item} onClick={() => askQuestion(item)} disabled={ask.isPending} className="rounded-full border border-line px-3 py-1.5 text-left text-xs text-ink hover:border-brand/40 hover:bg-surface-alt disabled:opacity-50">{item}</button>)}</div>
         {ask.isError && <div className="mt-4"><ErrorState message={errorMessage(ask.error)} /></div>}
         {answer && <div className="mt-5 rounded-lg border border-line bg-surface-alt p-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded bg-brand/10 px-2 py-1 text-xs font-semibold text-brand">{answer.mode_label}</span><button className={buttonSecondary} onClick={() => void copyAnswer()}>{copied ? <Check size={15} /> : <Clipboard size={15} />}{copied ? "Copied" : "Copy answer"}</button></div>
-          <h3 className="mt-4 text-sm font-semibold text-ink">{answer.answer_kind === "product_information" ? "EFM-FIR overview" : answer.answer_kind === "unsupported" ? "Clarification" : "Verified result"}</h3><p className="mt-1 text-sm leading-6 text-ink">{answer.answer}</p>
+          <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-ink-muted">You asked</p><p className="mt-1 text-sm text-ink">{conversation[conversation.length - 1]?.question ?? question}</p><h3 className="mt-3 text-sm font-semibold text-ink">{answer.answer_kind === "product_information" ? "EFM-FIR overview" : answer.answer_kind === "clarification" || answer.answer_kind === "unsupported" ? "Clarification" : "Verified result"}</h3><p className="mt-1 text-sm leading-6 text-ink">{answer.answer}</p>
           {answer.ai_summary && <div className="mt-3 rounded border border-info/30 bg-white p-3"><p className="text-xs font-semibold text-info">Actual local AI explanation · interpretation only</p><p className="mt-1 text-sm leading-6">{answer.ai_summary}</p></div>}
           {!answer.ai_summary && answer.ai_fallback_reason && <p className="mt-3 rounded border border-warning/30 bg-warning/5 p-3 text-xs text-ink">AI explanation status: {answer.ai_fallback_reason}</p>}
           <div className="mt-4 grid gap-2 text-xs text-ink-muted sm:grid-cols-3"><p><strong className="text-ink">Reporting period</strong><br />{answer.reporting_period.first && answer.reporting_period.second ? <>First: {answer.reporting_period.first.from ?? "Not available"} – {answer.reporting_period.first.to ?? "Not available"}<br />Second: {answer.reporting_period.second.from ?? "Not available"} – {answer.reporting_period.second.to ?? "Not available"}</> : <>{answer.reporting_period.from ?? "Not available"} – {answer.reporting_period.to ?? "Not available"}</>}</p><p><strong className="text-ink">Generated</strong><br />{stamp(answer.generated_at)}</p><p><strong className="text-ink">Source</strong><br />{answer.source}</p></div>
