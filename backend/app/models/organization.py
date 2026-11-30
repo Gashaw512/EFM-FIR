@@ -114,3 +114,42 @@ class FraudScenarioSupportingDepartment(Base):
     department_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(
         "departments.id", ondelete="RESTRICT", name="fk_scenario_support_department_id"
     ), primary_key=True)
+
+
+class FraudTypeOwnership(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Effective-dated primary/supporting ownership for an existing FraudType.
+
+    Legacy scenario ownership is copied with its source IDs so conflicting
+    historical mappings can be reviewed without losing the original records.
+    New ownership rows have no legacy source IDs.
+    """
+    __tablename__ = "fraud_type_ownership"
+    __table_args__ = (
+        CheckConstraint("effective_to IS NULL OR effective_to >= effective_from", name="effective_window_valid"),
+        UniqueConstraint("legacy_ownership_id", name="uq_fraud_type_ownership_legacy_source"),
+        Index("ix_fraud_type_ownership_type_period", "fraud_type_id", "effective_from", "effective_to"),
+        Index("uq_fraud_type_ownership_direct_start", "fraud_type_id", "effective_from", unique=True,
+              postgresql_where=text("legacy_ownership_id IS NULL")),
+        Index("uq_fraud_type_ownership_direct_current", "fraud_type_id", unique=True,
+              postgresql_where=text("legacy_ownership_id IS NULL AND effective_to IS NULL")),
+    )
+
+    fraud_type_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_types.id", ondelete="RESTRICT"), nullable=False, index=True)
+    primary_department_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    change_reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="RESTRICT"), nullable=False)
+    updated_by_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="RESTRICT"), nullable=False)
+    legacy_scenario_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_scenarios.id", ondelete="RESTRICT"))
+    legacy_ownership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(
+        "fraud_scenario_ownership.id", ondelete="RESTRICT", name="fk_ftown_legacy_ownership"
+    ))
+
+
+class FraudTypeSupportingDepartment(Base):
+    __tablename__ = "fraud_type_supporting_departments"
+    __table_args__ = (Index("ix_fraud_type_supporting_department_id", "department_id"),)
+
+    ownership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_type_ownership.id", ondelete="RESTRICT", name="fk_fraud_type_support_ownership_id"), primary_key=True)
+    department_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT", name="fk_fraud_type_support_department_id"), primary_key=True)

@@ -219,3 +219,28 @@ class OwnershipHistoryOut(BaseModel):
     change_reason: str
     changed_by: str
     created_at: datetime
+
+
+class FraudTypeOwnershipOut(BaseModel):
+    fraud_type_id: uuid.UUID
+    fraud_type_name: str
+    primary_department_id: uuid.UUID | None = None
+    primary_department_name: str | None = None
+    supporting_departments: list[dict] = Field(default_factory=list)
+    effective_from: date | None = None
+    effective_to: date | None = None
+    needs_review: bool = False
+    legacy_mappings: list[dict] = Field(default_factory=list)
+
+
+class FraudTypeOwnershipHistoryOut(BaseModel):
+    id: uuid.UUID
+    primary_department_id: uuid.UUID
+    primary_department_name: str
+    supporting_departments: list[dict]
+    effective_from: date
+    effective_to: date | None
+    change_reason: str
+    changed_by: str
+    legacy_source: str | None = None
+    created_at: datetime

@@ -29,8 +29,6 @@ INCIDENT_EVIDENCE_VIEW = "incident.evidence.view"
 INCIDENT_EVIDENCE_UPLOAD = "incident.evidence.upload"
 DEPARTMENT_MANAGE = "department.manage"
 DEPARTMENT_MEMBERSHIP_MANAGE = "department.membership.manage"
-FRAUD_SCENARIO_MANAGE = "fraud_scenario.manage"
-FRAUD_SCENARIO_OWNERSHIP_MANAGE = "fraud_scenario.ownership.manage"
 COORDINATION_VIEW = "coordination.request.view"
 COORDINATION_VIEW_ALL = "coordination.request.view_all"
 COORDINATION_CREATE = "coordination.request.create"
@@ -69,8 +67,6 @@ PERMISSIONS: dict[str, str] = {
     INCIDENT_EVIDENCE_UPLOAD: "Upload and rescan evidence for authorized incidents",
     DEPARTMENT_MANAGE: "Create, update, and deactivate organizational departments",
     DEPARTMENT_MEMBERSHIP_MANAGE: "Manage effective-dated department membership",
-    FRAUD_SCENARIO_MANAGE: "Create and manage fraud scenario definitions",
-    FRAUD_SCENARIO_OWNERSHIP_MANAGE: "Configure and review fraud scenario department ownership",
     COORDINATION_VIEW: "View coordination requests created by or assigned to the user",
     COORDINATION_VIEW_ALL: "View coordination requests across the EFM function",
     COORDINATION_CREATE: "Create incident-linked departmental coordination requests",
@@ -88,7 +84,7 @@ READ_ONLY = "Read-Only EFM User"
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
     SYSTEM_ADMINISTRATOR: [INCIDENT_OVERSIGHT_VIEW, USER_MANAGE, REFERENCE_MANAGE, AUDIT_VIEW, SYSTEM_HEALTH_MANAGE,
-                           DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE, FRAUD_SCENARIO_MANAGE, FRAUD_SCENARIO_OWNERSHIP_MANAGE],
+                           DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE],
     EFM_MANAGER: [INCIDENT_VIEW, INCIDENT_REVIEW, REPORT_VIEW, EXPORT_RECORDS, ENTITY_VIEW, ENTITY_REVIEW, VICTIM_VIEW, VICTIM_REVIEW, INDICATOR_SEARCH, INCIDENT_EVIDENCE_VIEW,
                   COORDINATION_VIEW, COORDINATION_VIEW_ALL, COORDINATION_ASSIGN, COORDINATION_REVIEW, COORDINATION_CLOSE],
     EFM_SUPERVISOR: [INCIDENT_VIEW, INCIDENT_EDIT, INCIDENT_REVIEW, REPORT_VIEW, ENTITY_VIEW, ENTITY_SENSITIVE_VIEW, ENTITY_CREATE, ENTITY_EDIT, ENTITY_REVIEW, VICTIM_VIEW, VICTIM_SENSITIVE_VIEW, VICTIM_SEARCH, VICTIM_CREATE, VICTIM_EDIT, VICTIM_REVIEW, INDICATOR_SEARCH, INDICATOR_CREATE, INDICATOR_REVEAL, INCIDENT_EVIDENCE_VIEW, INCIDENT_EVIDENCE_UPLOAD,

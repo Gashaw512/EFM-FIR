@@ -51,7 +51,6 @@ export default function RegisterIncident() {
   const [categorySearch, setCategorySearch] = useState("");
   const [selectedTypeId, setSelectedTypeId] = useState("");
   const [selectedTypeSearch, setSelectedTypeSearch] = useState("");
-  const [scenarioId, setScenarioId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
   const types = useQuery({
@@ -59,11 +58,9 @@ export default function RegisterIncident() {
     queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
     enabled: !!categoryId,
   });
-  const scenarios = useQuery({
-    queryKey: ["incident-scenarios", categoryId, selectedTypeId],
-    queryFn: async () => (await api.get<{ id: string; code: string; name: string; primary_department_name: string | null }[]>("/organization/scenarios/available", {
-      params: { fraud_type_id: categoryId, fraud_subtype_id: selectedTypeId || undefined },
-    })).data,
+  const typeOwnership = useQuery({
+    queryKey: ["fraud-type-ownership", categoryId],
+    queryFn: async () => (await api.get<{ primary_department_name: string | null; supporting_departments: { name: string }[]; needs_review: boolean }>(`/organization/fraud-types/${categoryId}/ownership`)).data,
     enabled: Boolean(categoryId),
   });
   const selectedIncidentType = categories.data?.find((item) => item.id === categoryId);
@@ -92,7 +89,6 @@ export default function RegisterIncident() {
         channel: data.get("channel") || null,
         fraud_category_id: data.get("fraud_category_id"),
         fraud_type_id: data.get("fraud_type_id") || null,
-        fraud_scenario_id: data.get("fraud_scenario_id") || null,
         branch_id: data.get("branch_id") || null,
         external_reference: data.get("external_reference") || null,
         severity: data.get("severity"),
@@ -142,9 +138,6 @@ export default function RegisterIncident() {
     const errors: Record<string, string> = {};
     if (!categoryId) errors.category = "Choose a fraud incident type from the approved list.";
     if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose a subtype from the selected type or clear this optional field.";
-    if (categoryId && scenarios.isLoading) errors.scenario = "Wait for the applicable fraud scenarios to load before saving.";
-    if (categoryId && scenarios.error) errors.scenario = "Fraud scenarios could not be loaded. Retry before saving.";
-    if ((scenarios.data?.length ?? 0) > 0 && !scenarioId) errors.scenario = "Choose the applicable configured fraud scenario.";
     if (branchSearch && !branchId) errors.branch = "Choose a branch from the approved list or clear this optional field.";
     if (recoveryExceedsLoss) errors.recovered = "Amount recovered cannot exceed financial loss.";
     setValidationErrors(errors);
@@ -171,7 +164,7 @@ export default function RegisterIncident() {
               <input id="category" list="incident-category-options" required value={categorySearch} onChange={(event) => {
                 const text = event.target.value;
                 const match = categories.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
-                setCategorySearch(text); setCategoryId(match?.id ?? ""); setSelectedTypeSearch(""); setSelectedTypeId(""); setScenarioId("");
+                setCategorySearch(text); setCategoryId(match?.id ?? ""); setSelectedTypeSearch(""); setSelectedTypeId("");
                 setValidationErrors((current) => ({ ...current, category: "", subtype: "" }));
               }} className={inputClass} placeholder="Search approved incident types" />
               <datalist id="incident-category-options">{categories.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
@@ -182,22 +175,17 @@ export default function RegisterIncident() {
               <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={!categoryId || types.isLoading} onChange={(event) => {
                 const text = event.target.value;
                 const match = types.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
-                setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? ""); setScenarioId(""); setValidationErrors((current) => ({ ...current, subtype: "", scenario: "" }));
+                setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? ""); setValidationErrors((current) => ({ ...current, subtype: "" }));
               }} className={inputClass} placeholder={types.isLoading ? "Loading subtypes" : "Search optional subtypes"} />
               <datalist id="incident-subtype-options">{types.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
               <input type="hidden" name="fraud_type_id" value={selectedTypeId} />
             </>)}
             {validationErrors.category && <p role="alert" className="text-xs text-danger">{validationErrors.category}</p>}
             {validationErrors.subtype && <p role="alert" className="text-xs text-danger">{validationErrors.subtype}</p>}
-            {categoryId && <div className="sm:col-span-2 lg:col-span-3">
-              <label htmlFor="fraud-scenario" className="mb-1 block text-sm font-medium text-ink">Fraud scenario{(scenarios.data?.length ?? 0) > 0 && <span className="text-danger" aria-label="required"> *</span>}</label>
-              <select id="fraud-scenario" name="fraud_scenario_id" value={scenarioId} onChange={(event) => { setScenarioId(event.target.value); setValidationErrors((current) => ({ ...current, scenario: "" })); }} className={inputClass} disabled={scenarios.isLoading} required={(scenarios.data?.length ?? 0) > 0}>
-                <option value="">{scenarios.isLoading ? "Loading scenarios" : scenarios.data?.length ? "Select applicable scenario" : "No active scenario configured"}</option>
-                {scenarios.data?.map((scenario) => <option key={scenario.id} value={scenario.id}>{scenario.code} · {scenario.name}{scenario.primary_department_name ? ` · ${scenario.primary_department_name}` : " · Department not assigned"}</option>)}
-              </select>
-              {scenarios.data?.length === 0 && !scenarios.isLoading && <p className="mt-1 text-xs text-ink-muted">No active scenario is configured for this category and subtype. Registration may continue.</p>}
-              {scenarios.error && <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-danger"><span>Could not load configured scenarios.</span><button type="button" className="underline" onClick={() => void scenarios.refetch()}>Retry</button></div>}
-              {validationErrors.scenario && <p role="alert" className="mt-1 text-xs text-danger">{validationErrors.scenario}</p>}
+            {categoryId && <div className="sm:col-span-2 lg:col-span-3 rounded-md border border-line bg-surface-alt px-3 py-2 text-sm">
+              <span className="font-medium text-ink-strong">Type ownership: </span>
+              {typeOwnership.isLoading ? <span className="text-ink-muted">Loading department assignment…</span> : typeOwnership.error ? <span className="text-ink-muted">Not available; incident registration can continue.</span> : typeOwnership.data?.needs_review ? <span className="text-warning">Legacy department mappings need administrator review.</span> : <span className="text-ink-muted">{typeOwnership.data?.primary_department_name ?? "No primary department configured"}{typeOwnership.data?.supporting_departments?.length ? ` · Supporting: ${typeOwnership.data.supporting_departments.map((department) => department.name).join(", ")}` : ""}</span>}
+              <span className="ml-1 text-xs text-ink-muted">This is the ownership configured for the selected Fraud Incident Type. It does not assign or change the incident.</span>
             </div>}
             {field("EFM Alert ID (Clari5) (optional)", "external-reference", <><input id="external-reference" name="external_reference" maxLength={100} className={inputClass} aria-describedby="efm-alert-help" /><p id="efm-alert-help" className="mt-1 text-[11px] text-ink-muted">Enter the alert reference generated by Clari5, if available.</p></>)}
             {field("Reporting channel", "channel", <>
@@ -271,8 +259,8 @@ export default function RegisterIncident() {
           <p className="hidden text-xs text-ink-muted sm:block">Save a draft to continue later, or submit for the existing review workflow.</p>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
           <button type="button" onClick={() => navigate("/incidents")} className="rounded-md border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-surface-alt">Cancel</button>
-          <button type="submit" disabled={save.isPending || scenarios.isLoading || Boolean(scenarios.error) || recoveryExceedsLoss || !canSaveDraft || !selectedIncidentType?.can_register || !idPreview.data?.configured} className="rounded-md border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-surface-alt disabled:opacity-50">{save.isPending && save.variables?.action === "save" ? "Saving draft" : "Save as draft"}</button>
-          <button type="button" disabled={save.isPending || scenarios.isLoading || Boolean(scenarios.error) || recoveryExceedsLoss || !canSubmit || !selectedIncidentType?.can_register || !idPreview.data?.configured} onClick={(event) => {
+          <button type="submit" disabled={save.isPending || recoveryExceedsLoss || !canSaveDraft || !selectedIncidentType?.can_register || !idPreview.data?.configured} className="rounded-md border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-surface-alt disabled:opacity-50">{save.isPending && save.variables?.action === "save" ? "Saving draft" : "Save as draft"}</button>
+          <button type="button" disabled={save.isPending || recoveryExceedsLoss || !canSubmit || !selectedIncidentType?.can_register || !idPreview.data?.configured} onClick={(event) => {
             const form = event.currentTarget.form;
             if (form?.reportValidity() && form && validateReferences()) {
               setServerError(null);

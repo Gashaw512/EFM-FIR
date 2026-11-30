@@ -154,8 +154,10 @@ def create_request(db: Session, data, actor_id, permissions: set[str]) -> dict:
 
 
 def list_requests(db: Session, actor_id, permissions: set[str], *, status: str | None,
-                  overdue_only: bool, page: int, page_size: int) -> dict:
+                  overdue_only: bool, page: int, page_size: int, incident_id=None) -> dict:
     stmt = select(CoordinationRequest).order_by(CoordinationRequest.created_at.desc())
+    if incident_id is not None:
+        stmt = stmt.where(CoordinationRequest.incident_id == incident_id)
     if COORDINATION_VIEW_ALL not in permissions:
         stmt = stmt.where(_scope_clause(actor_id, business_today()))
     if status:

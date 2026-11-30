@@ -34,7 +34,7 @@ def department_member_choices(department_id: uuid.UUID,
 
 @router.get("", response_model=CoordinationRequestPageOut)
 def list_requests(status: str | None = Query(default=None, max_length=32), overdue_only: bool = False,
-        page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
+        incident_id: uuid.UUID | None = None, page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
         ctx: AuthContext = Depends(require_permission(COORDINATION_VIEW)), db: Session = Depends(get_db)):
     if INCIDENT_VIEW not in ctx.permissions:
         raise HTTPException(403, "Incident viewing permission is required.")
@@ -42,7 +42,7 @@ def list_requests(status: str | None = Query(default=None, max_length=32), overd
     if status and status not in allowed:
         raise HTTPException(422, "Unknown coordination request status.")
     return service.list_requests(db, ctx.user.id, ctx.permissions, status=status,
-        overdue_only=overdue_only, page=page, page_size=page_size)
+        overdue_only=overdue_only, page=page, page_size=page_size, incident_id=incident_id)
 
 
 @router.post("", response_model=CoordinationRequestOut, status_code=201)

@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.models import (
     AppUser, Department, DepartmentMembership, DepartmentMembershipHistory,
     FraudScenario, FraudScenarioOwnership, FraudScenarioSupportingDepartment,
-    FraudSubtype, FraudType,
+    FraudSubtype, FraudType, FraudTypeOwnership, FraudTypeSupportingDepartment,
 )
 from app.services.audit import record_audit
 
@@ -412,3 +412,136 @@ def scenario_for_incident(db: Session, scenario_id, incident_date: date | None) 
     return {"fraud_scenario_id": scenario.id, "fraud_scenario_code": scenario.code,
             "fraud_scenario_name": scenario.name, "primary_department_name": summary["primary_department_name"],
             "supporting_department_names": [item["name"] for item in summary["supporting_departments"]]}
+
+
+def _fraud_type_owner_map(db: Session, ownership: FraudTypeOwnership) -> dict:
+    primary = db.get(Department, ownership.primary_department_id)
+    supporting = db.execute(select(Department.id, Department.code, Department.name)
+        .join(FraudTypeSupportingDepartment, FraudTypeSupportingDepartment.department_id == Department.id)
+        .where(FraudTypeSupportingDepartment.ownership_id == ownership.id)
+        .order_by(Department.name)).all()
+    return {
+        "ownership_id": ownership.id,
+        "primary_department_id": ownership.primary_department_id,
+        "primary_department_name": primary.name if primary else "Unavailable",
+        "supporting_departments": [{"id": row.id, "code": row.code, "name": row.name} for row in supporting],
+        "effective_from": ownership.effective_from,
+        "effective_to": ownership.effective_to,
+        "change_reason": ownership.change_reason,
+        "legacy_source": str(ownership.legacy_scenario_id) if ownership.legacy_scenario_id else None,
+        "legacy_ownership_id": ownership.legacy_ownership_id,
+        "created_by_id": ownership.created_by_id,
+        "created_at": ownership.created_at,
+    }
+
+
+def _has_conflicting_owner_mappings(maps: list[dict]) -> bool:
+    signatures = {
+        (row["primary_department_id"], tuple(sorted(item["id"] for item in row["supporting_departments"])))
+        for row in maps
+    }
+    return len(signatures) > 1
+
+
+def fraud_type_ownership(db: Session, fraud_type_id, *, when: date | None = None) -> dict:
+    fraud_type = db.get(FraudType, fraud_type_id)
+    if fraud_type is None:
+        raise HTTPException(404, "Fraud incident type not found")
+    point = when or business_today()
+    rows = db.scalars(select(FraudTypeOwnership).where(
+        FraudTypeOwnership.fraud_type_id == fraud_type.id,
+        FraudTypeOwnership.effective_from <= point,
+        or_(FraudTypeOwnership.effective_to.is_(None), FraudTypeOwnership.effective_to >= point),
+    ).order_by(FraudTypeOwnership.effective_from.desc(), FraudTypeOwnership.created_at.desc())).all()
+    maps = [_fraud_type_owner_map(db, row) for row in rows]
+    conflict = _has_conflicting_owner_mappings(maps)
+    chosen = maps[0] if maps and not conflict else None
+    return {
+        "fraud_type_id": fraud_type.id,
+        "fraud_type_name": fraud_type.name,
+        "primary_department_id": chosen["primary_department_id"] if chosen else None,
+        "primary_department_name": chosen["primary_department_name"] if chosen else None,
+        "supporting_departments": chosen["supporting_departments"] if chosen else [],
+        "effective_from": chosen["effective_from"] if chosen else None,
+        "effective_to": chosen["effective_to"] if chosen else None,
+        "needs_review": conflict,
+        "legacy_mappings": [{
+            "primary_department_name": row["primary_department_name"],
+            "supporting_department_names": [item["name"] for item in row["supporting_departments"]],
+            "legacy_source": row["legacy_source"],
+        } for row in maps] if conflict else [],
+    }
+
+
+def fraud_type_ownership_history(db: Session, fraud_type_id) -> list[dict]:
+    if db.get(FraudType, fraud_type_id) is None:
+        raise HTTPException(404, "Fraud incident type not found")
+    rows = db.scalars(select(FraudTypeOwnership).where(
+        FraudTypeOwnership.fraud_type_id == fraud_type_id
+    ).order_by(FraudTypeOwnership.effective_from.desc(), FraudTypeOwnership.created_at.desc())).all()
+    output = []
+    for ownership in rows:
+        row = _fraud_type_owner_map(db, ownership)
+        actor = db.get(AppUser, row["created_by_id"])
+        output.append({
+            "id": row["ownership_id"],
+            "primary_department_id": row["primary_department_id"],
+            "primary_department_name": row["primary_department_name"],
+            "supporting_departments": row["supporting_departments"],
+            "effective_from": row["effective_from"],
+            "effective_to": row["effective_to"],
+            "change_reason": row["change_reason"],
+            "changed_by": actor.full_name if actor else "Unavailable",
+            "legacy_source": row["legacy_source"],
+            "created_at": row["created_at"],
+        })
+    return output
+
+
+def set_fraud_type_ownership(db: Session, fraud_type_id, data, actor_id) -> dict:
+    fraud_type = db.scalar(select(FraudType).where(FraudType.id == fraud_type_id).with_for_update())
+    if fraud_type is None:
+        raise HTTPException(404, "Fraud incident type not found")
+    if not fraud_type.is_active:
+        raise HTTPException(422, "Reactivate the fraud incident type before changing its ownership.")
+    ids = [data.primary_department_id, *data.supporting_department_ids]
+    departments = {row.id: row for row in db.scalars(select(Department).where(Department.id.in_(ids)))}
+    if len(departments) != len(set(ids)):
+        raise HTTPException(422, "One or more selected departments were not found.")
+    for department in departments.values():
+        if not _window_active(department, data.effective_from):
+            raise HTTPException(422, f"Department {department.code} is inactive or not effective on the ownership start date.")
+
+    history = db.scalars(select(FraudTypeOwnership).where(
+        FraudTypeOwnership.fraud_type_id == fraud_type.id
+    ).with_for_update()).all()
+    closed_ids = []
+    for prior in history:
+        if prior.effective_to is None:
+            if data.effective_from <= prior.effective_from:
+                raise HTTPException(409, "New ownership must start after the current mapping; resolve legacy mappings or choose a later effective date.")
+            prior.effective_to = data.effective_from - timedelta(days=1)
+            prior.updated_by_id = actor_id
+            closed_ids.append(str(prior.id))
+        elif _windows_overlap(prior.effective_from, prior.effective_to, data.effective_from, None):
+            raise HTTPException(409, "The requested ownership date overlaps a preserved historical mapping.")
+
+    ownership = FraudTypeOwnership(
+        fraud_type_id=fraud_type.id,
+        primary_department_id=data.primary_department_id,
+        effective_from=data.effective_from,
+        change_reason=data.reason,
+        created_by_id=actor_id,
+        updated_by_id=actor_id,
+    )
+    db.add(ownership)
+    db.flush()
+    for department_id in data.supporting_department_ids:
+        db.add(FraudTypeSupportingDepartment(ownership_id=ownership.id, department_id=department_id))
+    _audit(db, actor_id, "FRAUD_TYPE_OWNERSHIP_CHANGED", "fraud_type", fraud_type.name, data.reason,
+        previous={"ownership_ids_closed": closed_ids},
+        new={"ownership_id": str(ownership.id), "primary_department_id": str(data.primary_department_id),
+             "supporting_department_ids": [str(item) for item in data.supporting_department_ids],
+             "effective_from": data.effective_from.isoformat()})
+    _commit(db, "Ownership dates conflict with an existing fraud-type mapping.")
+    return fraud_type_ownership(db, fraud_type.id, when=data.effective_from)

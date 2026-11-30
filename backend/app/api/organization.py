@@ -5,14 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_any_permission, require_permission
 from app.core.permissions import (
-    DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE, FRAUD_SCENARIO_MANAGE,
-    FRAUD_SCENARIO_OWNERSHIP_MANAGE, INCIDENT_CREATE, INCIDENT_VIEW,
+    DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE, INCIDENT_OVERSIGHT_VIEW,
+    INCIDENT_VIEW, REFERENCE_MANAGE,
 )
 from app.db.session import get_db
 from app.schemas.organization import (
     DepartmentCreate, DepartmentOut, DepartmentUpdate, MembershipCandidateOut, MembershipCreate, MembershipEnd,
-    MembershipHistoryOut, MembershipOut, OwnershipChange, OwnershipHistoryOut,
-    ScenarioCreate, ScenarioOut, ScenarioUpdate,
+    FraudTypeOwnershipHistoryOut, FraudTypeOwnershipOut, MembershipHistoryOut,
+    MembershipOut, OwnershipChange,
 )
 from app.services import organization as service
 
@@ -34,7 +34,7 @@ def membership_candidates(search: str | None = Query(default=None, max_length=10
 @router.get("/departments", response_model=list[DepartmentOut])
 def departments(search: str | None = Query(default=None, max_length=100), include_inactive: bool = False,
                 ctx: AuthContext = Depends(require_any_permission(DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE,
-                    FRAUD_SCENARIO_MANAGE, FRAUD_SCENARIO_OWNERSHIP_MANAGE)), db: Session = Depends(get_db)):
+                    REFERENCE_MANAGE)), db: Session = Depends(get_db)):
     if include_inactive and DEPARTMENT_MANAGE not in ctx.permissions:
         raise HTTPException(403, "Department administration permission is required to view inactive departments")
     return service.list_departments(db, search=search, include_inactive=include_inactive)
@@ -43,7 +43,7 @@ def departments(search: str | None = Query(default=None, max_length=100), includ
 @router.get("/departments/{department_id}", response_model=DepartmentOut)
 def department_detail(department_id: uuid.UUID,
         _: AuthContext = Depends(require_any_permission(DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE,
-            FRAUD_SCENARIO_MANAGE, FRAUD_SCENARIO_OWNERSHIP_MANAGE)), db: Session = Depends(get_db)):
+            REFERENCE_MANAGE)), db: Session = Depends(get_db)):
     return service.get_department(db, department_id)
 
 
@@ -83,51 +83,21 @@ def member_history(department_id: uuid.UUID, membership_id: uuid.UUID,
     return service.membership_history(db, department_id, membership_id)
 
 
-@router.get("/scenarios/available", response_model=list[ScenarioOut])
-def available_scenarios(fraud_type_id: uuid.UUID, fraud_subtype_id: uuid.UUID | None = None,
-                        _: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db)):
-    return service.available_scenarios(db, fraud_type_id, fraud_subtype_id)
-
-
-@router.get("/scenarios", response_model=list[ScenarioOut])
-def scenarios(search: str | None = Query(default=None, max_length=100), fraud_type_id: uuid.UUID | None = None,
-              fraud_subtype_id: uuid.UUID | None = None, include_inactive: bool = False,
-              ctx: AuthContext = Depends(require_any_permission(INCIDENT_VIEW, INCIDENT_CREATE, FRAUD_SCENARIO_MANAGE)),
-              db: Session = Depends(get_db)):
-    if include_inactive and FRAUD_SCENARIO_MANAGE not in ctx.permissions:
-        raise HTTPException(403, "Scenario administration permission is required to view inactive scenarios")
-    return service.list_scenarios(db, search=search, fraud_type_id=fraud_type_id,
-        fraud_subtype_id=fraud_subtype_id, include_inactive=include_inactive)
-
-
-@router.post("/scenarios", response_model=ScenarioOut, status_code=201)
-def create_scenario(body: ScenarioCreate, ctx: AuthContext = Depends(require_permission(FRAUD_SCENARIO_MANAGE)),
-                    db: Session = Depends(get_db)):
-    return service.create_scenario(db, body, ctx.user.id)
-
-
-@router.get("/scenarios/{scenario_id}", response_model=ScenarioOut)
-def scenario_detail(scenario_id: uuid.UUID,
-        _: AuthContext = Depends(require_any_permission(INCIDENT_VIEW, INCIDENT_CREATE, FRAUD_SCENARIO_MANAGE)),
+@router.get("/fraud-types/{fraud_type_id}/ownership", response_model=FraudTypeOwnershipOut)
+def fraud_type_ownership(fraud_type_id: uuid.UUID,
+        _: AuthContext = Depends(require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW, REFERENCE_MANAGE)),
         db: Session = Depends(get_db)):
-    return service.get_scenario(db, scenario_id)
+    return service.fraud_type_ownership(db, fraud_type_id)
 
 
-@router.patch("/scenarios/{scenario_id}", response_model=ScenarioOut)
-def update_scenario(scenario_id: uuid.UUID, body: ScenarioUpdate,
-                    ctx: AuthContext = Depends(require_permission(FRAUD_SCENARIO_MANAGE)), db: Session = Depends(get_db)):
-    return service.update_scenario(db, scenario_id, body, ctx.user.id)
-
-
-@router.put("/scenarios/{scenario_id}/ownership", response_model=ScenarioOut)
-def set_ownership(scenario_id: uuid.UUID, body: OwnershipChange,
-                  ctx: AuthContext = Depends(require_permission(FRAUD_SCENARIO_OWNERSHIP_MANAGE)),
-                  db: Session = Depends(get_db)):
-    return service.set_scenario_ownership(db, scenario_id, body, ctx.user.id)
-
-
-@router.get("/scenarios/{scenario_id}/ownership-history", response_model=list[OwnershipHistoryOut])
-def get_ownership_history(scenario_id: uuid.UUID,
-        _: AuthContext = Depends(require_any_permission(INCIDENT_VIEW, FRAUD_SCENARIO_MANAGE, FRAUD_SCENARIO_OWNERSHIP_MANAGE)),
+@router.get("/fraud-types/{fraud_type_id}/ownership-history", response_model=list[FraudTypeOwnershipHistoryOut])
+def fraud_type_ownership_history(fraud_type_id: uuid.UUID,
+        _: AuthContext = Depends(require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW, REFERENCE_MANAGE)),
         db: Session = Depends(get_db)):
-    return service.ownership_history(db, scenario_id)
+    return service.fraud_type_ownership_history(db, fraud_type_id)
+
+
+@router.put("/fraud-types/{fraud_type_id}/ownership", response_model=FraudTypeOwnershipOut)
+def update_fraud_type_ownership(fraud_type_id: uuid.UUID, body: OwnershipChange,
+        ctx: AuthContext = Depends(require_permission(REFERENCE_MANAGE)), db: Session = Depends(get_db)):
+    return service.set_fraud_type_ownership(db, fraud_type_id, body, ctx.user.id)

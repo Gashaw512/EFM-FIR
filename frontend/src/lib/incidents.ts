@@ -92,11 +92,9 @@ export interface IncidentDetail extends IncidentListItem {
   historical_excel_registrar: string | null;
   fraud_category_id: string | null;
   fraud_type_id: string | null;
-  fraud_scenario_id: string | null;
-  fraud_scenario_code: string | null;
-  fraud_scenario_name: string | null;
   primary_department_name: string | null;
   supporting_department_names: string[];
+  ownership_needs_review: boolean;
   incident_date: string | null;
   date_reported: string | null;
   detailed_description: string | null;

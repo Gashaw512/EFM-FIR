@@ -14,7 +14,7 @@ type RequestDetail = RequestSummary & { incident_id: string; description: string
 
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function CoordinationWorkspace() {
+export default function CoordinationWorkspace({ incidentId, embedded = false }: { incidentId?: string; embedded?: boolean }) {
   const { can } = useAuth();
   const client = useQueryClient();
   const [filter, setFilter] = useState("");
@@ -25,20 +25,20 @@ export default function CoordinationWorkspace() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [escalationDraft, setEscalationDraft] = useState("");
-  const [draft, setDraft] = useState({ incident_id: "", department_id: "", assigned_user_id: "", subject: "", description: "", priority: "Normal", due_date: "" });
+  const [draft, setDraft] = useState({ incident_id: incidentId ?? "", department_id: "", assigned_user_id: "", subject: "", description: "", priority: "Normal", due_date: "" });
   const [assignment, setAssignment] = useState({ department_id: "", assigned_user_id: "", due_date: "", reason: "" });
   const [response, setResponse] = useState("");
   const [reason, setReason] = useState("");
 
-  const requests = useQuery({ queryKey: ["coordination-requests", filter, overdueOnly, page], queryFn: async () => (await api.get<{ items: RequestSummary[]; total: number }>("/coordination/requests", { params: { status: filter || undefined, overdue_only: overdueOnly, page, page_size: 20 } })).data });
+  const requests = useQuery({ queryKey: ["coordination-requests", incidentId, filter, overdueOnly, page], queryFn: async () => (await api.get<{ items: RequestSummary[]; total: number }>("/coordination/requests", { params: { incident_id: incidentId, status: filter || undefined, overdue_only: overdueOnly, page, page_size: 20 } })).data });
   const selected = useQuery({ queryKey: ["coordination-request", selectedId], enabled: Boolean(selectedId), queryFn: async () => (await api.get<RequestDetail>(`/coordination/requests/${selectedId}`)).data });
   const departments = useQuery({ queryKey: ["coordination-departments"], enabled: can("coordination.request.create") || can("coordination.request.assign"), queryFn: async () => (await api.get<Department[]>("/coordination/requests/references/departments")).data });
   const createDepartmentId = showCreate ? draft.department_id : assignment.department_id;
   const members = useQuery({ queryKey: ["coordination-members", createDepartmentId], enabled: Boolean(createDepartmentId), queryFn: async () => (await api.get<Member[]>(`/coordination/requests/references/departments/${createDepartmentId}/members`)).data });
-  const incidents = useQuery({ queryKey: ["coordination-incidents"], enabled: can("coordination.request.create"), queryFn: async () => (await api.get<{ items: Incident[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "date_detected", sort_order: "desc" } })).data.items });
+  const incidents = useQuery({ queryKey: ["coordination-incidents"], enabled: can("coordination.request.create") && !incidentId, queryFn: async () => (await api.get<{ items: Incident[] }>("/incidents", { params: { page: 1, page_size: 100, sort_by: "date_detected", sort_order: "desc" } })).data.items });
 
   const refresh = async () => { await client.invalidateQueries({ queryKey: ["coordination-requests"] }); if (selectedId) await client.invalidateQueries({ queryKey: ["coordination-request", selectedId] }); };
-  const create = useMutation({ mutationFn: async () => api.post<RequestDetail>("/coordination/requests", { ...draft, assigned_user_id: draft.assigned_user_id || null, due_date: draft.due_date || null }), onSuccess: async ({ data }) => { setError(""); setNotice(`Request ${data.request_ref} submitted.`); setSelectedId(data.id); setDraft({ incident_id: "", department_id: "", assigned_user_id: "", subject: "", description: "", priority: "Normal", due_date: "" }); setShowCreate(false); await refresh(); }, onError: (e) => { setError(errorMessage(e)); setNotice(""); } });
+  const create = useMutation({ mutationFn: async () => api.post<RequestDetail>("/coordination/requests", { ...draft, incident_id: incidentId ?? draft.incident_id, assigned_user_id: draft.assigned_user_id || null, due_date: draft.due_date || null }), onSuccess: async ({ data }) => { setError(""); setNotice(`Request ${data.request_ref} submitted.`); setSelectedId(data.id); setDraft({ incident_id: incidentId ?? "", department_id: "", assigned_user_id: "", subject: "", description: "", priority: "Normal", due_date: "" }); setShowCreate(false); await refresh(); }, onError: (e) => { setError(errorMessage(e)); setNotice(""); } });
   const action = useMutation({ mutationFn: async ({ path, body = {} }: { path: string; body?: object }) => api.post(`/coordination/requests/${selectedId}/${path}`, body), onSuccess: async () => { setError(""); setNotice("Coordination request updated."); setResponse(""); setReason(""); await refresh(); }, onError: (e) => { setError(errorMessage(e)); setNotice(""); } });
   const reassign = useMutation({ mutationFn: async () => api.post(`/coordination/requests/${selectedId}/assign`, { ...assignment, assigned_user_id: assignment.assigned_user_id || null, due_date: assignment.due_date || null }), onSuccess: async () => { setError(""); setNotice("Request assignment updated."); setAssignment({ department_id: "", assigned_user_id: "", due_date: "", reason: "" }); await refresh(); }, onError: (e) => { setError(errorMessage(e)); setNotice(""); } });
   const escalation = useMutation({ mutationFn: async () => (await api.post<{ draft: string }>(`/coordination/requests/${selectedId}/escalation-draft`)).data, onSuccess: (result) => setEscalationDraft(result.draft), onError: (e) => setError(errorMessage(e)) });
@@ -47,11 +47,12 @@ export default function CoordinationWorkspace() {
   const selectForCreate = can("coordination.request.create");
   const canAssign = can("coordination.request.assign");
 
-  return <div className="mx-auto max-w-7xl space-y-4">
-    <PageHeader title="Departmental Requests" description="Coordinate follow-up work linked to registered incidents. Request status is separate from incident status." actions={selectForCreate ? <button type="button" className={buttonPrimary} onClick={() => setShowCreate((value) => !value)}>{showCreate ? "Close form" : "New request"}</button> : undefined} />
+  return <div className={`min-w-0 space-y-4 ${embedded ? "" : "mx-auto max-w-7xl"}`}>
+    {!embedded && <PageHeader title="Departmental Requests" description="Coordinate follow-up work linked to registered incidents. Request status is separate from incident status." actions={selectForCreate ? <button type="button" className={buttonPrimary} onClick={() => setShowCreate((value) => !value)}>{showCreate ? "Close form" : "New request"}</button> : undefined} />}
+    {embedded && <div className="flex justify-end">{selectForCreate && <button type="button" className={buttonPrimary} onClick={() => setShowCreate((value) => !value)}>{showCreate ? "Close form" : "New request"}</button>}</div>}
     {notice && <p role="status" className="rounded border border-success/30 bg-success/5 px-3 py-2 text-sm text-success">{notice}</p>}{error && <div role="alert"><ErrorState message={error} /></div>}
     {showCreate && selectForCreate && <Card title="Create incident-linked request"><form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-      <label className="text-sm font-medium">Incident<select required className={`${inputClass} mt-1`} value={draft.incident_id} onChange={(event) => setDraft({ ...draft, incident_id: event.target.value })}><option value="">Select incident</option>{incidents.data?.map((item) => <option key={item.id} value={item.id}>{item.incident_ref} · {item.brief_description}</option>)}</select></label>
+      {!incidentId && <label className="text-sm font-medium">Incident<select required className={`${inputClass} mt-1`} value={draft.incident_id} onChange={(event) => setDraft({ ...draft, incident_id: event.target.value })}><option value="">Select incident</option>{incidents.data?.map((item) => <option key={item.id} value={item.id}>{item.incident_ref} · {item.brief_description}</option>)}</select></label>}
       <label className="text-sm font-medium">Receiving department<select required className={`${inputClass} mt-1`} value={draft.department_id} onChange={(event) => setDraft({ ...draft, department_id: event.target.value, assigned_user_id: "" })}><option value="">Select department</option>{departments.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label className="text-sm font-medium">Responsible officer (optional)<select className={`${inputClass} mt-1`} value={draft.assigned_user_id} onChange={(event) => setDraft({ ...draft, assigned_user_id: event.target.value })} disabled={!draft.department_id}><option value="">Department inbox</option>{members.data?.map((item) => <option key={item.id} value={item.id}>{item.full_name} ({item.username})</option>)}</select></label>
       <label className="text-sm font-medium">Subject<input required minLength={3} maxLength={200} className={`${inputClass} mt-1`} value={draft.subject} onChange={(event) => setDraft({ ...draft, subject: event.target.value })} /></label>

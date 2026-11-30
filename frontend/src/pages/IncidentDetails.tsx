@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { lazy, useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { buttonPrimary, buttonSecondary, ErrorState, inputClass, LoadingState, PageHeader, StatusBadge } from "../components/ui";
@@ -36,7 +36,8 @@ type EditValues = {
   amount_involved: string; financial_loss: string; amount_recovered: string; currency: string;
 };
 
-type IncidentTab = "overview" | "parties" | "connections" | "history" | "evidence";
+type IncidentTab = "overview" | "parties" | "connections" | "history" | "requests" | "evidence";
+const CoordinationWorkspace = lazy(() => import("./CoordinationWorkspace"));
 type EvidenceItem = {
   evidence_ref: string; original_filename: string; detected_media_type: string; file_size: number; sha256: string;
   uploaded_by: string; uploaded_at: string; linked_at: string; scan_status: string; lifecycle_status: string; scan_message: string;
@@ -249,6 +250,7 @@ export default function IncidentDetails() {
     ...(fullView && (can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "parties" as const, label: "People & victims" }] : []),
     ...(fullView && (can("indicator.search") || can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "connections" as const, label: "Identifiers & connections" }] : []),
     ...(fullView || can("audit.view") ? [{ id: "history" as const, label: "History & review" }] : []),
+    ...(fullView && can("coordination.request.view") ? [{ id: "requests" as const, label: "Departmental requests" }] : []),
     ...(canViewEvidence ? [{ id: "evidence" as const, label: "Evidence" }] : []),
   ];
   const editField = (label: string, key: keyof EditValues, control: ReactNode, required = false) => (
@@ -318,6 +320,13 @@ export default function IncidentDetails() {
           </div> : <p className="px-5 py-8 text-center text-sm text-ink-muted">No evidence has been attached to this incident.</p>}
         </section>
       </div>}
+
+      {fullView && can("coordination.request.view") && <div id="incident-panel-requests" role="tabpanel" aria-labelledby="incident-tab-requests" hidden={activeTab !== "requests"}>
+        <section className="rounded-lg border border-line bg-white p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3"><div><h2 className="text-sm font-semibold text-ink-strong">Departmental requests for this incident</h2><p className="mt-1 text-xs text-ink-muted">Requests coordinate follow-up work. Their status does not change the incident status or confirm fraud.</p></div><Link to="/coordination" className="text-sm font-medium text-brand underline">Open request queue</Link></div>
+          <CoordinationWorkspace incidentId={incident.id} embedded />
+        </section>
+      </div>}
       <div id="incident-panel-overview" role="tabpanel" aria-labelledby="incident-tab-overview" hidden={activeTab !== "overview"}>
       <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">{editing ? "Edit incident" : "Incident information"}</h2>
@@ -354,8 +363,9 @@ export default function IncidentDetails() {
             <Detail label="Channel" value={importedValue("channel", incident.channel)} />
             <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
             <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
-            <Detail label="Fraud scenario" value={incident.fraud_scenario_name ? `${incident.fraud_scenario_code} · ${incident.fraud_scenario_name}` : "Not configured"} />
-            <Detail label="Primary responsible department" value={incident.primary_department_name ?? "Not assigned"} />
+            <Detail label="Primary department for incident type" value={incident.primary_department_name ?? "Not configured"} />
+            <Detail label="Supporting departments for incident type" value={incident.supporting_department_names?.join(", ") || "None configured"} />
+            {incident.ownership_needs_review && <p role="status" className="text-sm text-warning">This incident type has conflicting preserved legacy department mappings. An administrator should review the ownership history; no department was selected automatically.</p>}
             <Detail label="Supporting departments" value={incident.supporting_department_names.length ? incident.supporting_department_names.join(", ") : "None configured"} />
             <Detail label="Severity" value={importedValue("severity", incident.severity)} />
             <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />

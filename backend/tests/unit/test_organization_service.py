@@ -11,8 +11,7 @@ from app.api.deps import AuthContext, get_auth_context
 from app.api.organization import router
 from app.db.session import get_db
 from app.core.permissions import (
-    DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE, FRAUD_SCENARIO_MANAGE,
-    FRAUD_SCENARIO_OWNERSHIP_MANAGE, ROLE_PERMISSIONS, SYSTEM_ADMINISTRATOR,
+    DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE, ROLE_PERMISSIONS, SYSTEM_ADMINISTRATOR,
 )
 from app.models.organization import DepartmentMembership
 from app.schemas.organization import DepartmentCreate, DepartmentUpdate, OwnershipChange, ScenarioCreate, ScenarioUpdate
@@ -62,8 +61,7 @@ def test_membership_windows_allow_multiple_departments_but_detect_overlaps():
 
 
 def test_new_organization_permissions_are_granted_only_to_system_administrator():
-    new_permissions = {DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE,
-                       FRAUD_SCENARIO_MANAGE, FRAUD_SCENARIO_OWNERSHIP_MANAGE}
+    new_permissions = {DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE}
     assert new_permissions <= set(ROLE_PERMISSIONS[SYSTEM_ADMINISTRATOR])
     for role, permissions in ROLE_PERMISSIONS.items():
         if role != SYSTEM_ADMINISTRATOR:
@@ -184,10 +182,9 @@ def test_membership_candidate_api_returns_minimal_user_data_with_membership_perm
     ("post", "/api/organization/departments", {"code": "SYN-OPS", "name": "Synthetic Operations", "effective_from": "2026-01-01"}),
     ("get", f"/api/organization/departments/{uuid4()}/members", None),
     ("post", f"/api/organization/departments/{uuid4()}/members", {"user_id": str(uuid4()), "effective_from": "2026-01-01", "reason": "Synthetic test membership"}),
-    ("get", "/api/organization/scenarios", None),
-    ("get", f"/api/organization/scenarios/available?fraud_type_id={uuid4()}", None),
-    ("post", "/api/organization/scenarios", {"code": "SYN-SCN", "name": "Synthetic scenario", "fraud_type_id": str(uuid4()), "effective_from": "2026-01-01"}),
-    ("put", f"/api/organization/scenarios/{uuid4()}/ownership", {"primary_department_id": str(uuid4()), "effective_from": "2026-01-01", "reason": "Synthetic ownership update"}),
+    ("get", f"/api/organization/fraud-types/{uuid4()}/ownership", None),
+    ("get", f"/api/organization/fraud-types/{uuid4()}/ownership-history", None),
+    ("put", f"/api/organization/fraud-types/{uuid4()}/ownership", {"primary_department_id": str(uuid4()), "supporting_department_ids": [], "effective_from": "2026-01-01", "reason": "Synthetic ownership update"}),
 ])
 def test_organization_apis_deny_unauthorized_users(method, path, body):
     app = FastAPI()

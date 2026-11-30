@@ -17,7 +17,8 @@ from app.models.system_health import SystemHealthRun
 from app.models.evidence import EvidenceObject, IncidentEvidence
 from app.models.organization import (
     Department, DepartmentMembership, DepartmentMembershipHistory, FraudScenario,
-    FraudScenarioOwnership, FraudScenarioSupportingDepartment,
+    FraudScenarioOwnership, FraudScenarioSupportingDepartment, FraudTypeOwnership,
+    FraudTypeSupportingDepartment,
 )
 from app.models.coordination import (
     CoordinationAssignment, CoordinationEvent, CoordinationRequest, CoordinationResponse, CoordinationReview,
@@ -32,6 +33,7 @@ __all__ = [
     "Branch", "FraudSubtype", "FraudType", "IncidentSource", "IncidentStatus", "SystemSetting", "SystemHealthRun",
     "EvidenceObject", "IncidentEvidence",
     "Department", "DepartmentMembership", "DepartmentMembershipHistory", "FraudScenario",
-    "FraudScenarioOwnership", "FraudScenarioSupportingDepartment",
+    "FraudScenarioOwnership", "FraudScenarioSupportingDepartment", "FraudTypeOwnership",
+    "FraudTypeSupportingDepartment",
     "CoordinationRequest", "CoordinationAssignment", "CoordinationResponse", "CoordinationEvent", "CoordinationReview",
 ]
