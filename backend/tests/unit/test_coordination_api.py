@@ -142,20 +142,63 @@ def test_department_request_scope_cannot_be_widened_by_view_all_permission():
     assert "coordination_requests.requested_by_id =" not in sql
 
 
-def test_request_department_must_match_primary_or_supporting_type_owner():
-    from fastapi import HTTPException
-    from app.services.coordination import _validate_incident_department_ownership
+@pytest.mark.parametrize("fraud_type_id", [None, uuid4()])
+def test_manual_request_can_use_selected_active_department_without_type_ownership(
+    monkeypatch, fraud_type_id
+):
+    from app.models import CoordinationRequest, Incident
+    from app.services import coordination as service
 
-    primary, supporting, unrelated = uuid4(), uuid4(), uuid4()
-    ownership = {"primary_department_id": primary, "supporting_departments": [{"id": supporting}], "needs_review": False}
-    _validate_incident_department_ownership(ownership, primary)
-    _validate_incident_department_ownership(ownership, supporting)
-    with pytest.raises(HTTPException) as error:
-        _validate_incident_department_ownership(ownership, unrelated)
-    assert error.value.status_code == 422
-    with pytest.raises(HTTPException) as error:
-        _validate_incident_department_ownership({**ownership, "needs_review": True}, primary)
-    assert error.value.status_code == 409
+    incident_id, department_id, actor_id = uuid4(), uuid4(), uuid4()
+    incident = SimpleNamespace(id=incident_id, fraud_type_id=fraud_type_id)
+    department = SimpleNamespace(id=department_id, code="SYN-OPS")
+
+    class Session:
+        def __init__(self):
+            self.added = []
+            self.department_validation = None
+
+        def get(self, model, identifier):
+            return incident if model is Incident and identifier == incident_id else None
+
+        def add(self, item):
+            self.added.append(item)
+
+        def flush(self):
+            for item in self.added:
+                if isinstance(item, CoordinationRequest) and item.id is None:
+                    item.id = uuid4()
+
+    session = Session()
+
+    def validate_selected_department(db, selected_department_id, assigned_user_id, when):
+        assert db is session
+        assert selected_department_id == department_id
+        assert assigned_user_id is None
+        session.department_validation = selected_department_id
+        return department
+
+    monkeypatch.setattr(service, "_validate_department_user", validate_selected_department)
+    monkeypatch.setattr(service, "_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, "_commit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, "request_detail", lambda *args, **kwargs: {"id": "synthetic-request"})
+
+    result = service.create_request(
+        session,
+        CoordinationCreate(
+            incident_id=incident_id,
+            department_id=department_id,
+            subject="Request synthetic review",
+            description="Please review this synthetic incident information.",
+        ),
+        actor_id,
+        {INCIDENT_VIEW},
+        user_category=EFM_USER,
+    )
+
+    assert result == {"id": "synthetic-request"}
+    assert session.department_validation == department_id
+    assert any(isinstance(item, CoordinationRequest) for item in session.added)
 
 
 def test_coordination_inputs_reject_blank_or_invalid_review_data():

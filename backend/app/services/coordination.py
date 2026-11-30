@@ -135,18 +135,6 @@ def _validate_department_user(db: Session, department_id, user_id, when: date) -
     return department
 
 
-def _validate_incident_department_ownership(ownership: dict, department_id) -> None:
-    if ownership["needs_review"]:
-        raise HTTPException(409, "Fraud type ownership has conflicting historical mappings. Resolve the ownership review before creating a departmental request.")
-    eligible_department_ids = {ownership["primary_department_id"], *(
-        row["id"] for row in ownership["supporting_departments"]
-    )} - {None}
-    if not eligible_department_ids:
-        raise HTTPException(422, "No active department ownership is configured for this incident's fraud type.")
-    if department_id not in eligible_department_ids:
-        raise HTTPException(422, "Select the primary or a configured supporting department for this incident's fraud type.")
-
-
 def selectable_departments(db: Session) -> list[dict]:
     from app.models import Department
     today = business_today()
@@ -179,12 +167,10 @@ def create_request(db: Session, data, actor_id, permissions: set[str], user_cate
     incident = db.get(Incident, data.incident_id)
     if incident is None:
         raise HTTPException(404, "Incident not found")
-    if incident.fraud_type_id is None:
-        raise HTTPException(422, "The incident has no fraud type ownership mapping; configure the type ownership before requesting departmental action.")
-    from app.services.organization import fraud_type_ownership
-    ownership = fraud_type_ownership(db, incident.fraud_type_id,
-        when=incident.incident_date or incident.date_detected or business_today())
-    _validate_incident_department_ownership(ownership, data.department_id)
+    # The department selected by an EFM User is an explicit manual routing
+    # decision. Fraud Type ownership is maintained for future automatic
+    # routing/escalation and must not prevent a request from being sent to an
+    # otherwise eligible department.
     today = business_today()
     department = _validate_department_user(db, data.department_id, data.assigned_user_id, today)
     item = CoordinationRequest(
