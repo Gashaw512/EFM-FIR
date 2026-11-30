@@ -146,3 +146,6 @@ class DepartmentChoice(BaseModel):
     id: uuid.UUID
     code: str
     name: str
+    # The user-administration selector filters to active departments. Keep this
+    # field in the response contract rather than silently stripping it.
+    is_active: bool

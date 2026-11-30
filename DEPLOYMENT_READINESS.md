@@ -156,3 +156,11 @@ Older paragraphs in this document describe earlier project snapshots. Where they
 ## Increment 15 source status (not a release approval)
 
 Current source behavior and checks are summarized in `INCREMENT_15_IMPLEMENTATION_STATUS.md`. No migration was added or applied for Increment 15. The repository's source migration head remains `0014`, but PostgreSQL state was not inspected. No target environment, database, backup, release, or rollback was verified in this increment; this update does not authorize deployment.
+
+## Increment 16 status
+
+Department ownership summaries and selector contract changes are source-level changes only. The source migration head remains 0014 and no migration was added or applied. Database connection, PostgreSQL schema validation, browser UAT, named-role acceptance, production scanner configuration, backup/restore rehearsal, and operational sign-off remain outstanding. Offline SQL rendering succeeded from 0007 through 0014; rendering the complete chain is blocked by historical inspector-dependent revisions. This is not UAT or production readiness approval.
+
+### Evidence and audit source boundary
+
+The current source uses an explicitly configured absolute scanner executable; an empty, missing, invalid, or non-executable configuration does not enable downloads, and objects remain quarantined until a clean scan. The target deployment scanner path, service-account permissions, and operational scan behavior were not inspected in this increment. The application audit API exposes listing only, but database-level update/delete protection and audit tamper evidence were not verified; the database owner and security reviewer must verify those controls before UAT sign-off.

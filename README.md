@@ -48,3 +48,5 @@ Deployment requirements and outstanding controls are in [DEPLOYMENT_READINESS.md
 ### Current coordination workflow status
 
 The latest operational workflow and verification details are in [Increment 15 implementation status](INCREMENT_15_IMPLEMENTATION_STATUS.md). In particular, Fraud Type ownership guides routing but is not required to create a request; current user/department access continues to be scoped by the actual request assignment and active department membership. Earlier assessment notes remain historical where marked as such.
+
+Department administration now displays primary/supporting Fraud Incident Types from the existing effective-dated ownership records and opens the same ownership editor available from Fraud Incident Types. The Department User selector API now includes the active flag consumed by the UI. Increment 16 unit/build checks passed, but PostgreSQL integration, authenticated browser testing, named-role UAT, and deployment readiness remain unverified; see PHASE_STATUS.md and UAT_TEST_PLAN.md.

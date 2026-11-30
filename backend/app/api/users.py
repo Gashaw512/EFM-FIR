@@ -29,7 +29,7 @@ def list_users(
 @router.get("/departments", response_model=list[DepartmentChoice])
 def departments(_: AuthContext = Depends(require_permission(USER_MANAGE)), db: Session = Depends(get_db)):
     from app.services.organization import list_departments
-    return list_departments(db, search=None, include_inactive=False)
+    return list_departments(db, search=None, include_inactive=False, include_ownership=False)
 
 
 @router.get("/permissions", response_model=list[PermissionOut])

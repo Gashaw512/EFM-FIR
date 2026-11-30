@@ -59,7 +59,45 @@ def _commit(db: Session, message: str):
         raise HTTPException(409, message) from exc
 
 
-def department_record(db: Session, department: Department) -> dict:
+def _ownership_summaries_by_department(db: Session, department_ids: set) -> dict:
+    today = business_today()
+    if not department_ids:
+        return {}
+    rows = db.execute(select(FraudTypeOwnership, FraudType).join(
+        FraudType, FraudType.id == FraudTypeOwnership.fraud_type_id
+    ).where(FraudTypeOwnership.effective_from <= today,
+            or_(FraudTypeOwnership.effective_to.is_(None), FraudTypeOwnership.effective_to >= today),
+            FraudType.is_active.is_(True)).order_by(FraudType.name,
+                FraudTypeOwnership.effective_from.desc(), FraudTypeOwnership.created_at.desc())).all()
+    ownership_ids = [mapping.id for mapping, _ in rows]
+    supporting_by_owner: dict[object, set] = {}
+    if ownership_ids:
+        supports = db.execute(select(FraudTypeSupportingDepartment.ownership_id,
+            FraudTypeSupportingDepartment.department_id).where(
+                FraudTypeSupportingDepartment.ownership_id.in_(ownership_ids))).all()
+        for owner_id, department_id in supports:
+            supporting_by_owner.setdefault(owner_id, set()).add(department_id)
+    by_type: dict[object, list[tuple[FraudTypeOwnership, FraudType, set]]] = {}
+    for mapping, fraud_type in rows:
+        by_type.setdefault(fraud_type.id, []).append(
+            (mapping, fraud_type, supporting_by_owner.get(mapping.id, set())))
+    result: dict[object, dict[str, dict[object, dict]]] = {}
+    for type_id, mappings in by_type.items():
+        signatures = {(mapping.primary_department_id, tuple(sorted(supports, key=str)))
+                      for mapping, _, supports in mappings}
+        state = "needs_review" if len(signatures) > 1 else "configured"
+        fraud_type = mappings[0][1]
+        for mapping, _, supports in mappings:
+            if mapping.primary_department_id in department_ids:
+                result.setdefault(mapping.primary_department_id, {"primary": {}, "supporting": {}})["primary"][type_id] = {
+                    "id": type_id, "name": fraud_type.name, "mapping_status": state}
+            for department_id in supports.intersection(department_ids):
+                result.setdefault(department_id, {"primary": {}, "supporting": {}})["supporting"][type_id] = {
+                    "id": type_id, "name": fraud_type.name, "mapping_status": state}
+    return result
+
+
+def department_record(db: Session, department: Department, ownership_summary: dict | None = None) -> dict:
     today = business_today()
     count = db.scalar(select(func.count(DepartmentMembership.id)).where(
         DepartmentMembership.department_id == department.id,
@@ -67,13 +105,17 @@ def department_record(db: Session, department: Department) -> dict:
         DepartmentMembership.effective_from <= today,
         or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today),
     )) or 0
+    ownership_summary = ownership_summary or {"primary": {}, "supporting": {}}
     return {"id": department.id, "code": department.code, "name": department.name,
             "description": department.description, "source": department.source,
             "is_active": department.is_active, "effective_from": department.effective_from,
-            "effective_to": department.effective_to, "active_member_count": count}
+            "effective_to": department.effective_to, "active_member_count": count,
+            "primary_fraud_types": list(ownership_summary["primary"].values()),
+            "supporting_fraud_types": list(ownership_summary["supporting"].values())}
 
 
-def list_departments(db: Session, *, search: str | None, include_inactive: bool) -> list[dict]:
+def list_departments(db: Session, *, search: str | None, include_inactive: bool,
+                     include_ownership: bool = True) -> list[dict]:
     stmt = select(Department).order_by(Department.name)
     if not include_inactive:
         today = business_today()
@@ -82,14 +124,16 @@ def list_departments(db: Session, *, search: str | None, include_inactive: bool)
     if search and search.strip():
         term = f"%{search.strip()}%"
         stmt = stmt.where(Department.name.ilike(term) | Department.code.ilike(term))
-    return [department_record(db, row) for row in db.scalars(stmt)]
+    rows = list(db.scalars(stmt))
+    summaries = _ownership_summaries_by_department(db, {row.id for row in rows}) if include_ownership else {}
+    return [department_record(db, row, summaries.get(row.id)) for row in rows]
 
 
 def get_department(db: Session, department_id) -> dict:
     item = db.get(Department, department_id)
     if item is None:
         raise HTTPException(404, "Department not found")
-    return department_record(db, item)
+    return department_record(db, item, _ownership_summaries_by_department(db, {item.id}).get(item.id))
 
 
 def create_department(db: Session, data, actor_id) -> dict:

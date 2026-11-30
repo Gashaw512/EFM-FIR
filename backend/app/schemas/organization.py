@@ -153,6 +153,12 @@ class OwnershipChange(BaseModel):
         return self
 
 
+class DepartmentFraudTypeSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    mapping_status: Literal["configured", "needs_review"] = "configured"
+
+
 class DepartmentOut(BaseModel):
     id: uuid.UUID
     code: str
@@ -163,6 +169,8 @@ class DepartmentOut(BaseModel):
     effective_from: date
     effective_to: date | None
     active_member_count: int = 0
+    primary_fraud_types: list[DepartmentFraudTypeSummary] = Field(default_factory=list)
+    supporting_fraud_types: list[DepartmentFraudTypeSummary] = Field(default_factory=list)
 
 
 class MembershipOut(BaseModel):

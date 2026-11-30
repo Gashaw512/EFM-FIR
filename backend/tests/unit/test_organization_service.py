@@ -175,6 +175,64 @@ def test_membership_candidate_api_returns_minimal_user_data_with_membership_perm
     assert response.json() == [{"id": str(candidate.id), "username": "synthetic.user", "full_name": "Synthetic User"}]
 
 
+def test_user_department_selector_contract_includes_active_flag(monkeypatch):
+    from app.api.users import router as user_router
+    from app.core.permissions import USER_MANAGE
+    from app.services import organization as service
+
+    department_id = uuid4()
+    monkeypatch.setattr(service, "list_departments", lambda *args, **kwargs: [{
+        "id": department_id, "code": "SYN-OPS", "name": "Synthetic Operations",
+        "is_active": True,
+    }])
+    app = FastAPI()
+    app.include_router(user_router, prefix="/api")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=uuid4()), permissions={USER_MANAGE}, jti="synthetic-test",
+        token_expires_at=datetime.now(UTC),
+    )
+    app.dependency_overrides[get_db] = lambda: object()
+    response = TestClient(app).get("/api/users/departments")
+    assert response.status_code == 200
+    assert response.json() == [{
+        "id": str(department_id), "code": "SYN-OPS", "name": "Synthetic Operations",
+        "is_active": True,
+    }]
+
+
+def test_department_ownership_summaries_use_primary_supporting_and_conflict_status(monkeypatch):
+    from app.services import organization as service
+
+    primary_id, supporting_id, conflict_id = uuid4(), uuid4(), uuid4()
+    type_one, type_two = uuid4(), uuid4()
+    owner_one, owner_two, owner_three = uuid4(), uuid4(), uuid4()
+    mapping_rows = [
+        (SimpleNamespace(id=owner_one, primary_department_id=primary_id, fraud_type_id=type_one), SimpleNamespace(id=type_one, name="Synthetic Type One")),
+        (SimpleNamespace(id=owner_two, primary_department_id=primary_id, fraud_type_id=type_two), SimpleNamespace(id=type_two, name="Synthetic Type Two")),
+        (SimpleNamespace(id=owner_three, primary_department_id=conflict_id, fraud_type_id=type_two), SimpleNamespace(id=type_two, name="Synthetic Type Two")),
+    ]
+    supporting_rows = [(owner_one, supporting_id), (owner_three, supporting_id)]
+
+    class FakeDb:
+        calls = 0
+
+        def execute(self, _statement):
+            self.calls += 1
+            class Result:
+                def all(self):
+                    return mapping_rows if self_result.calls == 1 else supporting_rows
+
+            self_result = self
+            return Result()
+
+    monkeypatch.setattr(service, "business_today", lambda: date(2026, 11, 30))
+    result = service._ownership_summaries_by_department(FakeDb(), {primary_id, supporting_id, conflict_id})
+    assert result[primary_id]["primary"][type_one]["mapping_status"] == "configured"
+    assert result[supporting_id]["supporting"][type_one]["name"] == "Synthetic Type One"
+    assert result[primary_id]["primary"][type_two]["mapping_status"] == "needs_review"
+    assert result[conflict_id]["primary"][type_two]["mapping_status"] == "needs_review"
+
+
 @pytest.mark.parametrize("method,path,body", [
     ("get", "/api/organization/departments", None),
     ("get", f"/api/organization/departments/{uuid4()}", None),

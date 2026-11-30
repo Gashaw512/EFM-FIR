@@ -79,3 +79,7 @@ This roadmap keeps the current FastAPI/PostgreSQL and React/TypeScript architect
 ## Increment 15 source status
 
 The latest source and verification status is recorded in [Increment 15 implementation status](INCREMENT_15_IMPLEMENTATION_STATUS.md). It supersedes older source statements that request creation requires an ownership mapping. Fraud Type ownership is routing guidance; when no effective mapping exists, the requester selects an active department. Routing outside a configured or conflicting mapping remains separately controlled. This does not approve new permission policy or automatic escalation.
+
+## Increment 16 verification note
+
+The Department User selector contract now returns the active flag required by the client. Department administration exposes current primary/supporting Fraud Types and links to the same ownership editor/history used in the Fraud Incident Types section. The database model and migrations are unchanged. Source, unit tests, Python compilation, and frontend production build were verified; no PostgreSQL, browser, UAT, or deployment verification occurred. Full-chain offline SQL rendering remains limited by schema inspection in legacy revisions 0002 and earlier.

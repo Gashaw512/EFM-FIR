@@ -279,3 +279,11 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Add request-scoped summary and CSV reporting using existing permissions and department scope.
 - [x] Add request-queue filtering by a user-selected due-through date without setting an SLA threshold.
 - [ ] Complete PostgreSQL, authenticated browser, named-role, scanner, and UAT acceptance; these require an approved isolated database and accounts. See `INCREMENT_15_IMPLEMENTATION_STATUS.md`.
+
+## Increment 16
+
+- [x] Include active status in the Department User selector API contract and show loading, retryable error, and no-active-department states.
+- [x] Show primary/supporting Fraud Incident Types from the authoritative effective-dated ownership records in Department administration.
+- [x] Reuse the same Fraud Type ownership editor and history from the Department details and Fraud Incident Types views.
+- [x] Preserve request-assignment plus active-membership authorization; ownership does not create incident access.
+- [ ] Verify PostgreSQL integration, authenticated UI, named roles, evidence scanner, and controlled UAT. Not performed in Increment 16.

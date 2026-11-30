@@ -282,3 +282,12 @@ Before management or business UAT, use named UAT accounts with least-privilege r
 | COORD-15-02 | Route outside a configured or conflicting ownership map | Existing assignment permission and reason required; otherwise API denies | Automated service test passed; named-role UAT not run |
 | COORD-15-03 | Review dashboard/CSV request metrics as EFM and Department User | Scope follows current permissions/membership; request counts differ from distinct incident counts; due-date overdue semantics are explicit | API permission tests and SQL compilation passed; no DB/browser reconciliation |
 | COORD-15-04 | Filter outstanding request queue by a chosen due-through date | Only non-closed/non-withdrawn requests due on or before the selected date are returned, within the user's existing scope | API parameter parsing test passed; database execution/browser UAT not run |
+
+### Increment 16 department configuration and access journeys
+
+| ID | Scenario | Expected result | Current evidence | Status |
+| --- | --- | --- | --- | --- |
+| I16-DEPT-01 | Create a department without selecting Fraud Types; open its details, search a type, configure primary/supporting ownership, then inspect Fraud Incident Types | Department creation succeeds independently; both screens show the same current mapping and history; invalid duplicate/inactive mappings are rejected by the existing API | Ownership model/API reused; source and service summary test reviewed; browser and PostgreSQL not run | NOT RUN |
+| I16-DEPT-02 | Configure ownership from Fraud Incident Types, then open Department administration | The department summary reflects the same primary/supporting mapping and flags conflicting effective legacy records for review | Same ownership service; response serialization and UI build passed | NOT RUN |
+| I16-USER-01 | Open Department User creation with active, no-active, loading, and failing department list responses | Active departments load from the API; search works; no membership is allowed; empty/error states explain the next step and retry | API active-flag response test passed; browser interaction not run | NOT RUN |
+| I16-ACCESS-01 | Access request lists/details as Department Users with no membership, ended membership, another department membership, and membership in the assigned department | Only the last authorized current membership sees the assigned request; Fraud Type ownership alone never grants access to incidents or requests | Existing direct API scope tests passed as part of 203 unit tests; named-role/browser verification not run | NOT RUN |

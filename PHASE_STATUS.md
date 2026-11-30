@@ -487,3 +487,11 @@ No permission grants were expanded and no schema changes were made.
 - Focused database-independent coordination/incident suite: **44 passed, 0 failed**. Full safe `tests/unit`: **201 passed, 0 failed** after rerun outside the sandbox to permit isolated private evidence fixtures. No database connection or migration application occurred. Browser, PostgreSQL integration, named-role UAT, scanner host configuration, concurrency races, and database-enforced audit immutability remain unverified.
 - Frontend TypeScript/Vite build passed after the sandbox blocked esbuild child-process creation (`spawn EPERM`); approved local build completed.
 - See `INCREMENT_15_IMPLEMENTATION_STATUS.md` for scope, open approvals, and verification boundaries. Existing approval decisions remain unresolved; no business approval is implied.
+
+## Increment 16 — Department ownership visibility and onboarding contract
+
+- The Department User selector regression was caused by the /users/departments response model dropping is_active while AdminUsers filtered on that field. The response schema now includes the active flag; the selector exposes loading, retryable error, and empty states and remains optional.
+- Department lists now include current primary and supporting Fraud Incident Types from the existing effective-dated FraudTypeOwnership records. The department details panel opens the same ownership editor and history used by Fraud Incident Types; no parallel mapping is stored. Conflicting legacy mappings remain marked Needs review.
+- Department User access remains restricted to requests assigned to an active member department. Fraud Type ownership does not grant incident or request access. Existing coordination scope tests still cover the direct API boundary.
+- Verification: focused organization/coordination tests 51 passed; full database-independent tests/unit 203 passed outside the sandbox. Python compilation passed. TypeScript and Vite production build passed. Alembic has one source head at 0014. Offline SQL rendered for 0007-to-head; rendering the full chain is blocked by historical introspection calls in 0002 and earlier revisions. No migration was added or applied.
+- No PostgreSQL integration, browser workflow, named-role UAT, scanner host, or security approval was performed. No database was connected to. UAT is not accepted or approved.
