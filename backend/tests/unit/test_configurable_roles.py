@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -116,3 +118,28 @@ def test_protected_admin_permission_is_retained_only_on_system_administrator_tem
     assert permissions_for_user(FakeRbacDb(["EFM"], system_rows), user_id) == {USER_MANAGE}
     custom_rows = [("EFM", "Synthetic Custom Role", False, USER_MANAGE)]
     assert permissions_for_user(FakeRbacDb(["EFM"], custom_rows), user_id) == set()
+
+
+def test_auth_me_passes_session_to_user_projection(monkeypatch):
+    from app.api import auth as auth_api
+    from app.api.deps import AuthContext
+
+    user_id = uuid4()
+    user = SimpleNamespace(id=user_id)
+    projected = SimpleNamespace(id=user_id, username="synthetic.user", full_name="Synthetic User",
+        email=None, roles=["EFM Officer"], user_category="EFM")
+    session = object()
+    called = {}
+    monkeypatch.setattr("app.services.users._load", lambda db, candidate_id: user if candidate_id == user_id else None)
+    def project(loaded, db):
+        called["args"] = (loaded, db)
+        return projected
+    monkeypatch.setattr("app.services.users.to_out", project)
+    ctx = AuthContext(user=user, permissions={INCIDENT_VIEW}, jti="synthetic-jti",
+        token_expires_at=datetime.now(UTC), user_category="EFM")
+
+    result = auth_api.me(ctx, session)
+
+    assert called["args"] == (user, session)
+    assert result.user_category == "EFM"
+    assert result.permissions == [INCIDENT_VIEW]

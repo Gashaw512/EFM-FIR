@@ -31,7 +31,7 @@ def logout(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(g
 def me(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> CurrentUser:
     from app.services.users import to_out, _load
 
-    out = to_out(_load(db, ctx.user.id))
+    out = to_out(_load(db, ctx.user.id), db)
     return CurrentUser(
         id=out.id, username=out.username, full_name=out.full_name, email=out.email,
         roles=out.roles, user_category=out.user_category, permissions=sorted(ctx.permissions),
