@@ -15,6 +15,13 @@ from app.models.parties import (
 from app.models.reference import Branch, FraudSubtype, FraudType, IncidentSource, IncidentStatus, SystemSetting
 from app.models.system_health import SystemHealthRun
 from app.models.evidence import EvidenceObject, IncidentEvidence
+from app.models.organization import (
+    Department, DepartmentMembership, DepartmentMembershipHistory, FraudScenario,
+    FraudScenarioOwnership, FraudScenarioSupportingDepartment,
+)
+from app.models.coordination import (
+    CoordinationAssignment, CoordinationEvent, CoordinationRequest, CoordinationResponse, CoordinationReview,
+)
 
 __all__ = [
     "AppUser", "Permission", "RevokedToken", "Role", "RolePermission", "UserRole",
@@ -24,4 +31,7 @@ __all__ = [
     "IncidentEntity", "IncidentIndicator", "IncidentVictim", "Victim", "VictimIndicator",
     "Branch", "FraudSubtype", "FraudType", "IncidentSource", "IncidentStatus", "SystemSetting", "SystemHealthRun",
     "EvidenceObject", "IncidentEvidence",
+    "Department", "DepartmentMembership", "DepartmentMembershipHistory", "FraudScenario",
+    "FraudScenarioOwnership", "FraudScenarioSupportingDepartment",
+    "CoordinationRequest", "CoordinationAssignment", "CoordinationResponse", "CoordinationEvent", "CoordinationReview",
 ]

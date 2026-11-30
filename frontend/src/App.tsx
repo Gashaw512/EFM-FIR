@@ -22,6 +22,8 @@ const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
 const HistoricalIntelligence = lazy(() => import("./pages/HistoricalIntelligence"));
 const SystemStatus = lazy(() => import("./pages/SystemStatus"));
 const EfmIntelligence = lazy(() => import("./pages/EfmIntelligence"));
+const OrganizationAdmin = lazy(() => import("./pages/OrganizationAdmin"));
+const CoordinationWorkspace = lazy(() => import("./pages/CoordinationWorkspace"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
 function Home() {
@@ -74,6 +76,12 @@ export default function App() {
           </Route>
           <Route element={<ProtectedRoute permission="reference.manage" />}>
             <Route path="references" element={<ReferenceData />} />
+          </Route>
+          <Route element={<ProtectedRoute anyPermissions={["department.manage", "department.membership.manage", "fraud_scenario.manage", "fraud_scenario.ownership.manage"]} />}>
+            <Route path="organization" element={<OrganizationAdmin />} />
+          </Route>
+          <Route element={<ProtectedRoute permission="coordination.request.view" />}>
+            <Route path="coordination" element={<CoordinationWorkspace />} />
           </Route>
           <Route element={<ProtectedRoute permission="audit.view" />}>
             <Route path="audit" element={<AuditTrail />} />

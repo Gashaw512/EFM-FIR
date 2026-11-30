@@ -15,6 +15,7 @@ class IncidentCreate(BaseModel):
     channel: str | None = Field(default=None, max_length=100)
     fraud_category_id: uuid.UUID
     fraud_type_id: uuid.UUID | None = None
+    fraud_scenario_id: uuid.UUID | None = None
     branch_id: uuid.UUID | None = None
     external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity
@@ -44,6 +45,7 @@ class IncidentUpdate(BaseModel):
     channel: str | None = Field(default=None, max_length=100)
     fraud_category_id: uuid.UUID | None = None
     fraud_type_id: uuid.UUID | None = None
+    fraud_scenario_id: uuid.UUID | None = None
     branch_id: uuid.UUID | None = None
     external_reference: str | None = Field(default=None, max_length=100)
     severity: Severity | None = None
@@ -166,6 +168,11 @@ class IncidentDetail(IncidentListItem):
     historical_excel_registrar: str | None = None
     fraud_category_id: uuid.UUID | None
     fraud_type_id: uuid.UUID | None
+    fraud_scenario_id: uuid.UUID | None = None
+    fraud_scenario_code: str | None = None
+    fraud_scenario_name: str | None = None
+    primary_department_name: str | None = None
+    supporting_department_names: list[str] = Field(default_factory=list)
     branch_id: uuid.UUID | None
     incident_date: date | None
     date_reported: date | None

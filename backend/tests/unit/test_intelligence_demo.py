@@ -41,6 +41,22 @@ def ai_runtime_state_path():
         path.unlink(missing_ok=True)
 
 
+@pytest.fixture(autouse=True)
+def isolated_synthetic_demo_profile(monkeypatch):
+    """Enable demo APIs only inside this synthetic-only test application context.
+
+    The deployment default remains fail-closed. These tests use dependency-overridden
+    FastAPI apps and in-memory audit doubles; they never connect to this database URL.
+    """
+    settings = Settings(
+        app_env="development",
+        efm_demo_mode=True,
+        database_url="postgresql+psycopg://synthetic:synthetic@127.0.0.1/efm_fir_demo",
+    )
+    monkeypatch.setattr(intelligence_demo_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(local_ai, "get_settings", lambda: settings)
+
+
 class AuditOnlyDatabase:
     """Capture audit additions without connecting to or mutating any database."""
     def __init__(self):

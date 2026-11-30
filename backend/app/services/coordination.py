@@ -1,0 +1,359 @@
+from datetime import UTC, date, datetime
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.permissions import COORDINATION_VIEW_ALL
+from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_RESPOND, COORDINATION_REVIEW
+from app.models import (
+    AppUser, CoordinationAssignment, CoordinationEvent, CoordinationRequest,
+    CoordinationResponse, CoordinationReview, Department, DepartmentMembership, Incident,
+)
+from app.services.audit import record_audit
+from app.services.organization import business_today, _window_active
+
+
+def _commit(db: Session, conflict: str = "The coordination change conflicts with existing data.") -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, conflict) from exc
+
+
+def _current_assignment(db: Session, request_id, *, lock: bool = False):
+    stmt = select(CoordinationAssignment).where(
+        CoordinationAssignment.request_id == request_id,
+        CoordinationAssignment.effective_to.is_(None),
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt)
+
+
+def _scope_clause(user_id, today: date):
+    assigned_directly = select(CoordinationAssignment.request_id).join(
+        DepartmentMembership, DepartmentMembership.department_id == CoordinationAssignment.department_id
+    ).where(
+        CoordinationAssignment.assigned_user_id == user_id,
+        CoordinationAssignment.effective_to.is_(None),
+        DepartmentMembership.user_id == user_id,
+        DepartmentMembership.is_active.is_(True),
+        DepartmentMembership.effective_from <= today,
+        or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today),
+    )
+    member_department = select(CoordinationAssignment.request_id).join(
+        DepartmentMembership, DepartmentMembership.department_id == CoordinationAssignment.department_id
+    ).where(
+        DepartmentMembership.user_id == user_id,
+        DepartmentMembership.is_active.is_(True),
+        DepartmentMembership.effective_from <= today,
+        or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today),
+        CoordinationAssignment.effective_to.is_(None),
+    )
+    return or_(
+        CoordinationRequest.requested_by_id == user_id,
+        CoordinationRequest.id.in_(assigned_directly),
+        CoordinationRequest.id.in_(member_department),
+    )
+
+
+def _visible_request(db: Session, request_id, user_id, permissions: set[str], *, lock: bool = False):
+    stmt = select(CoordinationRequest).where(CoordinationRequest.id == request_id)
+    if COORDINATION_VIEW_ALL not in permissions:
+        stmt = stmt.where(_scope_clause(user_id, business_today()))
+    if lock:
+        stmt = stmt.with_for_update()
+    item = db.scalar(stmt)
+    if item is None:
+        raise HTTPException(404, "Coordination request not found")
+    return item
+
+
+def _event(db: Session, item: CoordinationRequest, actor_id, event: str, reason: str | None,
+           previous_status: str | None, metadata: dict | None = None) -> None:
+    db.add(CoordinationEvent(request_id=item.id, actor_id=actor_id, event=event,
+        previous_status=previous_status, new_status=item.status, reason=reason, event_metadata=metadata))
+    record_audit(db, user_id=actor_id, action=f"COORDINATION_{event}", record_type="coordination_request",
+        record_ref=item.request_ref, previous_value={"status": previous_status} if previous_status else None,
+        new_value={"status": item.status}, details=reason)
+
+
+def _is_current_member(db: Session, department_id, user_id, when: date) -> bool:
+    membership = db.scalar(select(DepartmentMembership.id).where(
+        DepartmentMembership.department_id == department_id,
+        DepartmentMembership.user_id == user_id,
+        DepartmentMembership.is_active.is_(True),
+        DepartmentMembership.effective_from <= when,
+        or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= when),
+    ).limit(1))
+    return membership is not None
+
+
+def _validate_department_user(db: Session, department_id, user_id, when: date) -> Department:
+    department = db.get(Department, department_id)
+    if department is None or not _window_active(department, when):
+        raise HTTPException(422, "Select an active department effective on the assignment date.")
+    if user_id:
+        user = db.get(AppUser, user_id)
+        if user is None or not user.is_active or not _is_current_member(db, department_id, user_id, when):
+            raise HTTPException(422, "The assigned user must be an active member of the selected department.")
+    return department
+
+
+def selectable_departments(db: Session) -> list[dict]:
+    from app.models import Department
+    today = business_today()
+    rows = db.scalars(select(Department).where(
+        Department.is_active.is_(True), Department.effective_from <= today,
+        or_(Department.effective_to.is_(None), Department.effective_to >= today),
+    ).order_by(Department.name))
+    return [{"id": item.id, "code": item.code, "name": item.name} for item in rows]
+
+
+def department_members(db: Session, department_id) -> list[dict]:
+    today = business_today()
+    department = db.get(Department, department_id)
+    if department is None or not _window_active(department, today):
+        raise HTTPException(404, "Active department not found")
+    rows = db.execute(select(AppUser.id, AppUser.username, AppUser.full_name)
+        .join(DepartmentMembership, DepartmentMembership.user_id == AppUser.id)
+        .where(DepartmentMembership.department_id == department_id,
+            DepartmentMembership.is_active.is_(True), DepartmentMembership.effective_from <= today,
+            or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today),
+            AppUser.is_active.is_(True)).order_by(AppUser.full_name).limit(100)).all()
+    return [{"id": row.id, "username": row.username, "full_name": row.full_name} for row in rows]
+
+
+def create_request(db: Session, data, actor_id, permissions: set[str]) -> dict:
+    if "incident.view" not in permissions:
+        raise HTTPException(403, "Incident viewing permission is required to create a linked request.")
+    incident = db.get(Incident, data.incident_id)
+    if incident is None:
+        raise HTTPException(404, "Incident not found")
+    today = business_today()
+    department = _validate_department_user(db, data.department_id, data.assigned_user_id, today)
+    item = CoordinationRequest(
+        request_ref=f"DCR-{uuid.uuid4().hex[:12].upper()}", incident_id=incident.id,
+        subject=data.subject, description=data.description, priority=data.priority,
+        status="Submitted", due_date=data.due_date, requested_by_id=actor_id,
+    )
+    db.add(item)
+    db.flush()
+    assignment = CoordinationAssignment(request_id=item.id, department_id=department.id,
+        assigned_user_id=data.assigned_user_id, assigned_by_id=actor_id, effective_from=datetime.now(UTC),
+        due_date=data.due_date, reason="Initial departmental request assignment")
+    db.add(assignment)
+    _event(db, item, actor_id, "CREATED", "Request submitted to the selected department.", None,
+           {"department_code": department.code, "assigned": bool(data.assigned_user_id)})
+    _commit(db, "Could not create the coordination request.")
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def list_requests(db: Session, actor_id, permissions: set[str], *, status: str | None,
+                  overdue_only: bool, page: int, page_size: int) -> dict:
+    stmt = select(CoordinationRequest).order_by(CoordinationRequest.created_at.desc())
+    if COORDINATION_VIEW_ALL not in permissions:
+        stmt = stmt.where(_scope_clause(actor_id, business_today()))
+    if status:
+        stmt = stmt.where(CoordinationRequest.status == status)
+    if overdue_only:
+        stmt = stmt.where(CoordinationRequest.due_date < business_today(), CoordinationRequest.status != "Closed")
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    summaries = []
+    for row in rows:
+        incident = db.get(Incident, row.incident_id)
+        requester = db.get(AppUser, row.requested_by_id)
+        assignment = _current_assignment(db, row.id)
+        department = db.get(Department, assignment.department_id) if assignment else None
+        assigned = db.get(AppUser, assignment.assigned_user_id) if assignment and assignment.assigned_user_id else None
+        summaries.append({"id": row.id, "request_ref": row.request_ref, "incident_id": row.incident_id,
+            "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": row.subject,
+            "priority": row.priority, "status": row.status, "due_date": row.due_date,
+            "overdue": bool(row.due_date and row.due_date < business_today() and row.status != "Closed"),
+            "receiving_department": department.name if department else None,
+            "assigned_to": assigned.full_name if assigned else None,
+            "requested_by": requester.full_name if requester else "Unavailable", "created_at": row.created_at})
+    return {"items": summaries, "total": total,
+            "page": page, "page_size": page_size}
+
+
+def request_detail(db: Session, request_id, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions)
+    incident = db.get(Incident, item.incident_id)
+    requester = db.get(AppUser, item.requested_by_id)
+    assignments = db.scalars(select(CoordinationAssignment).where(
+        CoordinationAssignment.request_id == item.id
+    ).order_by(CoordinationAssignment.effective_from.desc())).all()
+    assignment_rows = []
+    for assignment in assignments:
+        department = db.get(Department, assignment.department_id)
+        assigned = db.get(AppUser, assignment.assigned_user_id) if assignment.assigned_user_id else None
+        assigner = db.get(AppUser, assignment.assigned_by_id)
+        assignment_rows.append({"id": assignment.id, "department_id": assignment.department_id,
+            "department_name": department.name if department else "Unavailable",
+            "assigned_user_name": assigned.full_name if assigned else None,
+            "assigned_by": assigner.full_name if assigner else "Unavailable",
+            "effective_from": assignment.effective_from, "effective_to": assignment.effective_to,
+            "due_date": assignment.due_date, "reason": assignment.reason})
+    responses = db.scalars(select(CoordinationResponse).where(
+        CoordinationResponse.request_id == item.id
+    ).order_by(CoordinationResponse.sequence)).all()
+    response_rows = []
+    for response in responses:
+        author = db.get(AppUser, response.author_id)
+        response_rows.append({"id": response.id, "sequence": response.sequence,
+            "response": response.response_text, "author": author.full_name if author else "Unavailable",
+            "submitted_at": response.submitted_at})
+    events = db.scalars(select(CoordinationEvent).where(
+        CoordinationEvent.request_id == item.id
+    ).order_by(CoordinationEvent.occurred_at)).all()
+    event_rows = [{"id": event.id, "event": event.event, "previous_status": event.previous_status,
+        "new_status": event.new_status, "reason": event.reason,
+        "actor": (db.get(AppUser, event.actor_id).full_name if db.get(AppUser, event.actor_id) else "Unavailable"),
+        "occurred_at": event.occurred_at} for event in events]
+    current = _current_assignment(db, item.id)
+    latest_response = responses[-1] if responses else None
+    assigned_to_self = bool(current and current.assigned_user_id == actor_id)
+    is_department_member = bool(current and _is_current_member(db, current.department_id, actor_id, business_today()))
+    can_respond = COORDINATION_RESPOND in permissions and is_department_member and (assigned_to_self or (current and current.assigned_user_id is None))
+    independent_reviewer = bool(latest_response and item.requested_by_id != actor_id and latest_response.author_id != actor_id and not assigned_to_self)
+    return {"id": item.id, "request_ref": item.request_ref, "incident_id": item.incident_id,
+        "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": item.subject,
+        "description": item.description, "priority": item.priority, "status": item.status,
+        "due_date": item.due_date, "overdue": bool(item.due_date and item.due_date < business_today() and item.status != "Closed"),
+        "requested_by": requester.full_name if requester else "Unavailable", "created_at": item.created_at,
+        "updated_at": item.updated_at, "assignments": assignment_rows, "responses": response_rows, "events": event_rows,
+        "can_respond": can_respond and item.status in {"Submitted", "Assigned", "In Progress", "Clarification Requested", "Reopened"},
+        "can_review": COORDINATION_REVIEW in permissions and item.status == "Response Submitted" and independent_reviewer,
+        "can_reassign": COORDINATION_ASSIGN in permissions and item.status != "Closed",
+        "can_close": COORDINATION_CLOSE in permissions and item.status == "Reviewed" and independent_reviewer,
+        "can_reopen": COORDINATION_CLOSE in permissions and item.status == "Closed"}
+
+
+def _assignee_or_member(db: Session, assignment: CoordinationAssignment, actor_id, when: date) -> bool:
+    is_member = _is_current_member(db, assignment.department_id, actor_id, when)
+    return is_member and (assignment.assigned_user_id is None or assignment.assigned_user_id == actor_id)
+
+
+def reassign(db: Session, request_id, data, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    if item.status == "Closed":
+        raise HTTPException(409, "A closed request must be reopened before reassignment.")
+    today = business_today()
+    department = _validate_department_user(db, data.department_id, data.assigned_user_id, today)
+    old = _current_assignment(db, item.id, lock=True)
+    if old:
+        old.effective_to = datetime.now(UTC)
+    previous_status = item.status
+    item.status = "Assigned"
+    item.due_date = data.due_date
+    db.add(CoordinationAssignment(request_id=item.id, department_id=department.id,
+        assigned_user_id=data.assigned_user_id, assigned_by_id=actor_id,
+        effective_from=datetime.now(UTC), due_date=data.due_date, reason=data.reason))
+    _event(db, item, actor_id, "REASSIGNED", data.reason, previous_status,
+        {"department_code": department.code, "assigned": bool(data.assigned_user_id)})
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def start_work(db: Session, request_id, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    assignment = _current_assignment(db, item.id, lock=True)
+    if item.status not in {"Submitted", "Assigned", "Reopened"} or not assignment or not _assignee_or_member(db, assignment, actor_id, business_today()):
+        raise HTTPException(403, "Only the assigned employee or a current member of the assigned department can start work.")
+    previous = item.status
+    item.status = "In Progress"
+    _event(db, item, actor_id, "WORK_STARTED", None, previous)
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def submit_response(db: Session, request_id, response_text: str, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    assignment = _current_assignment(db, item.id, lock=True)
+    if item.status not in {"In Progress", "Clarification Requested", "Reopened"} or not assignment or not _assignee_or_member(db, assignment, actor_id, business_today()):
+        raise HTTPException(403, "Only the assigned employee or a current member of the assigned department can respond to this request.")
+    sequence = db.scalar(select(func.max(CoordinationResponse.sequence)).where(CoordinationResponse.request_id == item.id)) or 0
+    db.add(CoordinationResponse(request_id=item.id, assignment_id=assignment.id, author_id=actor_id,
+        sequence=sequence + 1, response_text=response_text))
+    previous = item.status
+    item.status = "Response Submitted"
+    _event(db, item, actor_id, "RESPONSE_SUBMITTED", None, previous, {"sequence": sequence + 1})
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def review_response(db: Session, request_id, decision: str, reason: str, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    if item.status != "Response Submitted":
+        raise HTTPException(409, "A submitted response is required before review.")
+    response = db.scalar(select(CoordinationResponse).where(
+        CoordinationResponse.request_id == item.id
+    ).order_by(CoordinationResponse.sequence.desc()).limit(1))
+    assignment = _current_assignment(db, item.id)
+    if response is None or actor_id in {item.requested_by_id, response.author_id,
+                                       assignment.assigned_user_id if assignment else None}:
+        raise HTTPException(403, "A requester, assignee, or response author cannot review their own request.")
+    previous = item.status
+    item.status = "Reviewed" if decision == "Accepted" else "Clarification Requested"
+    db.add(CoordinationReview(request_id=item.id, response_id=response.id,
+        reviewer_id=actor_id, decision=decision, reason=reason))
+    _event(db, item, actor_id, decision.upper().replace(" ", "_"), reason, previous,
+           {"response_sequence": response.sequence})
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def close_request(db: Session, request_id, reason: str, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    if item.status != "Reviewed":
+        raise HTTPException(409, "Only a reviewed request can be closed.")
+    latest_response = db.scalar(select(CoordinationResponse).where(
+        CoordinationResponse.request_id == item.id
+    ).order_by(CoordinationResponse.sequence.desc()).limit(1))
+    assignment = _current_assignment(db, item.id)
+    if item.requested_by_id == actor_id or (latest_response and latest_response.author_id == actor_id) or (assignment and assignment.assigned_user_id == actor_id):
+        raise HTTPException(403, "The requester, response author, or assignee cannot close this request.")
+    previous = item.status
+    item.status = "Closed"
+    item.closed_by_id = actor_id
+    item.closed_at = datetime.now(UTC)
+    item.closure_reason = reason
+    _event(db, item, actor_id, "CLOSED", reason, previous)
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def reopen_request(db: Session, request_id, reason: str, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+    if item.status != "Closed":
+        raise HTTPException(409, "Only a closed request can be reopened.")
+    previous = item.status
+    item.status = "Reopened"
+    item.closed_by_id = None
+    item.closed_at = None
+    item.closure_reason = None
+    _event(db, item, actor_id, "REOPENED", reason, previous)
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions)
+
+
+def escalation_draft(db: Session, request_id, actor_id, permissions: set[str]) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions)
+    assignment = _current_assignment(db, item.id)
+    department = db.get(Department, assignment.department_id) if assignment else None
+    incident = db.get(Incident, item.incident_id)
+    draft = (f"Subject: Follow-up required for {item.request_ref}\n\n"
+        f"Please provide an update on the departmental request linked to incident {incident.incident_ref if incident else 'Unavailable'}.\n"
+        f"Request: {item.subject}\nDue date: {item.due_date.isoformat() if item.due_date else 'Not set'}\n"
+        f"Receiving department: {department.name if department else 'Not assigned'}\n\n"
+        "Please review the request and provide a response through EFM-FIR. This is a draft for authorized human review; no message has been sent.")
+    _event(db, item, actor_id, "ESCALATION_DRAFT_PREPARED", "Draft prepared; not sent.", item.status,
+        {"sent": False})
+    db.commit()
+    return {"request_ref": item.request_ref, "draft": draft, "sent": False}

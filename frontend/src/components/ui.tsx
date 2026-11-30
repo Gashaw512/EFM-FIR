@@ -48,10 +48,10 @@ export function EmptyState({ title, description }: { title: string; description?
   );
 }
 
-export function Card({ title, children, className = "" }: { title?: string; children: ReactNode; className?: string }) {
+export function Card({ title, children, className = "", actions }: { title?: string; children: ReactNode; className?: string; actions?: ReactNode }) {
   return (
     <section className={`rounded-lg border border-line bg-white ${className}`}>
-      {title && <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink-strong">{title}</h2>}
+      {(title || actions) && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3"><h2 className="text-sm font-semibold text-ink-strong">{title}</h2>{actions}</div>}
       <div className="p-4">{children}</div>
     </section>
   );

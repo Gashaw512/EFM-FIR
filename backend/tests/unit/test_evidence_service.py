@@ -223,6 +223,34 @@ def test_scanner_malware_result_is_rejected_and_not_available(tmp_path, monkeypa
     assert result["lifecycle_status"] == "rejected"
 
 
+@pytest.mark.parametrize("scanner_result", [
+    SimpleNamespace(returncode=2),
+    pytest.param("timeout", id="scanner-timeout"),
+])
+def test_scanner_failure_keeps_file_quarantined_and_blocks_download(tmp_path, monkeypatch, scanner_result):
+    settings = _settings(tmp_path, scanner="C:/approved/clamscan.exe")
+    monkeypatch.setattr(evidence, "_scanner", lambda _settings: "approved-scanner")
+
+    def failed_scan(*_args, **_kwargs):
+        if scanner_result == "timeout":
+            raise evidence.subprocess.TimeoutExpired("approved-scanner", evidence.SCAN_TIMEOUT_SECONDS)
+        return scanner_result
+
+    monkeypatch.setattr(evidence.subprocess, "run", failed_scan)
+    incident = _incident()
+    db = _EvidenceDb()
+    content = b"%PDF-1.7\\nsynthetic evidence"
+    result = evidence.upload_incident_evidence(db, incident, uuid4(), "failed.pdf", content, settings)
+    stored = next(item for item in db.added if isinstance(item, EvidenceObject))
+    link = next(item for item in db.added if isinstance(item, IncidentEvidence))
+    db.evidence_row = (stored, link.linked_at)
+
+    assert result["scan_status"] == "failed"
+    assert result["lifecycle_status"] == "quarantined"
+    with pytest.raises(EvidenceError, match="not available for download"):
+        evidence.authorize_download(db, incident, result["evidence_ref"], uuid4(), settings)
+
+
 def test_unconfigured_scanner_is_never_discovered_from_path(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     assert evidence._scanner(_settings(tmp_path)) is None

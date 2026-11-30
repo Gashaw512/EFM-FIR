@@ -145,12 +145,15 @@ def _detail(
         # Keep this projection authoritative so both detail scopes preserve the
         # nullable branch name returned by the joined incident query.
         item_fields["responsible_branch"] = responsible_branch
+        from app.services.organization import scenario_for_incident
+        scenario_fields = scenario_for_incident(db, incident.fraud_scenario_id, incident.incident_date)
         return IncidentDetail(
             **item_fields,
             view_scope="oversight",
             historical_excel_registrar=None,
             fraud_category_id=incident.fraud_type_id,
             fraud_type_id=incident.fraud_subtype_id,
+            **scenario_fields,
             branch_id=incident.branch_id,
             incident_date=incident.incident_date,
             date_reported=incident.date_reported,
@@ -375,12 +378,15 @@ def _detail(
     # Keep this projection authoritative so full-scope details preserve the
     # nullable branch name returned by the joined incident query.
     item_fields["responsible_branch"] = responsible_branch
+    from app.services.organization import scenario_for_incident
+    scenario_fields = scenario_for_incident(db, incident.fraud_scenario_id, incident.incident_date)
     return IncidentDetail(
         **item_fields,
         view_scope="full",
         historical_excel_registrar=incident.reporting_officer,
         fraud_category_id=incident.fraud_type_id,
         fraud_type_id=incident.fraud_subtype_id,
+        **scenario_fields,
         branch_id=incident.branch_id,
         incident_date=incident.incident_date,
         date_reported=incident.date_reported,
@@ -464,6 +470,8 @@ def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> I
             raise HTTPException(409, "This registration request ID was already used for different incident details")
         return _detail(db, existing.id)
     _validate_type_pair(db, data.fraud_category_id, data.fraud_type_id)
+    from app.services.organization import validate_incident_scenario
+    validate_incident_scenario(db, data.fraud_category_id, data.fraud_type_id, data.fraud_scenario_id)
     branch = db.get(Branch, data.branch_id) if data.branch_id else None
     if data.branch_id and (branch is None or not branch.is_active):
         raise HTTPException(422, "Responsible branch is not available")
@@ -477,6 +485,7 @@ def create_incident(db: Session, data: IncidentCreate, actor_id: uuid.UUID) -> I
         date_detected=data.date_detected,
         fraud_type_id=data.fraud_category_id,
         fraud_subtype_id=data.fraud_type_id,
+        fraud_scenario_id=data.fraud_scenario_id,
         branch_id=data.branch_id,
         status_id=initial_status.id,
         brief_description=data.brief_description.strip(),
@@ -668,6 +677,10 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
             raise HTTPException(422, "Fraud type cannot be set without a fraud category")
         if next_category is not None:
             _validate_type_pair(db, next_category, next_type)
+    if "fraud_category_id" in provided or "fraud_type_id" in provided or "fraud_scenario_id" in provided:
+        from app.services.organization import validate_incident_scenario
+        next_scenario = provided.get("fraud_scenario_id", incident.fraud_scenario_id)
+        validate_incident_scenario(db, next_category, next_type, next_scenario)
 
     financial_loss = provided.get("financial_loss", financial.actual_loss if financial else None)
     recovered = provided.get("amount_recovered", financial.recovered_amount if financial else None)
@@ -690,6 +703,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
         "channel": "fraud_channel",
         "fraud_category_id": "fraud_type_id",
         "fraud_type_id": "fraud_subtype_id",
+        "fraud_scenario_id": "fraud_scenario_id",
         "severity": "severity",
         "brief_description": "brief_description",
         "detailed_description": "detailed_description",

@@ -354,6 +354,9 @@ export default function IncidentDetails() {
             <Detail label="Channel" value={importedValue("channel", incident.channel)} />
             <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
             <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
+            <Detail label="Fraud scenario" value={incident.fraud_scenario_name ? `${incident.fraud_scenario_code} · ${incident.fraud_scenario_name}` : "Not configured"} />
+            <Detail label="Primary responsible department" value={incident.primary_department_name ?? "Not assigned"} />
+            <Detail label="Supporting departments" value={incident.supporting_department_names.length ? incident.supporting_department_names.join(", ") : "None configured"} />
             <Detail label="Severity" value={importedValue("severity", incident.severity)} />
             <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />
             <Detail label="Incident status" value={importedValue("status", incident.status)} />
