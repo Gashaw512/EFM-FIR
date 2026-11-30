@@ -34,5 +34,5 @@ def me(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_d
     out = to_out(_load(db, ctx.user.id))
     return CurrentUser(
         id=out.id, username=out.username, full_name=out.full_name, email=out.email,
-        roles=out.roles, permissions=sorted(ctx.permissions),
+        roles=out.roles, user_category=out.user_category, permissions=sorted(ctx.permissions),
     )

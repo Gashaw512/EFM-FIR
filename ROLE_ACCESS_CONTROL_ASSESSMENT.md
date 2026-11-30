@@ -1,6 +1,6 @@
 # EFM-FIR Role and Access Control Assessment
 
-**Status:** source-based assessment and recommendation; approval required before changing role grants, user assignments, or workflow authority.  
+**Status:** original assessment below remains the policy baseline; this branch now contains a technical implementation of configurable roles and scoped Department User coordination described in the implementation delta at the end. It is not evidence of bank approval or a live account migration.  
 **Scope:** current checked-out application source and repository documentation. No database was queried, no live user/role assignments were inspected, and no permission implementation was changed. This is not a certification, penetration test, or approval for production use.
 
 ## Executive assessment
@@ -277,4 +277,14 @@ Victim PII is encrypted at rest and exact-match fields use HMAC lookup. The serv
 - **Independent Auditor/Compliance:** no such role exists. It should not borrow Manager/Admin credentials. Introduce only if Internal Audit/Compliance approves direct access; default to read-only, masked, and scoped audit evidence.
 
 **Conclusion:** retain the five roles as the current baseline, but the victim model is not sufficiently scoped to claim need-to-know access. The immediate safe improvement is record-level access auditing. Grants of full victim fields to Officers or Managers, changes to current Supervisor reveal, and a new Auditor role require EFM, IAM, Information Security, Privacy/Records and (where applicable) Internal Audit approval.
+
+## Organizational access implementation delta (source-only)
+
+The continuation branch adds `EFM` and `DEPARTMENT` categories to database-backed role definitions, while preserving the original five EFM roles as starting templates. An active Department Request Participant template is added by new revision `0013`; existing user-role and role-permission associations are not rewritten. Role and permission management is integrated into User Administration. `AppUser` remains the only account identity, and category is derived from active role assignments rather than duplicated on the user row.
+
+Backend role configuration prevents Department roles from receiving non-coordination permissions, blocks custom role grants of protected administrative/sensitive permissions, and requires active department membership for effective Department User permissions. Legacy system role permissions are preserved; role editing may retain or remove sensitive grants already on that role, but cannot add new sensitive grants. The protected System Administrator role cannot be changed, self-privilege changes are blocked, assigned roles cannot be deactivated, and the final active System Administrator cannot be removed.
+
+The coordination service now applies Department-category scoping independent of `view_all`, hides incident IDs/requester identity from Department User projections, and requires current active membership to respond. Creating a request requires an effective Fraud Type owner and restricts recipients to its primary/supporting departments. Direct incident API access remains absent because Department permissions are reduced to request view/respond only. This does not add resource-level EFM incident scope, alter existing EFM role grants, or provide department notifications.
+
+**Verification boundary:** revision `0013` was not applied and no database was queried. A live user-role inventory, real-account migration, authenticated browser session, and PostgreSQL upgrade/schema verification remain unverified. The role, department and coordination defaults are implementation choices requested for this development task, not evidence of EFM/IAM/Information Security approval. Complete the named-role UAT and approval gates above before operational rollout.
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import (
-    AppUser, Department, DepartmentMembership, DepartmentMembershipHistory,
+    AppUser, Department, DepartmentMembership, DepartmentMembershipHistory, Role, UserRole,
     FraudScenario, FraudScenarioOwnership, FraudScenarioSupportingDepartment,
     FraudSubtype, FraudType, FraudTypeOwnership, FraudTypeSupportingDepartment,
 )
@@ -25,6 +25,24 @@ def _window_active(row, when: date) -> bool:
 
 def _windows_overlap(start_a: date, end_a: date | None, start_b: date, end_b: date | None) -> bool:
     return (end_a is None or end_a >= start_b) and (end_b is None or end_b >= start_a)
+
+
+def _is_department_user(db: Session, user_id) -> bool:
+    return db.scalar(select(Role.id).join(UserRole, UserRole.role_id == Role.id).where(
+        UserRole.user_id == user_id, Role.category == "DEPARTMENT", Role.is_active.is_(True)
+    ).limit(1)) is not None
+
+
+def _has_other_active_department(db: Session, user_id, excluded_department_id, when: date) -> bool:
+    return db.scalar(select(DepartmentMembership.id)
+        .join(Department, Department.id == DepartmentMembership.department_id)
+        .where(DepartmentMembership.user_id == user_id,
+            DepartmentMembership.department_id != excluded_department_id,
+            DepartmentMembership.is_active.is_(True), DepartmentMembership.effective_from <= when,
+            or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= when),
+            Department.is_active.is_(True), Department.effective_from <= when,
+            or_(Department.effective_to.is_(None), Department.effective_to >= when))
+        .limit(1)) is not None
 
 
 def _audit(db: Session, actor_id, action: str, kind: str, ref: str, reason: str,
@@ -105,6 +123,17 @@ def update_department(db: Session, department_id, data, actor_id) -> dict:
     was_active = item.is_active
     if changes.get("is_active") is False and changes.get("effective_to") is None:
         raise HTTPException(422, "Set the effective end date when deactivating a department.")
+    if changes.get("is_active") is False or (next_end is not None and next_end < business_today()):
+        today = business_today()
+        department_user_ids = db.scalars(select(DepartmentMembership.user_id).distinct()
+            .where(DepartmentMembership.department_id == item.id,
+                DepartmentMembership.user_id.in_(select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
+                    .where(Role.category == "DEPARTMENT", Role.is_active.is_(True))),
+                DepartmentMembership.is_active.is_(True),
+                DepartmentMembership.effective_from <= today,
+                or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today))).all()
+        if any(not _has_other_active_department(db, user_id, item.id, today) for user_id in department_user_ids):
+            raise HTTPException(409, "Move Department Users to another active department before deactivating this department.")
     if changes.get("is_active") is True and "effective_to" not in changes:
         changes["effective_to"] = None
     for key, value in changes.items():
@@ -173,6 +202,10 @@ def end_membership(db: Session, department_id, membership_id, effective_to: date
         raise HTTPException(409, "Membership is already inactive.")
     if effective_to < membership.effective_from:
         raise HTTPException(422, "Effective end date must not precede the membership start date.")
+    if _is_department_user(db, membership.user_id) and not _has_other_active_department(
+        db, membership.user_id, department_id, business_today()
+    ):
+        raise HTTPException(409, "Assign this Department User to another active department before ending their last membership.")
     before = {"effective_from": membership.effective_from.isoformat(), "effective_to": None, "is_active": True}
     membership.effective_to = effective_to
     # Keep the row active through a future end date. Read views compute whether

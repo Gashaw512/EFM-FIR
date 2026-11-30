@@ -4,7 +4,15 @@
 
 EFM-FIR's existing **Fraud Incident Type** (`FraudType`) is the ownership classification. One type may have many incidents. Each type can have one effective primary department and optional supporting departments. The optional `FraudSubtype` remains classification detail; it does not create another ownership layer.
 
-Department membership references existing EFM-FIR `AppUser` accounts. Membership is an organizational attribute and grants no application role or permission. Membership changes are dated and audited.
+Department membership references existing EFM-FIR `AppUser` accounts. Membership is an organizational attribute and grants no application role or permission by itself. Membership changes are dated and audited. User category is derived from a user's active role assignments; the application uses the existing account, JWT, password lifecycle, and audit system for both EFM Users and Department Users.
+
+## Departmental application access
+
+The existing five roles remain the initial EFM system templates. Roles are now represented as database-backed definitions selected from the application-owned permission catalogue. The Department Request Participant template is a minimal Department-category role with request view/respond permissions only. Department-category roles are restricted to those request permissions in role validation and the runtime permission resolver. A Department User must also have an active, effective department membership; membership alone does not grant any permission. Department Users cannot access incident, entity, victim, indicator, report, or administration APIs.
+
+The persistent coordination service applies department scope even if a `view_all` grant is accidentally present. The queue only returns requests assigned to an active department in which the user currently has effective membership. Department responses are limited to active department members. The response hides the incident database ID and requester identity from Department Users. EFM request creation requires a Fraud Type ownership mapping and limits the selected recipient to that type's effective primary or supporting departments. Missing or conflicting mappings stop request creation rather than guessing. The explicitly selected supporting department is the contextual authorization for that request; this implementation does not automatically dispatch or change incident ownership/status.
+
+Revision `0013` is a new forward-only migration adding role category and lifecycle metadata. It preserves existing role-user and role-permission links and seeds a minimal department request role, but it has not been applied by this task. Existing system templates retain pre-existing sensitive grants; role editing cannot add new sensitive grants, though those existing grants can be retained or removed. No database connection or live account inventory was used. These are technical defaults and do not establish management or Information Security approval.
 
 ## Administration
 

@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from app.api.deps import AuthContext, get_auth_context
 from app.api.coordination import router
@@ -13,7 +14,8 @@ from app.core.permissions import (
     COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_CREATE,
     COORDINATION_RESPOND, COORDINATION_REVIEW, COORDINATION_VIEW,
     COORDINATION_VIEW_ALL, EFM_MANAGER, EFM_OFFICER, EFM_SUPERVISOR,
-    READ_ONLY, ROLE_PERMISSIONS, SYSTEM_ADMINISTRATOR,
+    READ_ONLY, ROLE_PERMISSIONS, SYSTEM_ADMINISTRATOR, DEPARTMENT_REQUEST_PARTICIPANT,
+    DEPARTMENT_USER, DEPARTMENT_ALLOWED_PERMISSIONS, EFM_USER, INCIDENT_VIEW,
 )
 from app.db.session import get_db
 from app.schemas.coordination import CoordinationCreate, CoordinationReviewCreate
@@ -55,6 +57,80 @@ def test_coordination_permissions_follow_least_privilege_role_assignments():
     assert COORDINATION_REVIEW in ROLE_PERMISSIONS[EFM_SUPERVISOR]
     for role in (READ_ONLY, SYSTEM_ADMINISTRATOR):
         assert not any(permission.startswith("coordination.request.") for permission in ROLE_PERMISSIONS[role])
+    assert set(ROLE_PERMISSIONS[DEPARTMENT_REQUEST_PARTICIPANT]) == DEPARTMENT_ALLOWED_PERMISSIONS
+    assert INCIDENT_VIEW not in ROLE_PERMISSIONS[DEPARTMENT_REQUEST_PARTICIPANT]
+
+
+def test_department_user_queue_does_not_require_incident_registry_permission(monkeypatch):
+    import app.api.coordination as coordination_api
+
+    monkeypatch.setattr(coordination_api.service, "list_requests", lambda *args, **kwargs: {
+        "items": [], "total": 0, "page": 1, "page_size": 20,
+    })
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=uuid4()), permissions={COORDINATION_VIEW},
+        jti="synthetic-department-user", token_expires_at=datetime.now(UTC),
+        user_category=DEPARTMENT_USER,
+    )
+    app.dependency_overrides[get_db] = lambda: object()
+    response = TestClient(app).get("/api/coordination/requests")
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+def test_department_user_cannot_create_request_even_if_permissions_are_misconfigured():
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=uuid4()), permissions={COORDINATION_CREATE, INCIDENT_VIEW},
+        jti="synthetic-department-user", token_expires_at=datetime.now(UTC),
+        user_category=DEPARTMENT_USER,
+    )
+    app.dependency_overrides[get_db] = lambda: object()
+    response = TestClient(app).post("/api/coordination/requests", json={
+        "incident_id": str(uuid4()), "department_id": str(uuid4()),
+        "subject": "Synthetic request", "description": "Synthetic request detail text",
+    })
+    assert response.status_code == 403
+
+
+def test_department_request_scope_cannot_be_widened_by_view_all_permission():
+    from fastapi import HTTPException
+    from app.services.coordination import _visible_request
+
+    class CapturingSession:
+        statement = None
+
+        def scalar(self, statement):
+            self.statement = statement
+            return None
+
+    session = CapturingSession()
+    with pytest.raises(HTTPException) as error:
+        _visible_request(session, uuid4(), uuid4(), {COORDINATION_VIEW_ALL}, user_category=DEPARTMENT_USER)
+    assert error.value.status_code == 404
+    sql = str(session.statement.compile(dialect=postgresql.dialect()))
+    assert "department_memberships" in sql
+    assert "departments.is_active" in sql
+    assert "coordination_requests.requested_by_id" not in sql
+
+
+def test_request_department_must_match_primary_or_supporting_type_owner():
+    from fastapi import HTTPException
+    from app.services.coordination import _validate_incident_department_ownership
+
+    primary, supporting, unrelated = uuid4(), uuid4(), uuid4()
+    ownership = {"primary_department_id": primary, "supporting_departments": [{"id": supporting}], "needs_review": False}
+    _validate_incident_department_ownership(ownership, primary)
+    _validate_incident_department_ownership(ownership, supporting)
+    with pytest.raises(HTTPException) as error:
+        _validate_incident_department_ownership(ownership, unrelated)
+    assert error.value.status_code == 422
+    with pytest.raises(HTTPException) as error:
+        _validate_incident_department_ownership({**ownership, "needs_review": True}, primary)
+    assert error.value.status_code == 409
 
 
 def test_coordination_inputs_reject_blank_or_invalid_review_data():

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import COORDINATION_VIEW_ALL
 from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_RESPOND, COORDINATION_REVIEW
+from app.core.permissions import DEPARTMENT_USER
 from app.models import (
     AppUser, CoordinationAssignment, CoordinationEvent, CoordinationRequest,
     CoordinationResponse, CoordinationReview, Department, DepartmentMembership, Incident,
@@ -61,9 +62,35 @@ def _scope_clause(user_id, today: date):
     )
 
 
-def _visible_request(db: Session, request_id, user_id, permissions: set[str], *, lock: bool = False):
+def _department_scope_clause(user_id, today: date):
+    """Current Department Users see requests assigned to an active department they belong to.
+
+    Keep this scope independent from the caller's permission set: a malformed or
+    manually altered ``view_all`` grant must never widen a Department User's access.
+    """
+    return CoordinationRequest.id.in_(
+        select(CoordinationAssignment.request_id)
+        .join(DepartmentMembership, DepartmentMembership.department_id == CoordinationAssignment.department_id)
+        .join(Department, Department.id == CoordinationAssignment.department_id)
+        .where(
+            CoordinationAssignment.effective_to.is_(None),
+            DepartmentMembership.user_id == user_id,
+            DepartmentMembership.is_active.is_(True),
+            DepartmentMembership.effective_from <= today,
+            or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= today),
+            Department.is_active.is_(True),
+            Department.effective_from <= today,
+            or_(Department.effective_to.is_(None), Department.effective_to >= today),
+        )
+    )
+
+
+def _visible_request(db: Session, request_id, user_id, permissions: set[str], *,
+                     user_category: str | None = None, lock: bool = False):
     stmt = select(CoordinationRequest).where(CoordinationRequest.id == request_id)
-    if COORDINATION_VIEW_ALL not in permissions:
+    if user_category == DEPARTMENT_USER:
+        stmt = stmt.where(_department_scope_clause(user_id, business_today()))
+    elif COORDINATION_VIEW_ALL not in permissions:
         stmt = stmt.where(_scope_clause(user_id, business_today()))
     if lock:
         stmt = stmt.with_for_update()
@@ -84,11 +111,15 @@ def _event(db: Session, item: CoordinationRequest, actor_id, event: str, reason:
 
 def _is_current_member(db: Session, department_id, user_id, when: date) -> bool:
     membership = db.scalar(select(DepartmentMembership.id).where(
+        DepartmentMembership.department_id == Department.id,
         DepartmentMembership.department_id == department_id,
         DepartmentMembership.user_id == user_id,
         DepartmentMembership.is_active.is_(True),
         DepartmentMembership.effective_from <= when,
         or_(DepartmentMembership.effective_to.is_(None), DepartmentMembership.effective_to >= when),
+        Department.is_active.is_(True),
+        Department.effective_from <= when,
+        or_(Department.effective_to.is_(None), Department.effective_to >= when),
     ).limit(1))
     return membership is not None
 
@@ -102,6 +133,18 @@ def _validate_department_user(db: Session, department_id, user_id, when: date) -
         if user is None or not user.is_active or not _is_current_member(db, department_id, user_id, when):
             raise HTTPException(422, "The assigned user must be an active member of the selected department.")
     return department
+
+
+def _validate_incident_department_ownership(ownership: dict, department_id) -> None:
+    if ownership["needs_review"]:
+        raise HTTPException(409, "Fraud type ownership has conflicting historical mappings. Resolve the ownership review before creating a departmental request.")
+    eligible_department_ids = {ownership["primary_department_id"], *(
+        row["id"] for row in ownership["supporting_departments"]
+    )} - {None}
+    if not eligible_department_ids:
+        raise HTTPException(422, "No active department ownership is configured for this incident's fraud type.")
+    if department_id not in eligible_department_ids:
+        raise HTTPException(422, "Select the primary or a configured supporting department for this incident's fraud type.")
 
 
 def selectable_departments(db: Session) -> list[dict]:
@@ -128,12 +171,20 @@ def department_members(db: Session, department_id) -> list[dict]:
     return [{"id": row.id, "username": row.username, "full_name": row.full_name} for row in rows]
 
 
-def create_request(db: Session, data, actor_id, permissions: set[str]) -> dict:
+def create_request(db: Session, data, actor_id, permissions: set[str], user_category: str | None = None) -> dict:
+    if user_category != "EFM":
+        raise HTTPException(403, "Only EFM Users can create incident-linked departmental requests.")
     if "incident.view" not in permissions:
         raise HTTPException(403, "Incident viewing permission is required to create a linked request.")
     incident = db.get(Incident, data.incident_id)
     if incident is None:
         raise HTTPException(404, "Incident not found")
+    if incident.fraud_type_id is None:
+        raise HTTPException(422, "The incident has no fraud type ownership mapping; configure the type ownership before requesting departmental action.")
+    from app.services.organization import fraud_type_ownership
+    ownership = fraud_type_ownership(db, incident.fraud_type_id,
+        when=incident.incident_date or incident.date_detected or business_today())
+    _validate_incident_department_ownership(ownership, data.department_id)
     today = business_today()
     department = _validate_department_user(db, data.department_id, data.assigned_user_id, today)
     item = CoordinationRequest(
@@ -154,11 +205,14 @@ def create_request(db: Session, data, actor_id, permissions: set[str]) -> dict:
 
 
 def list_requests(db: Session, actor_id, permissions: set[str], *, status: str | None,
-                  overdue_only: bool, page: int, page_size: int, incident_id=None) -> dict:
+                  overdue_only: bool, page: int, page_size: int, incident_id=None,
+                  user_category: str | None = None) -> dict:
     stmt = select(CoordinationRequest).order_by(CoordinationRequest.created_at.desc())
     if incident_id is not None:
         stmt = stmt.where(CoordinationRequest.incident_id == incident_id)
-    if COORDINATION_VIEW_ALL not in permissions:
+    if user_category == DEPARTMENT_USER:
+        stmt = stmt.where(_department_scope_clause(actor_id, business_today()))
+    elif COORDINATION_VIEW_ALL not in permissions:
         stmt = stmt.where(_scope_clause(actor_id, business_today()))
     if status:
         stmt = stmt.where(CoordinationRequest.status == status)
@@ -173,40 +227,49 @@ def list_requests(db: Session, actor_id, permissions: set[str], *, status: str |
         assignment = _current_assignment(db, row.id)
         department = db.get(Department, assignment.department_id) if assignment else None
         assigned = db.get(AppUser, assignment.assigned_user_id) if assignment and assignment.assigned_user_id else None
-        summaries.append({"id": row.id, "request_ref": row.request_ref, "incident_id": row.incident_id,
+        summaries.append({"id": row.id, "request_ref": row.request_ref,
+            "incident_id": None if user_category == DEPARTMENT_USER else row.incident_id,
             "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": row.subject,
             "priority": row.priority, "status": row.status, "due_date": row.due_date,
             "overdue": bool(row.due_date and row.due_date < business_today() and row.status != "Closed"),
             "receiving_department": department.name if department else None,
             "assigned_to": assigned.full_name if assigned else None,
-            "requested_by": requester.full_name if requester else "Unavailable", "created_at": row.created_at})
+            "requested_by": "EFM User" if user_category == DEPARTMENT_USER else (requester.full_name if requester else "Unavailable"),
+            "created_at": row.created_at})
     return {"items": summaries, "total": total,
             "page": page, "page_size": page_size}
 
 
-def request_detail(db: Session, request_id, actor_id, permissions: set[str]) -> dict:
-    item = _visible_request(db, request_id, actor_id, permissions)
+def request_detail(db: Session, request_id, actor_id, permissions: set[str], *, user_category: str | None = None) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, user_category=user_category)
     incident = db.get(Incident, item.incident_id)
     requester = db.get(AppUser, item.requested_by_id)
     assignments = db.scalars(select(CoordinationAssignment).where(
         CoordinationAssignment.request_id == item.id
     ).order_by(CoordinationAssignment.effective_from.desc())).all()
+    current = _current_assignment(db, item.id)
+    department_user = user_category == DEPARTMENT_USER
     assignment_rows = []
     for assignment in assignments:
+        if department_user and (current is None or assignment.id != current.id):
+            continue
         department = db.get(Department, assignment.department_id)
         assigned = db.get(AppUser, assignment.assigned_user_id) if assignment.assigned_user_id else None
         assigner = db.get(AppUser, assignment.assigned_by_id)
         assignment_rows.append({"id": assignment.id, "department_id": assignment.department_id,
             "department_name": department.name if department else "Unavailable",
             "assigned_user_name": assigned.full_name if assigned else None,
-            "assigned_by": assigner.full_name if assigner else "Unavailable",
+            "assigned_by": "EFM User" if department_user else (assigner.full_name if assigner else "Unavailable"),
             "effective_from": assignment.effective_from, "effective_to": assignment.effective_to,
-            "due_date": assignment.due_date, "reason": assignment.reason})
+            "due_date": assignment.due_date,
+            "reason": "" if department_user else assignment.reason})
     responses = db.scalars(select(CoordinationResponse).where(
         CoordinationResponse.request_id == item.id
     ).order_by(CoordinationResponse.sequence)).all()
     response_rows = []
     for response in responses:
+        if department_user and (current is None or response.assignment_id != current.id):
+            continue
         author = db.get(AppUser, response.author_id)
         response_rows.append({"id": response.id, "sequence": response.sequence,
             "response": response.response_text, "author": author.full_name if author else "Unavailable",
@@ -215,20 +278,20 @@ def request_detail(db: Session, request_id, actor_id, permissions: set[str]) -> 
         CoordinationEvent.request_id == item.id
     ).order_by(CoordinationEvent.occurred_at)).all()
     event_rows = [{"id": event.id, "event": event.event, "previous_status": event.previous_status,
-        "new_status": event.new_status, "reason": event.reason,
-        "actor": (db.get(AppUser, event.actor_id).full_name if db.get(AppUser, event.actor_id) else "Unavailable"),
+        "new_status": event.new_status, "reason": None if department_user else event.reason,
+        "actor": ("EFM User" if department_user else (db.get(AppUser, event.actor_id).full_name if db.get(AppUser, event.actor_id) else "Unavailable")),
         "occurred_at": event.occurred_at} for event in events]
-    current = _current_assignment(db, item.id)
     latest_response = responses[-1] if responses else None
     assigned_to_self = bool(current and current.assigned_user_id == actor_id)
     is_department_member = bool(current and _is_current_member(db, current.department_id, actor_id, business_today()))
     can_respond = COORDINATION_RESPOND in permissions and is_department_member and (assigned_to_self or (current and current.assigned_user_id is None))
     independent_reviewer = bool(latest_response and item.requested_by_id != actor_id and latest_response.author_id != actor_id and not assigned_to_self)
-    return {"id": item.id, "request_ref": item.request_ref, "incident_id": item.incident_id,
+    return {"id": item.id, "request_ref": item.request_ref,
+        "incident_id": None if department_user else item.incident_id,
         "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": item.subject,
         "description": item.description, "priority": item.priority, "status": item.status,
         "due_date": item.due_date, "overdue": bool(item.due_date and item.due_date < business_today() and item.status != "Closed"),
-        "requested_by": requester.full_name if requester else "Unavailable", "created_at": item.created_at,
+        "requested_by": "EFM User" if department_user else (requester.full_name if requester else "Unavailable"), "created_at": item.created_at,
         "updated_at": item.updated_at, "assignments": assignment_rows, "responses": response_rows, "events": event_rows,
         "can_respond": can_respond and item.status in {"Submitted", "Assigned", "In Progress", "Clarification Requested", "Reopened"},
         "can_review": COORDINATION_REVIEW in permissions and item.status == "Response Submitted" and independent_reviewer,
@@ -263,8 +326,8 @@ def reassign(db: Session, request_id, data, actor_id, permissions: set[str]) -> 
     return request_detail(db, item.id, actor_id, permissions)
 
 
-def start_work(db: Session, request_id, actor_id, permissions: set[str]) -> dict:
-    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+def start_work(db: Session, request_id, actor_id, permissions: set[str], user_category: str | None = None) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, user_category=user_category, lock=True)
     assignment = _current_assignment(db, item.id, lock=True)
     if item.status not in {"Submitted", "Assigned", "Reopened"} or not assignment or not _assignee_or_member(db, assignment, actor_id, business_today()):
         raise HTTPException(403, "Only the assigned employee or a current member of the assigned department can start work.")
@@ -272,11 +335,11 @@ def start_work(db: Session, request_id, actor_id, permissions: set[str]) -> dict
     item.status = "In Progress"
     _event(db, item, actor_id, "WORK_STARTED", None, previous)
     _commit(db)
-    return request_detail(db, item.id, actor_id, permissions)
+    return request_detail(db, item.id, actor_id, permissions, user_category=user_category)
 
 
-def submit_response(db: Session, request_id, response_text: str, actor_id, permissions: set[str]) -> dict:
-    item = _visible_request(db, request_id, actor_id, permissions, lock=True)
+def submit_response(db: Session, request_id, response_text: str, actor_id, permissions: set[str], user_category: str | None = None) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, user_category=user_category, lock=True)
     assignment = _current_assignment(db, item.id, lock=True)
     if item.status not in {"In Progress", "Clarification Requested", "Reopened"} or not assignment or not _assignee_or_member(db, assignment, actor_id, business_today()):
         raise HTTPException(403, "Only the assigned employee or a current member of the assigned department can respond to this request.")
@@ -287,7 +350,7 @@ def submit_response(db: Session, request_id, response_text: str, actor_id, permi
     item.status = "Response Submitted"
     _event(db, item, actor_id, "RESPONSE_SUBMITTED", None, previous, {"sequence": sequence + 1})
     _commit(db)
-    return request_detail(db, item.id, actor_id, permissions)
+    return request_detail(db, item.id, actor_id, permissions, user_category=user_category)
 
 
 def review_response(db: Session, request_id, decision: str, reason: str, actor_id, permissions: set[str]) -> dict:

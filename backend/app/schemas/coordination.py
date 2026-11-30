@@ -109,7 +109,7 @@ class CoordinationMemberOut(BaseModel):
 class CoordinationRequestOut(BaseModel):
     id: uuid.UUID
     request_ref: str
-    incident_id: uuid.UUID
+    incident_id: uuid.UUID | None
     incident_ref: str
     subject: str
     description: str
@@ -133,7 +133,7 @@ class CoordinationRequestOut(BaseModel):
 class CoordinationRequestSummaryOut(BaseModel):
     id: uuid.UUID
     request_ref: str
-    incident_id: uuid.UUID
+    incident_id: uuid.UUID | None
     incident_ref: str
     subject: str
     priority: Priority

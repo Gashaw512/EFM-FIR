@@ -20,4 +20,5 @@ class CurrentUser(BaseModel):
     full_name: str
     email: str | None
     roles: list[str]
+    user_category: str | None = None
     permissions: list[str]

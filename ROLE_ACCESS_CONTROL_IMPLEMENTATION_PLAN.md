@@ -1,6 +1,6 @@
 # EFM-FIR Role and Access Control Implementation Plan
 
-**Status:** authorization changes remain paused pending approval. This increment adds only sensitive-access audit events and regression assertions; no database, role assignment, permission template, or grant changed.
+**Status:** this plan records required governance gates. A development implementation of the organizational access model is now present on this branch, but it has not been applied to a database or approved for operational rollout. See the implementation status appended below.
 
 ## Victim access work item (source assessment and safe audit increment)
 
@@ -85,6 +85,14 @@ Subject to approved policy:
 - Migration/grant changes pass on verified isolated PostgreSQL; target revision and user assignment inventory are confirmed read-only before deployment.
 - Named-role UAT confirms real workflows and demonstrates denied direct API requests.
 - Production controls for MFA/SSO, session revocation, rate limiting, audit integrity, monitoring, backup and incident response are independently signed off.
+
+## Development implementation status (2026-11-30)
+
+- The current branch implements database-backed role categories/configuration in forward-only revision `0013`, preserves the five original EFM role templates and existing assignments/grants, and derives EFM/Department category from active roles.
+- User Administration now contains user and role administration. Role permissions are selected from the code-owned catalogue; Department roles are request-only. Department membership is required for effective Department User access. User/role/membership changes continue through existing audit mechanisms.
+- Persistent coordination now has a Department User queue/detail projection and service-level membership scope. EFM request creation validates the incident Fraud Type's effective primary/supporting owner and fails closed for missing/conflicting ownership. No new roles beyond the minimum Department Request Participant template, permissions, or tables are introduced.
+- Legacy system role sensitive grants remain compatible; administrators may retain or remove existing sensitive grants but cannot add new sensitive grants through role configuration. Department category is additionally hard-limited at permission resolution and service scoping.
+- This implementation has not been applied to any database. It does not constitute authorization from business, IAM/HR, Information Security, Privacy/Records, or Internal Audit. Deployment remains gated by assignment inventory, migration review, approved department/ownership values, named-role UAT, and the existing acceptance gates above.
 
 ## Current status
 

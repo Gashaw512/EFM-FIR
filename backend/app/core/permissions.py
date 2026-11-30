@@ -37,6 +37,27 @@ COORDINATION_RESPOND = "coordination.request.respond"
 COORDINATION_REVIEW = "coordination.request.review"
 COORDINATION_CLOSE = "coordination.request.close"
 
+EFM_USER = "EFM"
+DEPARTMENT_USER = "DEPARTMENT"
+USER_CATEGORIES = {EFM_USER, DEPARTMENT_USER}
+
+# Department identities can see/respond to requests within their current
+# membership scope. This allowlist is also applied while resolving permissions
+# so a bad role-permission row cannot expose EFM incident APIs.
+DEPARTMENT_ALLOWED_PERMISSIONS = {COORDINATION_VIEW, COORDINATION_RESPOND}
+
+# These permissions stay confined to the protected system administrator
+# template. Custom roles cannot delegate system-wide administration or
+# sensitive oversight through the role editor.
+PROTECTED_ADMIN_PERMISSIONS = {
+    INCIDENT_OVERSIGHT_VIEW, USER_MANAGE, REFERENCE_MANAGE, AUDIT_VIEW,
+    SYSTEM_HEALTH_MANAGE, DEPARTMENT_MANAGE, DEPARTMENT_MEMBERSHIP_MANAGE,
+}
+PROTECTED_SENSITIVE_PERMISSIONS = {
+    ENTITY_SENSITIVE_VIEW, VICTIM_SENSITIVE_VIEW, VICTIM_SEARCH, INDICATOR_REVEAL,
+    INDICATOR_SEARCH, EXPORT_RECORDS, INCIDENT_EVIDENCE_VIEW, INCIDENT_EVIDENCE_UPLOAD,
+}
+
 PERMISSIONS: dict[str, str] = {
     INCIDENT_VIEW: "View incidents and the incident dashboard",
     INCIDENT_OVERSIGHT_VIEW: "View redacted incident and dashboard oversight summaries",
@@ -81,6 +102,7 @@ EFM_MANAGER = "EFM Manager"
 EFM_SUPERVISOR = "EFM Supervisor"
 EFM_OFFICER = "EFM Officer"
 READ_ONLY = "Read-Only EFM User"
+DEPARTMENT_REQUEST_PARTICIPANT = "Department Request Participant"
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
     SYSTEM_ADMINISTRATOR: [INCIDENT_OVERSIGHT_VIEW, USER_MANAGE, REFERENCE_MANAGE, AUDIT_VIEW, SYSTEM_HEALTH_MANAGE,
@@ -92,4 +114,17 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
     EFM_OFFICER: [INCIDENT_VIEW, INCIDENT_CREATE, INCIDENT_EDIT, ENTITY_VIEW, ENTITY_SENSITIVE_VIEW, ENTITY_CREATE, ENTITY_EDIT, VICTIM_SEARCH, VICTIM_CREATE, INDICATOR_SEARCH, INDICATOR_CREATE, INCIDENT_EVIDENCE_VIEW, INCIDENT_EVIDENCE_UPLOAD,
                   COORDINATION_VIEW, COORDINATION_CREATE, COORDINATION_RESPOND],
     READ_ONLY: [INCIDENT_VIEW, REPORT_VIEW, ENTITY_VIEW],
+    DEPARTMENT_REQUEST_PARTICIPANT: [COORDINATION_VIEW, COORDINATION_RESPOND],
+}
+
+ROLE_CATEGORIES: dict[str, str] = {**{name: EFM_USER for name in ROLE_PERMISSIONS},
+                                   DEPARTMENT_REQUEST_PARTICIPANT: DEPARTMENT_USER}
+
+ROLE_DESCRIPTIONS: dict[str, str] = {
+    SYSTEM_ADMINISTRATOR: "Manage application access and approved system configuration.",
+    EFM_MANAGER: "Review fraud incidents, reports, and departmental coordination.",
+    EFM_SUPERVISOR: "Supervise incident registration, investigation, and coordination.",
+    EFM_OFFICER: "Register and maintain fraud incidents and related information.",
+    READ_ONLY: "Read authorized incident and entity information.",
+    DEPARTMENT_REQUEST_PARTICIPANT: "View and respond to requests within an active department membership.",
 }
