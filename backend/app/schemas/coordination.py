@@ -17,8 +17,9 @@ class CoordinationCreate(BaseModel):
     description: str = Field(min_length=10, max_length=10000)
     priority: Priority = "Normal"
     due_date: date | None = None
+    routing_reason: str | None = Field(default=None, max_length=500)
 
-    @field_validator("subject", "description", mode="before")
+    @field_validator("subject", "description", "routing_reason", mode="before")
     @classmethod
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
@@ -150,6 +151,7 @@ class CoordinationRequestOut(BaseModel):
     overdue: bool
     requested_by: str
     created_at: datetime
+    last_activity_at: datetime | None = None
     updated_at: datetime
     assignments: list[CoordinationAssignmentOut]
     responses: list[CoordinationResponseOut]
@@ -178,6 +180,7 @@ class CoordinationRequestSummaryOut(BaseModel):
     assigned_to: str | None
     requested_by: str
     created_at: datetime
+    last_activity_at: datetime | None = None
 
 
 class CoordinationRequestPageOut(BaseModel):
@@ -185,4 +188,28 @@ class CoordinationRequestPageOut(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class CoordinationDepartmentCount(BaseModel):
+    department: str
+    request_count: int
+    overdue_count: int
+
+
+class CoordinationSummaryOut(BaseModel):
+    generated_at: datetime
+    period_start: date | None
+    period_end: date | None
+    request_count: int
+    incident_count: int
+    open_request_count: int
+    overdue_request_count: int
+    awaiting_department_response_count: int
+    awaiting_efm_review_count: int
+    clarification_count: int
+    closed_request_count: int
+    reassigned_request_count: int
+    average_first_response_days: str | None
+    average_closure_days: str | None
+    by_department: list[CoordinationDepartmentCount]
 

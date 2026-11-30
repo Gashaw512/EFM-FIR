@@ -169,6 +169,8 @@ class IncidentDetail(IncidentListItem):
     fraud_scenario_id: uuid.UUID | None = None
     fraud_scenario_code: str | None = None
     fraud_scenario_name: str | None = None
+    primary_department_id: uuid.UUID | None = None
+    supporting_department_ids: list[uuid.UUID] = Field(default_factory=list)
     primary_department_name: str | None = None
     supporting_department_names: list[str] = Field(default_factory=list)
     ownership_needs_review: bool = False

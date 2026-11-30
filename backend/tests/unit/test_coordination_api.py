@@ -23,6 +23,7 @@ from app.schemas.coordination import CoordinationCreate, CoordinationReviewCreat
 
 @pytest.mark.parametrize("method,path,body", [
     ("get", "/api/coordination/requests", None),
+    ("get", "/api/coordination/requests/summary", None),
     ("post", "/api/coordination/requests", {"incident_id": str(uuid4()), "department_id": str(uuid4()), "subject": "Synthetic request", "description": "Synthetic request detail text"}),
     ("get", f"/api/coordination/requests/{uuid4()}", None),
     ("post", f"/api/coordination/requests/{uuid4()}/assign", {"department_id": str(uuid4()), "reason": "Synthetic assignment reason"}),
@@ -46,6 +47,32 @@ def test_coordination_apis_deny_users_without_explicit_permissions(method, path,
     client = TestClient(app)
     response = getattr(client, method)(path, json=body) if body is not None else getattr(client, method)(path)
     assert response.status_code == 403
+
+
+def test_request_list_accepts_user_selected_due_through_date(monkeypatch):
+    from datetime import date
+    from app.core.permissions import COORDINATION_VIEW
+    from app.services import coordination as service
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    user = SimpleNamespace(id=uuid4())
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=user, permissions={COORDINATION_VIEW}, jti="synthetic-test",
+        token_expires_at=datetime.now(UTC), user_category=EFM_USER,
+    )
+    app.dependency_overrides[get_db] = lambda: object()
+    observed = {}
+
+    def list_requests(*args, **kwargs):
+        observed.update(kwargs)
+        return {"items": [], "total": 0, "page": 1, "page_size": 20}
+
+    monkeypatch.setattr(service, "list_requests", list_requests)
+    response = TestClient(app).get("/api/coordination/requests", params={"due_through": "2026-12-15"})
+
+    assert response.status_code == 200
+    assert observed["due_through"] == date(2026, 12, 15)
 
 
 @pytest.mark.parametrize("method,path", [
@@ -143,14 +170,15 @@ def test_department_request_scope_cannot_be_widened_by_view_all_permission():
 
 
 @pytest.mark.parametrize("fraud_type_id", [None, uuid4()])
-def test_manual_request_can_use_selected_active_department_without_type_ownership(
+def test_request_without_ownership_uses_selected_active_department(
     monkeypatch, fraud_type_id
 ):
-    from app.models import CoordinationRequest, Incident
+    from app.models import CoordinationAssignment, CoordinationRequest, Incident
     from app.services import coordination as service
 
     incident_id, department_id, actor_id = uuid4(), uuid4(), uuid4()
-    incident = SimpleNamespace(id=incident_id, fraud_type_id=fraud_type_id)
+    incident = SimpleNamespace(id=incident_id, fraud_type_id=fraud_type_id,
+                               incident_date=None, date_detected=None)
     department = SimpleNamespace(id=department_id, code="SYN-OPS")
 
     class Session:
@@ -179,9 +207,14 @@ def test_manual_request_can_use_selected_active_department_without_type_ownershi
         return department
 
     monkeypatch.setattr(service, "_validate_department_user", validate_selected_department)
-    monkeypatch.setattr(service, "_event", lambda *args, **kwargs: None)
+    events = []
+    monkeypatch.setattr(service, "_event", lambda *args, **kwargs: events.append(args))
     monkeypatch.setattr(service, "_commit", lambda *args, **kwargs: None)
     monkeypatch.setattr(service, "request_detail", lambda *args, **kwargs: {"id": "synthetic-request"})
+    if fraud_type_id is not None:
+        monkeypatch.setattr("app.services.organization.fraud_type_ownership", lambda *args, **kwargs: {
+            "primary_department_id": None, "supporting_departments": [], "needs_review": False,
+        })
 
     result = service.create_request(
         session,
@@ -192,13 +225,45 @@ def test_manual_request_can_use_selected_active_department_without_type_ownershi
             description="Please review this synthetic incident information.",
         ),
         actor_id,
-        {INCIDENT_VIEW},
+        {INCIDENT_VIEW, COORDINATION_CREATE},
         user_category=EFM_USER,
     )
 
     assert result == {"id": "synthetic-request"}
     assert session.department_validation == department_id
     assert any(isinstance(item, CoordinationRequest) for item in session.added)
+    assignment = next(item for item in session.added if isinstance(item, CoordinationAssignment))
+    assert assignment.reason == "No effective Fraud Type ownership mapping; recipient selected manually."
+    assert events[0][4] == assignment.reason
+    assert events[0][6]["routing_mode"] == "manual"
+
+
+def test_configured_route_exception_requires_existing_assignment_authority_and_reason():
+    from fastapi import HTTPException
+    from app.core.permissions import COORDINATION_ASSIGN
+    from app.services.coordination import _initial_routing
+
+    department_id = uuid4()
+    ownership = {"primary_department_id": uuid4(), "supporting_departments": [], "needs_review": False}
+    with pytest.raises(HTTPException) as error:
+        _initial_routing(ownership, department_id, {INCIDENT_VIEW}, "A detailed reason")
+    assert error.value.status_code == 403
+
+    with pytest.raises(HTTPException) as error:
+        _initial_routing(ownership, department_id, {INCIDENT_VIEW, COORDINATION_ASSIGN}, None)
+    assert error.value.status_code == 422
+
+    assert _initial_routing(None, department_id, {INCIDENT_VIEW, COORDINATION_CREATE}, None)[0] == "manual"
+
+
+def test_configured_primary_and_supporting_routes_need_no_exception_authority():
+    from app.services.coordination import _initial_routing
+
+    primary, supporting = uuid4(), uuid4()
+    ownership = {"primary_department_id": primary,
+                 "supporting_departments": [{"id": supporting}], "needs_review": False}
+    assert _initial_routing(ownership, primary, {INCIDENT_VIEW}, None)[0] == "ownership"
+    assert _initial_routing(ownership, supporting, {INCIDENT_VIEW}, None)[0] == "ownership"
 
 
 def test_coordination_inputs_reject_blank_or_invalid_review_data():

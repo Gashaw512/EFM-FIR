@@ -271,3 +271,11 @@ This describes current grants; it does not endorse shared reviewer authority. Ma
 - [x] Add disposable PostgreSQL chain verification with synthetic record preservation from revision `0004`.
 - [x] Compile Python and inspect Alembic history/head (`0007`). Isolated PostgreSQL 18 migration chain completed to head; runtime-role connectivity and API health endpoints passed.
 - [ ] Verify on PostgreSQL 16 UAT-equivalent before release. Full backend suite was executed but is not green (109 passed, 9 pre-existing functional expectation/fixture failures); see `PHASE_STATUS.md` for details.
+
+## Increment 15 operational workflow source update
+
+- [x] Add immutable-user-ID self-review/self-confirmation guards without changing role grants.
+- [x] Allow manual recipient selection when no effective Fraud Type ownership mapping exists; retain assignment-authorized, reasoned handling for routes outside configured/conflicting ownership.
+- [x] Add request-scoped summary and CSV reporting using existing permissions and department scope.
+- [x] Add request-queue filtering by a user-selected due-through date without setting an SLA threshold.
+- [ ] Complete PostgreSQL, authenticated browser, named-role, scanner, and UAT acceptance; these require an approved isolated database and accounts. See `INCREMENT_15_IMPLEMENTATION_STATUS.md`.

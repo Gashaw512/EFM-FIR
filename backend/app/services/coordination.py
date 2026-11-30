@@ -1,18 +1,20 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 import uuid
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select, func
+from sqlalchemy import and_, extract, or_, select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.permissions import COORDINATION_VIEW_ALL
-from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_CREATE, COORDINATION_RESPOND, COORDINATION_REVIEW
+from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_CREATE, COORDINATION_RESPOND, COORDINATION_REVIEW, COORDINATION_VIEW_ALL
 from app.core.permissions import DEPARTMENT_USER
 from app.models import (
     AppUser, CoordinationAssignment, CoordinationEvent, CoordinationRequest,
     CoordinationAttachment, CoordinationResponse, CoordinationReview, Department, DepartmentMembership, EvidenceObject, Incident,
 )
+from app.core.config import get_settings
+from app.schemas.coordination import CoordinationDepartmentCount, CoordinationSummaryOut
 from app.services.audit import record_audit
 from app.services.organization import business_today, _window_active
 
@@ -135,6 +137,33 @@ def _validate_department_user(db: Session, department_id, user_id, when: date) -
     return department
 
 
+def _initial_routing(ownership: dict | None, department_id, permissions: set[str], reason: str | None) -> tuple[str, str]:
+    """Validate normal versus exceptional manual routing and return audit values."""
+    configured_ids = set()
+    if ownership and not ownership.get("needs_review"):
+        configured_ids = {ownership.get("primary_department_id"), *(
+            row["id"] for row in ownership.get("supporting_departments", [])
+        )} - {None}
+    if department_id in configured_ids:
+        return "ownership", "Initial assignment to a configured Fraud Type department."
+
+    # Ownership is guidance for default routing and future escalation, not a
+    # prerequisite for creating a request. When no usable mapping exists, the
+    # authorized requester may explicitly select any active department.
+    if not configured_ids and not (ownership and ownership.get("needs_review")):
+        explanation = (reason or "").strip()
+        return "manual", explanation or "No effective Fraud Type ownership mapping; recipient selected manually."
+
+    # COORDINATION_ASSIGN is the existing explicit authority to route/re-route
+    # requests to departments. It does not grant any additional role access.
+    if COORDINATION_ASSIGN not in permissions:
+        raise HTTPException(403, "This department is outside the configured Fraud Type routing. Ask an authorized EFM Supervisor to submit an exception request.")
+    explanation = (reason or "").strip()
+    if len(explanation) < 5:
+        raise HTTPException(422, "Explain why this request must be routed outside the configured Fraud Type departments.")
+    return "exception", explanation
+
+
 def selectable_departments(db: Session) -> list[dict]:
     from app.models import Department
     today = business_today()
@@ -167,11 +196,16 @@ def create_request(db: Session, data, actor_id, permissions: set[str], user_cate
     incident = db.get(Incident, data.incident_id)
     if incident is None:
         raise HTTPException(404, "Incident not found")
-    # The department selected by an EFM User is an explicit manual routing
-    # decision. Fraud Type ownership is maintained for future automatic
-    # routing/escalation and must not prevent a request from being sent to an
-    # otherwise eligible department.
     today = business_today()
+    ownership = None
+    if incident.fraud_type_id is not None:
+        from app.services.organization import fraud_type_ownership
+        # Routing guidance reflects the effective owner mapping at request
+        # creation, not the historical mapping that applied on the incident date.
+        ownership = fraud_type_ownership(db, incident.fraud_type_id, when=today)
+    routing_mode, assignment_reason = _initial_routing(
+        ownership, data.department_id, permissions, data.routing_reason,
+    )
     department = _validate_department_user(db, data.department_id, data.assigned_user_id, today)
     item = CoordinationRequest(
         request_ref=f"DCR-{uuid.uuid4().hex[:12].upper()}", incident_id=incident.id,
@@ -182,16 +216,18 @@ def create_request(db: Session, data, actor_id, permissions: set[str], user_cate
     db.flush()
     assignment = CoordinationAssignment(request_id=item.id, department_id=department.id,
         assigned_user_id=data.assigned_user_id, assigned_by_id=actor_id, effective_from=datetime.now(UTC),
-        due_date=data.due_date, reason="Initial departmental request assignment")
+        due_date=data.due_date, reason=assignment_reason)
     db.add(assignment)
-    _event(db, item, actor_id, "CREATED", "Request submitted to the selected department.", None,
-           {"department_code": department.code, "assigned": bool(data.assigned_user_id)})
+    _event(db, item, actor_id, "CREATED", assignment_reason, None,
+           {"department_code": department.code, "assigned": bool(data.assigned_user_id),
+            "routing_mode": routing_mode})
     _commit(db, "Could not create the coordination request.")
     return request_detail(db, item.id, actor_id, permissions)
 
 
 def list_requests(db: Session, actor_id, permissions: set[str], *, status: str | None,
                   overdue_only: bool, page: int, page_size: int, incident_id=None,
+                  due_through: date | None = None,
                   user_category: str | None = None) -> dict:
     stmt = select(CoordinationRequest).order_by(CoordinationRequest.created_at.desc())
     if incident_id is not None:
@@ -204,8 +240,17 @@ def list_requests(db: Session, actor_id, permissions: set[str], *, status: str |
         stmt = stmt.where(CoordinationRequest.status == status)
     if overdue_only:
         stmt = stmt.where(CoordinationRequest.due_date < business_today(), CoordinationRequest.status.notin_(["Closed", "Withdrawn"]))
+    if due_through:
+        stmt = stmt.where(CoordinationRequest.due_date <= due_through,
+            CoordinationRequest.status.notin_(["Closed", "Withdrawn"]))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    event_times = {}
+    if rows:
+        event_times = dict(db.execute(select(CoordinationEvent.request_id,
+            func.max(CoordinationEvent.occurred_at))
+            .where(CoordinationEvent.request_id.in_([row.id for row in rows]))
+            .group_by(CoordinationEvent.request_id)).all())
     summaries = []
     for row in rows:
         incident = db.get(Incident, row.incident_id)
@@ -221,9 +266,85 @@ def list_requests(db: Session, actor_id, permissions: set[str], *, status: str |
             "receiving_department": department.name if department else None,
             "assigned_to": assigned.full_name if assigned else None,
             "requested_by": "EFM User" if user_category == DEPARTMENT_USER else (requester.full_name if requester else "Unavailable"),
-            "created_at": row.created_at})
+            "created_at": row.created_at,
+            "last_activity_at": event_times.get(row.id, row.updated_at or row.created_at)})
     return {"items": summaries, "total": total,
             "page": page, "page_size": page_size}
+
+
+def coordination_summary(db: Session, actor_id, permissions: set[str], *,
+                         user_category: str, start_date: date | None = None,
+                         end_date: date | None = None) -> CoordinationSummaryOut:
+    """Return scoped request workload metrics; counts are requests, not incidents."""
+    business_zone = ZoneInfo(get_settings().business_timezone)
+    conditions = []
+    if start_date:
+        start_at = datetime.combine(start_date, time.min, tzinfo=business_zone).astimezone(UTC)
+        conditions.append(CoordinationRequest.created_at >= start_at)
+    if end_date:
+        end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=business_zone).astimezone(UTC)
+        conditions.append(CoordinationRequest.created_at < end_at)
+    if user_category == DEPARTMENT_USER:
+        conditions.append(_department_scope_clause(actor_id, business_today()))
+    elif COORDINATION_VIEW_ALL not in permissions:
+        conditions.append(_scope_clause(actor_id, business_today()))
+
+    visible_ids = select(CoordinationRequest.id).where(*conditions)
+    status_rows = db.execute(select(CoordinationRequest.status, func.count(CoordinationRequest.id))
+        .where(CoordinationRequest.id.in_(visible_ids)).group_by(CoordinationRequest.status)).all()
+    status_counts = {status: count for status, count in status_rows}
+    today = business_today()
+    overdue_condition = and_(CoordinationRequest.due_date < today,
+        CoordinationRequest.status.notin_(["Closed", "Withdrawn"]))
+    request_count = sum(status_counts.values())
+    incident_count = db.scalar(select(func.count(func.distinct(CoordinationRequest.incident_id)))
+        .where(CoordinationRequest.id.in_(visible_ids))) or 0
+    overdue_count = db.scalar(select(func.count(CoordinationRequest.id))
+        .where(CoordinationRequest.id.in_(visible_ids), overdue_condition)) or 0
+    reassigned_ids = (select(CoordinationAssignment.request_id)
+        .where(CoordinationAssignment.request_id.in_(visible_ids))
+        .group_by(CoordinationAssignment.request_id)
+        .having(func.count(CoordinationAssignment.id) > 1).subquery())
+    reassigned_count = db.scalar(select(func.count()).select_from(reassigned_ids)) or 0
+
+    first_response = (select(CoordinationResponse.request_id.label("request_id"),
+        func.min(CoordinationResponse.submitted_at).label("first_response_at"))
+        .where(CoordinationResponse.request_id.in_(visible_ids))
+        .group_by(CoordinationResponse.request_id).subquery())
+    response_seconds = db.scalar(select(func.avg(extract("epoch",
+        first_response.c.first_response_at - CoordinationRequest.created_at)))
+        .join(first_response, first_response.c.request_id == CoordinationRequest.id)
+        .where(CoordinationRequest.id.in_(visible_ids)))
+    closure_seconds = db.scalar(select(func.avg(extract("epoch",
+        CoordinationRequest.closed_at - CoordinationRequest.created_at)))
+        .where(CoordinationRequest.id.in_(visible_ids), CoordinationRequest.status == "Closed",
+            CoordinationRequest.closed_at.is_not(None)))
+
+    department_rows = db.execute(select(Department.name,
+            func.count(CoordinationRequest.id),
+            func.count(CoordinationRequest.id).filter(overdue_condition))
+        .select_from(CoordinationRequest)
+        .join(CoordinationAssignment, and_(CoordinationAssignment.request_id == CoordinationRequest.id,
+            CoordinationAssignment.effective_to.is_(None)))
+        .join(Department, Department.id == CoordinationAssignment.department_id)
+        .where(CoordinationRequest.id.in_(visible_ids))
+        .group_by(Department.name).order_by(Department.name).limit(200)).all()
+    return CoordinationSummaryOut(
+        generated_at=datetime.now(UTC), period_start=start_date, period_end=end_date,
+        request_count=request_count, incident_count=incident_count,
+        open_request_count=sum(count for status, count in status_counts.items() if status not in {"Closed", "Withdrawn"}),
+        overdue_request_count=overdue_count,
+        awaiting_department_response_count=sum(status_counts.get(status, 0) for status in
+            {"Submitted", "Assigned", "In Progress", "Clarification Requested", "Reopened"}),
+        awaiting_efm_review_count=status_counts.get("Response Submitted", 0),
+        clarification_count=status_counts.get("Clarification Requested", 0),
+        closed_request_count=status_counts.get("Closed", 0),
+        reassigned_request_count=reassigned_count,
+        average_first_response_days=(format(float(response_seconds) / 86400, ".2f") if response_seconds is not None else None),
+        average_closure_days=(format(float(closure_seconds) / 86400, ".2f") if closure_seconds is not None else None),
+        by_department=[CoordinationDepartmentCount(department=name, request_count=count,
+            overdue_count=overdue) for name, count, overdue in department_rows],
+    )
 
 
 def request_detail(db: Session, request_id, actor_id, permissions: set[str], *, user_category: str | None = None) -> dict:
@@ -314,6 +435,7 @@ def request_detail(db: Session, request_id, actor_id, permissions: set[str], *, 
         "description": item.description, "priority": item.priority, "status": item.status,
         "due_date": item.due_date, "overdue": bool(item.due_date and item.due_date < business_today() and item.status not in {"Closed", "Withdrawn"}),
         "requested_by": "EFM User" if department_user else (requester.full_name if requester else "Unavailable"), "created_at": item.created_at,
+        "last_activity_at": events[-1].occurred_at if events else item.updated_at,
         "updated_at": item.updated_at, "assignments": assignment_rows, "responses": response_rows, "events": event_rows,
         "attachments": request_attachments,
         "can_respond": can_respond and item.status in {"Submitted", "Assigned", "In Progress", "Clarification Requested", "Reopened"},

@@ -11,7 +11,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, require_permission
-from app.core.permissions import ENTITY_VIEW, EXPORT_RECORDS, INDICATOR_SEARCH, REPORT_VIEW, VICTIM_VIEW
+from app.core.permissions import COORDINATION_VIEW, ENTITY_VIEW, EXPORT_RECORDS, INDICATOR_SEARCH, REPORT_VIEW, VICTIM_VIEW
 from app.db.session import get_db
 from app.models import (
     Branch, Entity, FraudSubtype, FraudType, HistoricalIndicator, Incident, IncidentEntity,
@@ -21,6 +21,7 @@ from app.services.field_crypto import decrypt_field, mask_identifier
 from app.services.audit import record_audit
 from app.services.incidents import list_incidents
 from app.services import dashboard as dashboard_service
+from app.services import coordination as coordination_service
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -195,6 +196,51 @@ def summary_csv(
                  record_ref=group_by, details=f"CSV grouped report; group_by={group_by}")
     db.commit()
     return _csv_response(output.getvalue(), f"efm-{group_by}-report.csv")
+
+
+@router.get("/coordination.csv")
+def coordination_csv(start_date: date | None = None, end_date: date | None = None,
+        ctx: AuthContext = Depends(require_permission(EXPORT_RECORDS)), db: Session = Depends(get_db)) -> Response:
+    if REPORT_VIEW not in ctx.permissions or COORDINATION_VIEW not in ctx.permissions:
+        raise HTTPException(403, "Coordination report and request-view permissions are required")
+    if ctx.user_category not in {"EFM", "DEPARTMENT"}:
+        raise HTTPException(403, "A valid organizational user category is required")
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "start_date must not be after end_date")
+    report = coordination_service.coordination_summary(db, ctx.user.id, ctx.permissions,
+        user_category=ctx.user_category, start_date=start_date, end_date=end_date)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Metric", "Department", "Request Count", "Overdue Count", "Value", "Unit"])
+    writer.writerow(["Reporting period", "Requests created within this period; current workflow state as of generation.", "", "", "", ""])
+    writer.writerow(["Period start", "", "", "", report.period_start or "All available", ""])
+    writer.writerow(["Period end", "", "", "", report.period_end or "All available", ""])
+    writer.writerow(["Generated at (UTC)", "", "", "", report.generated_at.isoformat(), ""])
+    writer.writerow([])
+    metrics = [
+        ("Requests", report.request_count, "count"),
+        ("Distinct linked incidents", report.incident_count, "incident count"),
+        ("Open requests", report.open_request_count, "count"),
+        ("Overdue requests", report.overdue_request_count, "count"),
+        ("Awaiting department response", report.awaiting_department_response_count, "count"),
+        ("Awaiting EFM review", report.awaiting_efm_review_count, "count"),
+        ("Clarification requested", report.clarification_count, "count"),
+        ("Closed requests", report.closed_request_count, "count"),
+        ("Reassigned requests", report.reassigned_request_count, "count"),
+        ("Average first response", report.average_first_response_days, "calendar days"),
+        ("Average closure turnaround", report.average_closure_days, "calendar days"),
+    ]
+    for name, value, unit in metrics:
+        writer.writerow([name, "", value if unit == "count" else "", "", value if unit != "count" else "", unit])
+    for item in report.by_department:
+        writer.writerow(["Current assignment workload", _safe_cell(item.department), item.request_count,
+                         item.overdue_count, "", "requests"])
+    record_audit(db, user_id=ctx.user.id, action="COORDINATION_REPORT_EXPORTED",
+        record_type="coordination_report", details=f"Scoped request summary; rows={len(report.by_department)}")
+    db.commit()
+    response = _csv_response(output.getvalue(), "efm-coordination-summary.csv")
+    response.headers["X-Report-Generated-At"] = report.generated_at.isoformat()
+    return response
 
 
 @router.get("/history.csv")

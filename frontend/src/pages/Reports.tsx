@@ -22,6 +22,7 @@ export default function Reports() {
   const [searchParams] = useSearchParams();
   const requestedHistory = searchParams.get("history");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [coordinationPeriod, setCoordinationPeriod] = useState({ from: "", to: "" });
   const [report, setReport] = useState("fraud_category");
   const [historyReport, setHistoryReport] = useState(() => HISTORY_REPORTS.includes(requestedHistory as (typeof HISTORY_REPORTS)[number]) ? requestedHistory! : "victim");
   const [error, setError] = useState("");
@@ -96,6 +97,24 @@ export default function Reports() {
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
 
+  const downloadCoordination = async () => {
+    setError(""); setSuccess("");
+    if (coordinationPeriod.from && coordinationPeriod.to && coordinationPeriod.from > coordinationPeriod.to) { setError("Request start date must not be after request end date."); return; }
+    setBusy(true);
+    try {
+      const params: Record<string, string> = {};
+      if (coordinationPeriod.from) params.start_date = coordinationPeriod.from;
+      if (coordinationPeriod.to) params.end_date = coordinationPeriod.to;
+      const response = await api.get<Blob>("/reports/coordination.csv", { params, responseType: "blob" });
+      const generated = reportTimestamp(response.headers["x-report-generated-at"] as string | undefined);
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a"); link.href = url;
+      link.download = `efm-coordination-summary_${generated.file}.csv`; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setSuccess(`Scoped departmental request report generated ${generated.date.toLocaleString(undefined, { timeZone: "UTC" })} UTC. Request and incident counts are shown separately; export activity is audited.`);
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
+
   const refError = categories.error ?? branches.error ?? statuses.error ?? channels.error ?? currencies.error;
   if (categories.isLoading || branches.isLoading || statuses.isLoading || channels.isLoading || currencies.isLoading) return <LoadingState label="Loading report filters" />;
   if (refError) return <ErrorState message={errorMessage(refError)} onRetry={() => { void categories.refetch(); void branches.refetch(); void statuses.refetch(); void channels.refetch(); void currencies.refetch(); }} />;
@@ -146,6 +165,10 @@ export default function Reports() {
         {canExport ? <button type="button" disabled={busy || invalidRange} onClick={() => void downloadHistory()} className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50"><Download size={16} />{busy ? "Preparing export" : "Download history CSV"}</button> : <p className="text-sm text-ink-muted">Your role can view reports but does not include export permission.</p>}
       </div>
     </section>
+    {can("coordination.request.view") && can("report.view") && <section className="mt-4 rounded-lg border border-line bg-white">
+      <div className="border-b border-line px-5 py-4"><h2 className="text-base font-semibold text-ink-strong">Departmental coordination</h2><p className="mt-1 text-sm text-ink-muted">Request workload and calendar turnaround measures use request creation dates and the current user's authorized request scope. Request counts are distinct from incident counts.</p></div>
+      <div className="flex flex-wrap items-end justify-between gap-3 p-5"><div className="flex flex-wrap gap-3"><label className="text-sm font-medium text-ink">Request created from<input type="date" className={`${inputClass} mt-1`} value={coordinationPeriod.from} onChange={(event) => setCoordinationPeriod((current) => ({ ...current, from: event.target.value }))} /></label><label className="text-sm font-medium text-ink">Request created to<input type="date" className={`${inputClass} mt-1`} value={coordinationPeriod.to} onChange={(event) => setCoordinationPeriod((current) => ({ ...current, to: event.target.value }))} /></label><p className="max-w-md self-center text-sm text-ink-muted">Includes status queues, overdue requests, current department workload, reassignments and average response/closure time where recorded.</p></div>{canExport ? <button type="button" disabled={busy || Boolean(coordinationPeriod.from && coordinationPeriod.to && coordinationPeriod.from > coordinationPeriod.to)} onClick={() => void downloadCoordination()} className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50"><Download size={16} />{busy ? "Preparing export" : "Download coordination CSV"}</button> : <p className="text-sm text-ink-muted">Your role can view reports but does not include export permission.</p>}</div>
+    </section>}
     <div className="mt-4 rounded-md bg-surface-alt p-4 text-sm text-ink-muted">
       <p className="font-medium text-ink-strong">Report coverage</p>
       <p className="mt-1">Incident, category, subtype, branch, severity, status, financial, trend, victim history, people and organization history, indicator history, and shared-record reports are available to roles with the required report and export permissions.</p>

@@ -156,6 +156,8 @@ def _detail(
             fraud_category_id=incident.fraud_type_id,
             fraud_type_id=incident.fraud_subtype_id,
             **legacy_scenario_fields,
+            primary_department_id=type_ownership["primary_department_id"] if type_ownership else None,
+            supporting_department_ids=[item["id"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
             primary_department_name=type_ownership["primary_department_name"] if type_ownership else None,
             supporting_department_names=[item["name"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
             ownership_needs_review=type_ownership["needs_review"] if type_ownership else False,
@@ -394,6 +396,8 @@ def _detail(
         fraud_category_id=incident.fraud_type_id,
         fraud_type_id=incident.fraud_subtype_id,
         **legacy_scenario_fields,
+        primary_department_id=type_ownership["primary_department_id"] if type_ownership else None,
+        supporting_department_ids=[item["id"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
         primary_department_name=type_ownership["primary_department_name"] if type_ownership else None,
         supporting_department_names=[item["name"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
         ownership_needs_review=type_ownership["needs_review"] if type_ownership else False,
@@ -797,6 +801,9 @@ def change_status(
     }
     if target.name not in transitions.get(current.name, set()):
         raise HTTPException(422, f"Status transition from {current.name} to {target.name} is not permitted")
+    independent_decisions = {"Under Review", "Pending Approval", "Closed", "Rejected"}
+    if target.name in independent_decisions and incident.registered_by_id == actor_id:
+        raise HTTPException(403, "The registering user cannot independently review, approve, reject, or close this incident.")
     incident.status_id = target.id
     incident.last_updated_by_id = actor_id
     db.add(
@@ -867,6 +874,8 @@ def change_confirmation(
     incident = db.get(Incident, incident_id)
     if incident is None:
         raise _not_found()
+    if incident.registered_by_id == actor_id:
+        raise HTTPException(403, "The registering user cannot independently confirm or reverse the fraud decision for this incident.")
     if incident.is_confirmed_fraud == data.is_confirmed_fraud:
         raise HTTPException(422, "Incident already has this confirmation status")
     before = incident.is_confirmed_fraud

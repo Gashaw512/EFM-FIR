@@ -10,7 +10,9 @@ Phase 5 business acceptance scenarios and decisions awaiting EFM/records-owner a
 The Phase 5.3 registrar-identity correction is source/build verified; backend lifecycle tests and dashboard/report reconciliation still require authorized isolated-database and named-role UAT execution.
 The incomplete-import list query's correlated financial subquery has been corrected in source and an API regression case added; endpoint runtime verification remains pending because the isolated test PostgreSQL endpoint is unavailable.
 The source-based module workflow review is in [PHASE_5_BUSINESS_REVIEW.md](PHASE_5_BUSINESS_REVIEW.md).
-The broader source-verified end-to-end capability assessment, current workflow map, and approved-decision backlog are in [END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md](END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md). The present implementation is an incident registry with historical lookup and review status changes, not a complete departmental task-coordination platform.
+The broader source-verified end-to-end capability assessment, current workflow map, and approved-decision backlog are in [END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md](END_TO_END_BUSINESS_PROCESS_ASSESSMENT.md). That assessment documents the earlier source snapshot; the persistent coordination work described below was added afterward. Operational acceptance remains pending.
+
+**Current source update (30 November 2026):** migrations `0011`–`0014` add the persistent incident-linked departmental request lifecycle, role categories and department membership scope, and request/response attachments reusing the private evidence store. The dashboard and Reports & Analytics now include permission-scoped coordination workload counts and CSV reporting. This is source implementation, not database execution, named-role UAT, business approval, or production readiness; verify the actual environment before operational use. See [PHASE_STATUS.md](PHASE_STATUS.md) and [docs/PERSISTENT_DEPARTMENTAL_COORDINATION.md](docs/PERSISTENT_DEPARTMENTAL_COORDINATION.md).
 
 **Production deployment is not approved.** Before live use, complete role/workflow decisions, security review, deployment controls, recovery planning, and business acceptance listed in [DEPLOYMENT_READINESS.md](DEPLOYMENT_READINESS.md). Use synthetic records until the bank authorizes live use.
 
@@ -43,3 +45,6 @@ The previously reported backend baseline was 70 passing tests on an isolated Pos
 ## Deployment
 
 Deployment requirements and outstanding controls are in [DEPLOYMENT_READINESS.md](DEPLOYMENT_READINESS.md). No deployment or live-data use is authorized by this repository documentation.
+### Current coordination workflow status
+
+The latest operational workflow and verification details are in [Increment 15 implementation status](INCREMENT_15_IMPLEMENTATION_STATUS.md). In particular, Fraud Type ownership guides routing but is not required to create a request; current user/department access continues to be scoped by the actual request assignment and active department membership. Earlier assessment notes remain historical where marked as such.

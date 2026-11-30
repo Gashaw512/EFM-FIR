@@ -70,6 +70,7 @@ interface RecentPage {
   page_size: number;
 }
 interface WorkQueues { high_critical: Recent[]; awaiting_review: Recent[]; requiring_follow_up: Recent[] }
+interface CoordinationSummary { generated_at: string; period_start: string | null; period_end: string | null; request_count: number; incident_count: number; open_request_count: number; overdue_request_count: number; awaiting_department_response_count: number; awaiting_efm_review_count: number; clarification_count: number; closed_request_count: number; reassigned_request_count: number; average_first_response_days: string | null; average_closure_days: string | null; by_department: { department: string; request_count: number; overdue_count: number }[] }
 interface RefItem {
   id: string;
   name: string;
@@ -136,6 +137,8 @@ export default function Dashboard() {
     queryKey: ["dash-work-queues", applied],
     queryFn: async () => (await api.get<WorkQueues>("/dashboard/work-queues", { params })).data,
   });
+  const coordination = useQuery({ queryKey: ["dashboard-coordination-summary"], enabled: can("coordination.request.view"),
+    queryFn: async () => (await api.get<CoordinationSummary>("/coordination/requests/summary")).data });
 
   const invalidRange = draft.start_date !== "" && draft.end_date !== "" && draft.start_date > draft.end_date;
   const apply = () => {
@@ -283,6 +286,11 @@ export default function Dashboard() {
             <Kpi label="Confirmed fraud" value={s.confirmed_incidents.toLocaleString()} />
           </div>
           <p className="mt-2 text-xs text-ink-muted">Counts reflect incidents matching the filters above. Confirmed fraud is based on the reviewer’s recorded classification.</p>
+
+          {can("coordination.request.view") && <section className="mt-4 rounded-lg border border-line bg-white" aria-labelledby="coordination-workload-title">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3"><div><h2 id="coordination-workload-title" className="text-sm font-semibold text-ink-strong">Departmental request workload</h2><p className="mt-1 text-xs text-ink-muted">Request counts are separate from incident counts and are limited to your authorized scope.</p></div><Link to="/coordination" className="text-sm font-medium text-brand underline">Open request queue</Link></div>
+            {coordination.isLoading ? <LoadingState label="Loading request workload" /> : coordination.error ? <div className="p-4"><ErrorState message={errorMessage(coordination.error)} onRetry={() => void coordination.refetch()} /></div> : coordination.data && <div className="p-4"><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6"><CompactMetric label="Open requests" value={coordination.data.open_request_count.toLocaleString()} /><CompactMetric label="Overdue" value={coordination.data.overdue_request_count.toLocaleString()} /><CompactMetric label="Awaiting department" value={coordination.data.awaiting_department_response_count.toLocaleString()} /><CompactMetric label="Awaiting EFM review" value={coordination.data.awaiting_efm_review_count.toLocaleString()} /><CompactMetric label="Distinct incidents" value={coordination.data.incident_count.toLocaleString()} /><CompactMetric label="Reassigned requests" value={coordination.data.reassigned_request_count.toLocaleString()} /></dl><p className="mt-3 text-xs text-ink-muted">Average first response: {coordination.data.average_first_response_days === null ? "Not available" : `${coordination.data.average_first_response_days} calendar days`} · Average closure: {coordination.data.average_closure_days === null ? "Not available" : `${coordination.data.average_closure_days} calendar days`}</p>{coordination.data.by_department.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr><th className="px-3 py-2">Current receiving department</th><th className="px-3 py-2 text-right">Requests</th><th className="px-3 py-2 text-right">Overdue</th></tr></thead><tbody>{coordination.data.by_department.map((item) => <tr key={item.department} className="border-t border-line"><th scope="row" className="px-3 py-2 font-medium">{item.department}</th><td className="px-3 py-2 text-right tabular-nums">{item.request_count.toLocaleString()}</td><td className="px-3 py-2 text-right tabular-nums">{item.overdue_count.toLocaleString()}</td></tr>)}</tbody></table></div>}</div>}
+          </section>}
 
           <details className="mt-3 rounded-lg border border-line bg-white">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Other incident and workload figures</summary>

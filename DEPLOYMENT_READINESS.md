@@ -8,7 +8,7 @@
 
 - **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Axios, Lucide React, and Recharts. Production output is static files from `frontend/dist`.
 - **Backend:** Python 3.11+, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic, psycopg 3, JWT authentication, and Argon2id password hashes.
-- **Database:** PostgreSQL. Current migration graph is linear `0001 -> 0002 -> 0003 -> 0004 -> 0005`.
+- **Database:** PostgreSQL. Current source migration graph is linear through `0014` (`0001 -> ... -> 0014`); this describes repository source history, not the revision applied to any deployment database.
 - **Application shape:** one API process, one PostgreSQL database, and a separately served frontend. There are no Docker/compose deployment manifests or production reverse-proxy configuration in the repository.
 - **Scope:** standalone manual registry and historical retrieval. There is no Clari5 connection, monitoring engine, automated transaction blocking, or scoring engine.
 
@@ -153,3 +153,6 @@ Older paragraphs in this document describe earlier project snapshots. Where they
 - Phase 5.2 Python compilation, TypeScript checking, and production build passed. Backend pytest was not run because `TEST_DATABASE_URL` is unset; no database was accessed. The frontend has no test runner, and named-role/browser UAT is still required.
 - Phase 5.3 returned the registrar's stable user ID in incident responses and uses it for draft-submit action visibility; the backend ownership check remains authoritative. Compilation, TypeScript, and production build passed. Dashboard/report values were reviewed in query source only; no database reconciliation or export execution was performed.
 - Dashboard registered/status counts now link to Incident Registry with active dashboard filters carried over. Compilation, TypeScript, and production build passed; interactive links and count-to-record reconciliation remain untested in browser/UAT.
+## Increment 15 source status (not a release approval)
+
+Current source behavior and checks are summarized in `INCREMENT_15_IMPLEMENTATION_STATUS.md`. No migration was added or applied for Increment 15. The repository's source migration head remains `0014`, but PostgreSQL state was not inspected. No target environment, database, backup, release, or rollback was verified in this increment; this update does not authorize deployment.

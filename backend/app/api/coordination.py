@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -15,7 +17,7 @@ from app.models import AppUser, CoordinationAttachment, CoordinationRequest, Coo
 from app.schemas.coordination import (
     CoordinationAction, CoordinationAssignmentChange, CoordinationAttachmentOut, CoordinationCreate,
     CoordinationDepartmentOut, CoordinationMemberOut, CoordinationRequestOut,
-    CoordinationRequestPageOut,
+    CoordinationRequestPageOut, CoordinationSummaryOut,
     CoordinationRequestUpdate, CoordinationResponseCreate, CoordinationReviewCreate,
 )
 from app.services import coordination as service
@@ -69,6 +71,7 @@ def department_member_choices(department_id: uuid.UUID,
 
 @router.get("", response_model=CoordinationRequestPageOut)
 def list_requests(status: str | None = Query(default=None, max_length=32), overdue_only: bool = False,
+        due_through: date | None = None,
         incident_id: uuid.UUID | None = None, page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
         ctx: AuthContext = Depends(require_permission(COORDINATION_VIEW)), db: Session = Depends(get_db)):
     if ctx.user_category not in {EFM_USER, DEPARTMENT_USER}:
@@ -77,8 +80,19 @@ def list_requests(status: str | None = Query(default=None, max_length=32), overd
     if status and status not in allowed:
         raise HTTPException(422, "Unknown coordination request status.")
     return service.list_requests(db, ctx.user.id, ctx.permissions, status=status,
-        overdue_only=overdue_only, page=page, page_size=page_size, incident_id=incident_id,
+        overdue_only=overdue_only, due_through=due_through, page=page, page_size=page_size, incident_id=incident_id,
         user_category=ctx.user_category)
+
+
+@router.get("/summary", response_model=CoordinationSummaryOut)
+def coordination_summary(start_date: date | None = None, end_date: date | None = None,
+        ctx: AuthContext = Depends(require_permission(COORDINATION_VIEW)), db: Session = Depends(get_db)):
+    if ctx.user_category not in {EFM_USER, DEPARTMENT_USER}:
+        raise HTTPException(403, "A valid organizational user category is required.")
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "start_date must not be after end_date")
+    return service.coordination_summary(db, ctx.user.id, ctx.permissions,
+        user_category=ctx.user_category, start_date=start_date, end_date=end_date)
 
 
 @router.post("", response_model=CoordinationRequestOut, status_code=201)
