@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     ai_runtime_state_path: Path = Field(default_factory=lambda: Path.home() / ".local" / "state" / "efm-fir" / "ai-runtime.json")
     business_timezone: str = "Africa/Addis_Ababa"
 
+    # Evidence files are stored privately outside the frontend document root.
+    # Operators may set EVIDENCE_STORAGE_PATH to an approved persistent volume.
+    evidence_storage_path: Path = Field(default_factory=lambda: Path.home() / ".local" / "share" / "efm-fir" / "evidence")
+    evidence_max_upload_bytes: int = Field(default=10_485_760, ge=1_048_576, le=52_428_800)
+    evidence_scanner_path: str = ""
+
     @field_validator("business_timezone")
     @classmethod
     def validate_business_timezone(cls, value: str) -> str:

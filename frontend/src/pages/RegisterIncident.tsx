@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ErrorState, inputClass, LoadingState, PageHeader } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { incidentApi, netLossText } from "../lib/incidents";
+import { useAuth } from "../lib/auth";
 import type { RefItem } from "../lib/incidents";
 
 const SEVERITIES = ["Low", "Medium", "High", "Critical"] as const;
@@ -34,6 +35,7 @@ function FormSection({ title, description, children }: { title: string; descript
 }
 
 export default function RegisterIncident() {
+  const { can } = useAuth();
   const requestId = useRef("");
   if (!requestId.current) {
     const stored = sessionStorage.getItem("efm-fir.incident-registration-request-id");
@@ -67,6 +69,7 @@ export default function RegisterIncident() {
   const [recovered, setRecovered] = useState("");
   const [amountInvolved, setAmountInvolved] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const netLossAvailable = loss.trim() !== "" && recovered.trim() !== "";
   const netLoss = netLossAvailable ? netLossText(loss, recovered) : "Not available";
@@ -93,9 +96,22 @@ export default function RegisterIncident() {
         currency: data.get("currency"),
         action,
       });
-      return response.data;
+      const uploadErrors: string[] = [];
+      for (const file of evidenceFiles) {
+        const attachment = new FormData();
+        attachment.append("file", file, file.name);
+        try {
+          await api.post(`/incidents/${response.data.id}/evidence`, attachment);
+        } catch {
+          uploadErrors.push(file.name);
+        }
+      }
+      return { ...response.data, uploadErrors };
     },
-    onSuccess: (created) => { sessionStorage.setItem("efm-fir.incident-registration-request-id", newRequestId()); navigate(`/incidents/${created.id}`, { replace: true }); },
+    onSuccess: (created) => {
+      sessionStorage.setItem("efm-fir.incident-registration-request-id", newRequestId());
+      navigate(`/incidents/${created.id}`, { replace: true, state: { evidenceUploadErrors: created.uploadErrors } });
+    },
     onError: (error) => setServerError(errorMessage(error)),
   });
 
@@ -211,6 +227,20 @@ export default function RegisterIncident() {
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">D. Control observations (optional)</summary>
           <div className="border-t border-line p-4">{field("Control gap identified", "control-gap", <textarea id="control-gap" name="control_gap_identified" maxLength={10000} rows={2} className={inputClass} />)}</div>
         </details>
+
+        {can("incident.evidence.upload") && <details className="rounded-lg border border-line bg-white">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">E. Supporting evidence (optional)</summary>
+          <div className="border-t border-line p-4">
+            <p className="mb-3 text-xs text-ink-muted">Evidence is attached after the incident is saved and is subject to the configured upload limit. Files remain unavailable for download until they pass the configured security scan.</p>
+            <label htmlFor="incident-evidence" className="mb-1 block text-sm font-medium text-ink">Choose files</label>
+            <input id="incident-evidence" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.xlsx,.docx" onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              setEvidenceFiles((current) => [...current, ...files]);
+              event.currentTarget.value = "";
+            }} className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-white file:px-3 file:py-2 file:text-sm file:font-medium" />
+            {evidenceFiles.length > 0 && <ul className="mt-3 divide-y divide-line rounded border border-line" aria-label="Selected evidence files">{evidenceFiles.map((file, index) => <li key={`${file.name}-${file.size}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="min-w-0 truncate">{file.name} <span className="text-xs text-ink-muted">({(file.size / 1024).toFixed(0)} KB)</span></span><button type="button" onClick={() => setEvidenceFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="shrink-0 text-xs font-medium text-danger">Remove</button></li>)}</ul>}
+          </div>
+        </details>}
 
         <p className="rounded-md border border-line bg-surface-alt px-3 py-2 text-xs text-ink-muted">After saving, you can link existing people, organizations, victims, and identifiers from Incident Details. No profiles are created automatically.</p>
 

@@ -1,5 +1,6 @@
 import logging
 import ipaddress
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -63,6 +64,23 @@ async def local_demo_only(request: Request, call_next):
             allowed_roots = ("/api/health", "/api/auth", "/api/intelligence-demo")
             if not request.url.path.startswith(allowed_roots):
                 return JSONResponse(status_code=403, content={"detail": "This application function is disabled in the synthetic demonstration"})
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def evidence_upload_content_length_limit(request: Request, call_next):
+    """Reject plainly oversized multipart evidence requests before form parsing."""
+    if request.method == "POST" and re.fullmatch(r"/api/incidents/[0-9a-fA-F-]{36}/evidence", request.url.path):
+        raw_length = request.headers.get("content-length")
+        if raw_length:
+            try:
+                content_length = int(raw_length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid request length"})
+            # Multipart framing and headers add a small bounded overhead.
+            maximum = settings.evidence_max_upload_bytes + 128 * 1024
+            if content_length < 0 or content_length > maximum:
+                return JSONResponse(status_code=413, content={"detail": "Evidence upload exceeds the configured size limit"})
     return await call_next(request)
 
 for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router,
