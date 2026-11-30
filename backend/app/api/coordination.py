@@ -76,12 +76,16 @@ def assign(request_id: uuid.UUID, body: CoordinationAssignmentChange,
 
 @router.post("/{request_id}/start", response_model=CoordinationRequestOut)
 def start(request_id: uuid.UUID, ctx: AuthContext = Depends(require_permission(COORDINATION_RESPOND)), db: Session = Depends(get_db)):
+    if ctx.user_category not in {EFM_USER, DEPARTMENT_USER}:
+        raise HTTPException(403, "A valid organizational user category is required.")
     return service.start_work(db, request_id, ctx.user.id, ctx.permissions, ctx.user_category)
 
 
 @router.post("/{request_id}/responses", response_model=CoordinationRequestOut)
 def respond(request_id: uuid.UUID, body: CoordinationResponseCreate,
             ctx: AuthContext = Depends(require_permission(COORDINATION_RESPOND)), db: Session = Depends(get_db)):
+    if ctx.user_category not in {EFM_USER, DEPARTMENT_USER}:
+        raise HTTPException(403, "A valid organizational user category is required.")
     return service.submit_response(db, request_id, body.response, ctx.user.id, ctx.permissions, ctx.user_category)
 
 

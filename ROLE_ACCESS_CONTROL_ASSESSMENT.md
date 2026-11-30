@@ -1,6 +1,6 @@
 # EFM-FIR Role and Access Control Assessment
 
-**Status:** original assessment below remains the policy baseline; this branch now contains a technical implementation of configurable roles and scoped Department User coordination described in the implementation delta at the end. It is not evidence of bank approval or a live account migration.  
+**Status:** original assessment below remains the policy baseline; this branch now contains a technical implementation of configurable roles and scoped Department User coordination described in the implementation delta at the end. It is not evidence of bank approval or a live account migration.
 **Scope:** current checked-out application source and repository documentation. No database was queried, no live user/role assignments were inspected, and no permission implementation was changed. This is not a certification, penetration test, or approval for production use.
 
 ## Executive assessment

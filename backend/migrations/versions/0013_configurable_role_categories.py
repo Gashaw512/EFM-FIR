@@ -38,6 +38,7 @@ def upgrade() -> None:
             'coordination.request.view', 'coordination.request.respond'
         )
         WHERE role.name = 'Department Request Participant'
+          AND role.category = 'DEPARTMENT'
         ON CONFLICT DO NOTHING
     """))
 

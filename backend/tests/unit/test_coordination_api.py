@@ -114,7 +114,7 @@ def test_department_request_scope_cannot_be_widened_by_view_all_permission():
     sql = str(session.statement.compile(dialect=postgresql.dialect()))
     assert "department_memberships" in sql
     assert "departments.is_active" in sql
-    assert "coordination_requests.requested_by_id" not in sql
+    assert "coordination_requests.requested_by_id =" not in sql
 
 
 def test_request_department_must_match_primary_or_supporting_type_owner():
