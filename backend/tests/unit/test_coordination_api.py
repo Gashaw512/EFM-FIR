@@ -48,6 +48,31 @@ def test_coordination_apis_deny_users_without_explicit_permissions(method, path,
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize("method,path", [
+    ("post", f"/api/coordination/requests/{uuid4()}/attachments"),
+    ("post", f"/api/coordination/requests/{uuid4()}/responses/{uuid4()}/attachments"),
+    ("get", f"/api/coordination/requests/{uuid4()}/attachments/{uuid4()}/download"),
+    ("post", f"/api/coordination/requests/{uuid4()}/attachments/{uuid4()}/scan"),
+    ("post", f"/api/coordination/requests/{uuid4()}/attachments/{uuid4()}/withdraw"),
+])
+def test_coordination_attachment_routes_deny_missing_permissions(method, path):
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=uuid4()), permissions=set(), jti="synthetic-test",
+        token_expires_at=datetime.now(UTC),
+    )
+    app.dependency_overrides[get_db] = lambda: object()
+    client = TestClient(app)
+    if method == "post" and path.endswith("/attachments"):
+        response = client.post(path, files={"file": ("synthetic.pdf", b"%PDF-1.7\nsynthetic")})
+    elif method == "post" and path.endswith("/withdraw"):
+        response = client.post(path, json={"reason": "Synthetic withdrawal reason"})
+    else:
+        response = getattr(client, method)(path)
+    assert response.status_code == 403
+
+
 def test_coordination_permissions_follow_least_privilege_role_assignments():
     assert COORDINATION_VIEW in ROLE_PERMISSIONS[EFM_OFFICER]
     assert COORDINATION_CREATE in ROLE_PERMISSIONS[EFM_OFFICER]

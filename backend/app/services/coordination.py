@@ -7,11 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.permissions import COORDINATION_VIEW_ALL
-from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_RESPOND, COORDINATION_REVIEW
+from app.core.permissions import COORDINATION_ASSIGN, COORDINATION_CLOSE, COORDINATION_CREATE, COORDINATION_RESPOND, COORDINATION_REVIEW
 from app.core.permissions import DEPARTMENT_USER
 from app.models import (
     AppUser, CoordinationAssignment, CoordinationEvent, CoordinationRequest,
-    CoordinationResponse, CoordinationReview, Department, DepartmentMembership, Incident,
+    CoordinationAttachment, CoordinationResponse, CoordinationReview, Department, DepartmentMembership, EvidenceObject, Incident,
 )
 from app.services.audit import record_audit
 from app.services.organization import business_today, _window_active
@@ -217,7 +217,7 @@ def list_requests(db: Session, actor_id, permissions: set[str], *, status: str |
     if status:
         stmt = stmt.where(CoordinationRequest.status == status)
     if overdue_only:
-        stmt = stmt.where(CoordinationRequest.due_date < business_today(), CoordinationRequest.status != "Closed")
+        stmt = stmt.where(CoordinationRequest.due_date < business_today(), CoordinationRequest.status.notin_(["Closed", "Withdrawn"]))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
     summaries = []
@@ -231,7 +231,7 @@ def list_requests(db: Session, actor_id, permissions: set[str], *, status: str |
             "incident_id": None if user_category == DEPARTMENT_USER else row.incident_id,
             "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": row.subject,
             "priority": row.priority, "status": row.status, "due_date": row.due_date,
-            "overdue": bool(row.due_date and row.due_date < business_today() and row.status != "Closed"),
+            "overdue": bool(row.due_date and row.due_date < business_today() and row.status not in {"Closed", "Withdrawn"}),
             "receiving_department": department.name if department else None,
             "assigned_to": assigned.full_name if assigned else None,
             "requested_by": "EFM User" if user_category == DEPARTMENT_USER else (requester.full_name if requester else "Unavailable"),
@@ -274,13 +274,49 @@ def request_detail(db: Session, request_id, actor_id, permissions: set[str], *, 
         response_rows.append({"id": response.id, "sequence": response.sequence,
             "response": response.response_text, "author": author.full_name if author else "Unavailable",
             "submitted_at": response.submitted_at})
+    visible_response_ids = {row["id"] for row in response_rows}
+    attachment_stmt = select(CoordinationAttachment, EvidenceObject).join(
+        EvidenceObject, EvidenceObject.id == CoordinationAttachment.evidence_id
+    ).where(CoordinationAttachment.request_id == item.id)
+    if department_user:
+        attachment_stmt = attachment_stmt.where(
+            CoordinationAttachment.response_id.is_(None) |
+            CoordinationAttachment.response_id.in_(visible_response_ids or {uuid.UUID(int=0)})
+        )
+    attachment_rows = db.execute(attachment_stmt.order_by(CoordinationAttachment.uploaded_at)).all()
+    def attachment_out(link, evidence):
+        uploader = db.get(AppUser, evidence.uploaded_by_id)
+        scan_message = {
+            "awaiting_scan": "File is quarantined until an approved malware scanner is available.",
+            "scanning": "File is quarantined while the security scan is running.",
+            "clean": "Security scan passed. Download is available to authorized users.",
+            "rejected": "Security scan rejected this file. Download is blocked.",
+            "failed": "Security scan or file integrity check failed. Download is blocked.",
+        }.get(evidence.scan_status, "File is quarantined until its security status is known.")
+        return {"attachment_id": link.id, "evidence_ref": evidence.evidence_ref,
+            "original_filename": evidence.original_filename, "detected_media_type": evidence.detected_media_type,
+            "file_size": evidence.file_size, "sha256": evidence.sha256,
+            "uploaded_by": "EFM User" if department_user and link.response_id is None else (uploader.full_name if uploader else "Unavailable"),
+            "uploaded_at": link.uploaded_at, "scan_status": evidence.scan_status,
+            "lifecycle_status": evidence.lifecycle_status, "scan_message": "Attachment withdrawn from the active request record." if link.withdrawn_at else scan_message, "withdrawn": link.withdrawn_at is not None,
+            "can_withdraw": ((not department_user and link.response_id is None and COORDINATION_CREATE in permissions and
+                (item.requested_by_id == actor_id or COORDINATION_VIEW_ALL in permissions)) or
+                (department_user and COORDINATION_RESPOND in permissions and link.response_id is not None and link.uploaded_by_id == actor_id and
+                 current is not None and _assignee_or_member(db, current, actor_id, business_today()))) and link.withdrawn_at is None}
+    request_attachments = [attachment_out(link, evidence) for link, evidence in attachment_rows if link.response_id is None]
+    attachments_by_response = {}
+    for link, evidence in attachment_rows:
+        if link.response_id is not None:
+            attachments_by_response.setdefault(link.response_id, []).append(attachment_out(link, evidence))
+    for row in response_rows:
+        row["attachments"] = attachments_by_response.get(row["id"], [])
     events = db.scalars(select(CoordinationEvent).where(
         CoordinationEvent.request_id == item.id
     ).order_by(CoordinationEvent.occurred_at)).all()
     event_rows = [{"id": event.id, "event": event.event, "previous_status": event.previous_status,
         "new_status": event.new_status, "reason": None if department_user else event.reason,
         "actor": ("EFM User" if department_user else (db.get(AppUser, event.actor_id).full_name if db.get(AppUser, event.actor_id) else "Unavailable")),
-        "occurred_at": event.occurred_at} for event in events]
+        "occurred_at": event.occurred_at, "event_metadata": None if department_user else event.event_metadata} for event in events]
     latest_response = responses[-1] if responses else None
     assigned_to_self = bool(current and current.assigned_user_id == actor_id)
     is_department_member = bool(current and _is_current_member(db, current.department_id, actor_id, business_today()))
@@ -290,14 +326,57 @@ def request_detail(db: Session, request_id, actor_id, permissions: set[str], *, 
         "incident_id": None if department_user else item.incident_id,
         "incident_ref": incident.incident_ref if incident else "Unavailable", "subject": item.subject,
         "description": item.description, "priority": item.priority, "status": item.status,
-        "due_date": item.due_date, "overdue": bool(item.due_date and item.due_date < business_today() and item.status != "Closed"),
+        "due_date": item.due_date, "overdue": bool(item.due_date and item.due_date < business_today() and item.status not in {"Closed", "Withdrawn"}),
         "requested_by": "EFM User" if department_user else (requester.full_name if requester else "Unavailable"), "created_at": item.created_at,
         "updated_at": item.updated_at, "assignments": assignment_rows, "responses": response_rows, "events": event_rows,
+        "attachments": request_attachments,
         "can_respond": can_respond and item.status in {"Submitted", "Assigned", "In Progress", "Clarification Requested", "Reopened"},
         "can_review": COORDINATION_REVIEW in permissions and item.status == "Response Submitted" and independent_reviewer,
-        "can_reassign": COORDINATION_ASSIGN in permissions and item.status != "Closed",
+        "can_reassign": COORDINATION_ASSIGN in permissions and item.status not in {"Closed", "Withdrawn"},
         "can_close": COORDINATION_CLOSE in permissions and item.status == "Reviewed" and independent_reviewer,
-        "can_reopen": COORDINATION_CLOSE in permissions and item.status == "Closed"}
+        "can_reopen": COORDINATION_CLOSE in permissions and item.status == "Closed",
+        "can_edit": COORDINATION_CREATE in permissions and not department_user and
+            (item.requested_by_id == actor_id or COORDINATION_VIEW_ALL in permissions) and item.status not in {"Closed", "Withdrawn"},
+        "can_withdraw": COORDINATION_CLOSE in permissions and COORDINATION_CREATE in permissions and not department_user and
+            (item.requested_by_id == actor_id or COORDINATION_VIEW_ALL in permissions) and item.status not in {"Closed", "Withdrawn"}}
+
+
+def amend_request(db: Session, request_id, data, actor_id, permissions: set[str], *, user_category: str | None = None) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, user_category=user_category, lock=True)
+    if user_category != "EFM" or (item.requested_by_id != actor_id and COORDINATION_VIEW_ALL not in permissions):
+        raise HTTPException(403, "Only the EFM requester or an authorized oversight user can amend this request.")
+    if item.status in {"Closed", "Withdrawn"}:
+        raise HTTPException(409, "A closed or withdrawn request cannot be amended.")
+    responses_exist = db.scalar(select(CoordinationResponse.id).where(CoordinationResponse.request_id == item.id).limit(1)) is not None
+    before = {"subject": item.subject, "description": item.description, "priority": item.priority,
+        "due_date": item.due_date.isoformat() if item.due_date else None}
+    item.subject, item.description, item.priority, item.due_date = data.subject, data.description, data.priority, data.due_date
+    current = _current_assignment(db, item.id, lock=True)
+    if current:
+        current.due_date = data.due_date
+    after = {"subject": item.subject, "description": item.description, "priority": item.priority,
+        "due_date": item.due_date.isoformat() if item.due_date else None}
+    previous = item.status
+    event_name = "REQUEST_AMENDED" if responses_exist else "REQUEST_UPDATED"
+    _event(db, item, actor_id, event_name, data.reason, previous,
+        {"before": before, "after": after, "after_response_submitted": responses_exist})
+    record_audit(db, user_id=actor_id, action=f"COORDINATION_{event_name}", record_type="coordination_request",
+        record_ref=item.request_ref, previous_value=before, new_value=after, details=data.reason)
+    _commit(db, "Could not save the request amendment.")
+    return request_detail(db, item.id, actor_id, permissions, user_category=user_category)
+
+
+def withdraw_request(db: Session, request_id, reason: str, actor_id, permissions: set[str], *, user_category: str | None = None) -> dict:
+    item = _visible_request(db, request_id, actor_id, permissions, user_category=user_category, lock=True)
+    if user_category != "EFM" or (item.requested_by_id != actor_id and COORDINATION_VIEW_ALL not in permissions):
+        raise HTTPException(403, "Only the EFM requester or an authorized oversight user can withdraw this request.")
+    if item.status in {"Closed", "Withdrawn"}:
+        raise HTTPException(409, "Only an open request can be withdrawn.")
+    previous = item.status
+    item.status = "Withdrawn"
+    _event(db, item, actor_id, "REQUEST_WITHDRAWN", reason, previous)
+    _commit(db)
+    return request_detail(db, item.id, actor_id, permissions, user_category=user_category)
 
 
 def _assignee_or_member(db: Session, assignment: CoordinationAssignment, actor_id, when: date) -> bool:

@@ -94,6 +94,11 @@ def test_department_user_requires_active_membership():
     assert denied.value.status_code == 422
 
 
+def test_department_user_may_be_created_before_membership_is_assigned():
+    # No membership is itself a valid account state; request-scope checks still fail closed.
+    _validate_category_department(object(), DEPARTMENT_USER, None, [], required=False)
+
+
 def test_permissions_fail_closed_for_missing_or_mixed_role_categories():
     assert category_for_user(FakeRbacDb([]), uuid4()) is None
     assert permissions_for_user(FakeRbacDb(["EFM", DEPARTMENT_USER]), uuid4()) == set()

@@ -21,7 +21,7 @@ from app.models.organization import (
     FraudTypeSupportingDepartment,
 )
 from app.models.coordination import (
-    CoordinationAssignment, CoordinationEvent, CoordinationRequest, CoordinationResponse, CoordinationReview,
+    CoordinationAssignment, CoordinationAttachment, CoordinationEvent, CoordinationRequest, CoordinationResponse, CoordinationReview,
 )
 
 __all__ = [
@@ -35,5 +35,5 @@ __all__ = [
     "Department", "DepartmentMembership", "DepartmentMembershipHistory", "FraudScenario",
     "FraudScenarioOwnership", "FraudScenarioSupportingDepartment", "FraudTypeOwnership",
     "FraudTypeSupportingDepartment",
-    "CoordinationRequest", "CoordinationAssignment", "CoordinationResponse", "CoordinationEvent", "CoordinationReview",
+    "CoordinationRequest", "CoordinationAssignment", "CoordinationResponse", "CoordinationEvent", "CoordinationReview", "CoordinationAttachment",
 ]

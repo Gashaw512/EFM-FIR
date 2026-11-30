@@ -29,16 +29,21 @@ These grants are implementation defaults, not a record of stakeholder approval. 
 
 ## Persistence and integrity
 
-Revision `0011` creates five related tables: `coordination_requests`, `coordination_assignments`, `coordination_responses`, `coordination_reviews`, and `coordination_events`. Foreign keys preserve links to incidents, departments, users, assignments, and responses. A partial unique index ensures one current assignment per request. Assignment, response, review, and event records are retained; reassignment does not replace old history. Revision `0012` adds incident-scoped filtering to the existing queue API; no new coordination data model is introduced by that filter. The revisions are forward-only to preserve operational records.
+Revision `0011` creates five related tables: `coordination_requests`, `coordination_assignments`, `coordination_responses`, `coordination_reviews`, and `coordination_events`. Foreign keys preserve links to incidents, departments, users, assignments, and responses. A partial unique index ensures one current assignment per request. Assignment, response, review, and event records are retained; reassignment does not replace old history. Revision `0012` adds incident-scoped filtering to the existing queue API; no new coordination data model is introduced by that filter. Revisions are forward-only to preserve operational records.
 
-This access-model increment adds forward-only revision `0013` for role categories and configurable-role metadata, preserving existing role links and permission mappings and seeding a minimal Department Request Participant template. No migration was applied and no database was connected to during this work. Verify deployed migration state independently; apply revisions only through the repository's approved migration and backup procedure after target confirmation and change authorization.
+Revision `0013` adds role categories and configurable-role metadata, preserving existing role links and permission mappings and seeding a minimal Department Request Participant template. This continuation adds source-only revision `0014` for request/response attachment links and a withdrawn coordination status. It is forward-only and was not applied. The existing department, request, and evidence records were not connected to during this implementation. Verify deployed migration state independently; apply revisions only through the approved migration and backup procedure after target confirmation and change authorization.
 
 ## Not implemented
 
-- Attachments on departmental requests.
-- Automatic reminders, escalations, or external communications.
+- Automated reminders, escalations, or external communications.
 - Persistent coordination analytics/dashboard metrics.
 - Department and membership master data seeding.
 - PostgreSQL integration or authenticated browser acceptance in this increment.
+
+## Request attachments and reversible actions (source implementation)
+
+Revision `0014` adds explicit request/response-scoped links to the existing private `EvidenceObject` store. The response/request composite foreign key prevents an attachment from naming a response belonging to another request. Uploads reuse filename/content-signature validation, file-size limits, private quarantine storage, SHA-256 integrity checks, the approved scanner setting, and clean-only download behavior. When no scanner is configured, files remain quarantined as `awaiting_scan`. Request/response creation is independent of upload success; the user can retry a failed upload. Attachment links can be withdrawn with a reason while retaining evidence metadata and the audit trail.
+
+Request edits and withdrawals append before/after amendment or withdrawal events. Submitted responses remain immutable; clarification requests allow a subsequent response sequence instead of silently replacing a response. Department Users see only request-level documents and response attachments for the active assignment; requesters remain redacted, and they cannot retrieve incident details through this workflow. Authorization and scanning behavior have source-level/unit coverage only at this stage. No migration was applied and no PostgreSQL or browser acceptance was performed.
 
 The separate EFM Intelligence synthetic coordination demonstration remains process-local and resets when its backend process restarts. It is not the persistent workflow documented here.

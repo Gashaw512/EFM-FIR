@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 Priority = Literal["Low", "Normal", "High", "Urgent"]
-TicketStatus = Literal["Draft", "Submitted", "Assigned", "In Progress", "Response Submitted", "Clarification Requested", "Reviewed", "Closed", "Reopened"]
+TicketStatus = Literal["Draft", "Submitted", "Assigned", "In Progress", "Response Submitted", "Clarification Requested", "Reviewed", "Closed", "Reopened", "Withdrawn"]
 
 
 class CoordinationCreate(BaseModel):
@@ -64,12 +64,42 @@ class CoordinationAction(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class CoordinationRequestUpdate(BaseModel):
+    subject: str = Field(min_length=3, max_length=200)
+    description: str = Field(min_length=10, max_length=10000)
+    priority: Priority
+    due_date: date | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+    @field_validator("subject", "description", "reason", mode="before")
+    @classmethod
+    def trim_values(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class CoordinationAttachmentOut(BaseModel):
+    attachment_id: uuid.UUID
+    evidence_ref: str
+    original_filename: str
+    detected_media_type: str
+    file_size: int
+    sha256: str
+    uploaded_by: str
+    uploaded_at: datetime
+    scan_status: str
+    lifecycle_status: str
+    scan_message: str
+    withdrawn: bool = False
+    can_withdraw: bool = False
+
+
 class CoordinationResponseOut(BaseModel):
     id: uuid.UUID
     sequence: int
     response: str
     author: str
     submitted_at: datetime
+    attachments: list[CoordinationAttachmentOut] = Field(default_factory=list)
 
 
 class CoordinationAssignmentOut(BaseModel):
@@ -92,6 +122,7 @@ class CoordinationEventOut(BaseModel):
     reason: str | None
     actor: str
     occurred_at: datetime
+    event_metadata: dict | None = None
 
 
 class CoordinationDepartmentOut(BaseModel):
@@ -123,11 +154,14 @@ class CoordinationRequestOut(BaseModel):
     assignments: list[CoordinationAssignmentOut]
     responses: list[CoordinationResponseOut]
     events: list[CoordinationEventOut]
+    attachments: list[CoordinationAttachmentOut] = Field(default_factory=list)
     can_respond: bool = False
     can_review: bool = False
     can_reassign: bool = False
     can_close: bool = False
     can_reopen: bool = False
+    can_edit: bool = False
+    can_withdraw: bool = False
 
 
 class CoordinationRequestSummaryOut(BaseModel):

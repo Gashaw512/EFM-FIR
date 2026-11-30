@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.models import AppUser, EvidenceObject, Incident, IncidentEvidence
+from app.models import AppUser, EvidenceObject, Incident, IncidentEvidence, CoordinationAttachment, CoordinationRequest
 from app.services.audit import record_audit
 
 MAX_FILENAME_LENGTH = 255
@@ -363,3 +363,157 @@ def authorize_download(db: Session, incident: Incident, evidence_ref: str, actor
     _audit(db, actor_id, "INCIDENT_EVIDENCE_DOWNLOADED", incident, item, "clean")
     db.commit()
     return item, path, metadata
+
+
+def upload_coordination_attachment(db: Session, request: CoordinationRequest, response_id, actor_id,
+                                   filename: str, content: bytes,
+                                   settings: Settings | None = None) -> dict:
+    """Persist a request-scoped private file; it remains quarantined unless scan passes."""
+    config = settings or get_settings()
+    if not content:
+        raise EvidenceError(422, "Evidence file is empty.")
+    if len(content) > config.evidence_max_upload_bytes:
+        raise EvidenceError(413, "Evidence file exceeds the configured upload limit.")
+    original_filename = safe_filename(filename)
+    media_type = detect_media_type(original_filename, content)
+    digest = sha256(content).hexdigest()
+    duplicate = db.scalar(select(CoordinationAttachment.id).where(
+        CoordinationAttachment.request_id == request.id,
+        CoordinationAttachment.response_id == response_id,
+        CoordinationAttachment.sha256 == digest,
+        CoordinationAttachment.withdrawn_at.is_(None),
+    ))
+    if duplicate:
+        raise EvidenceError(409, "This file is already attached in this request section.")
+
+    path = _persist_private(_private_directory(config), f"{uuid4().hex}.bin", content)
+    item = EvidenceObject(evidence_ref=f"EVD-{uuid4().hex[:16].upper()}",
+        original_filename=original_filename, detected_media_type=media_type,
+        file_size=len(content), sha256=digest, storage_key=path.name,
+        uploaded_by_id=actor_id, scan_status="scanning", lifecycle_status="quarantined")
+    db.add(item)
+    try:
+        db.flush()
+        link = CoordinationAttachment(request_id=request.id, response_id=response_id,
+            evidence_id=item.id, sha256=digest, uploaded_by_id=actor_id)
+        db.add(link)
+        db.flush()
+        record_audit(db, user_id=actor_id, action="COORDINATION_ATTACHMENT_UPLOADED",
+            record_type="coordination_request", record_ref=request.request_ref,
+            new_value={"evidence_ref": item.evidence_ref, "file_size": item.file_size,
+                       "scope": "response" if response_id else "request"})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise EvidenceError(409, "This file is already attached in this request section.") from None
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise
+
+    status_value, error_code = _scan(path, config)
+    item.scan_status = status_value
+    item.lifecycle_status = "available" if status_value == "clean" else "rejected" if status_value == "rejected" else "quarantined"
+    item.scan_error_code = error_code
+    item.scanned_at = datetime.now(UTC) if status_value in {"clean", "rejected", "failed"} else None
+    record_audit(db, user_id=actor_id, action="COORDINATION_ATTACHMENT_SCAN_UPDATED",
+        record_type="coordination_request", record_ref=request.request_ref,
+        new_value={"evidence_ref": item.evidence_ref, "scan_status": item.scan_status})
+    db.commit()
+    return {"attachment_id": link.id, "evidence_ref": item.evidence_ref,
+        "original_filename": item.original_filename, "detected_media_type": item.detected_media_type,
+        "file_size": item.file_size, "sha256": item.sha256, "uploaded_by": _uploader_name(db, item),
+        "uploaded_at": item.uploaded_at, "scan_status": item.scan_status,
+        "lifecycle_status": item.lifecycle_status, "scan_message": _scan_message(item.scan_status),
+        "withdrawn": False}
+
+
+def _uploader_name(db: Session, item: EvidenceObject) -> str:
+    uploader = db.get(AppUser, item.uploaded_by_id)
+    return uploader.full_name if uploader else "Unavailable"
+
+
+def _scan_message(status_value: str) -> str:
+    return {
+        "awaiting_scan": "File is quarantined until an approved malware scanner is available.",
+        "scanning": "File is quarantined while the security scan is running.",
+        "clean": "Security scan passed. Download is available to authorized users.",
+        "rejected": "Security scan rejected this file. Download is blocked.",
+        "failed": "Security scan or file integrity check failed. Download is blocked.",
+    }.get(status_value, "File is quarantined until its security status is known.")
+
+
+def get_coordination_attachment(db: Session, request_id, attachment_id):
+    row = db.execute(select(CoordinationAttachment, EvidenceObject)
+        .join(EvidenceObject, EvidenceObject.id == CoordinationAttachment.evidence_id)
+        .where(CoordinationAttachment.request_id == request_id,
+               CoordinationAttachment.id == attachment_id,
+               CoordinationAttachment.withdrawn_at.is_(None))).first()
+    if row is None:
+        raise EvidenceError(404, "Attachment was not found for this request.")
+    link, item = row
+    return link, item, {"attachment_id": link.id, "evidence_ref": item.evidence_ref,
+        "original_filename": item.original_filename, "detected_media_type": item.detected_media_type,
+        "file_size": item.file_size, "sha256": item.sha256, "uploaded_by": _uploader_name(db, item),
+        "uploaded_at": item.uploaded_at, "scan_status": item.scan_status,
+        "lifecycle_status": item.lifecycle_status, "scan_message": _scan_message(item.scan_status),
+        "withdrawn": False}
+
+
+def authorize_coordination_download(db: Session, link: CoordinationAttachment, item: EvidenceObject,
+                                    actor_id, request_ref: str,
+                                    settings: Settings | None = None) -> Path:
+    if item.scan_status != "clean" or item.lifecycle_status != "available":
+        raise EvidenceError(409, "Attachment is unavailable until a security scan reports clean.")
+    path = _stored_path(item.storage_key, settings)
+    digest = sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != item.sha256 or digest.hexdigest() != link.sha256:
+        item.scan_status, item.lifecycle_status, item.scan_error_code = "failed", "quarantined", "integrity_mismatch"
+        record_audit(db, user_id=actor_id, action="COORDINATION_ATTACHMENT_INTEGRITY_FAILURE",
+            record_type="coordination_request", record_ref=request_ref,
+            new_value={"evidence_ref": item.evidence_ref, "scan_status": "failed"})
+        db.commit()
+        raise EvidenceError(409, "Attachment integrity verification failed; the file is unavailable.")
+    record_audit(db, user_id=actor_id, action="COORDINATION_ATTACHMENT_DOWNLOADED",
+        record_type="coordination_request", record_ref=request_ref,
+        new_value={"evidence_ref": item.evidence_ref})
+    db.commit()
+    return path
+
+
+def rescan_coordination_attachment(db: Session, link: CoordinationAttachment, item: EvidenceObject,
+                                  actor_id, request_ref: str,
+                                  settings: Settings | None = None) -> dict:
+    config = settings or get_settings()
+    if link.withdrawn_at is not None:
+        raise EvidenceError(409, "A withdrawn attachment cannot be rescanned.")
+    if item.scan_status == "clean" and item.lifecycle_status == "available":
+        raise EvidenceError(409, "This attachment has already passed scanning and is available.")
+    try:
+        path = _stored_path(item.storage_key, config)
+        digest = sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != item.sha256 or digest.hexdigest() != link.sha256:
+            raise EvidenceError(409, "Attachment integrity verification failed; the file remains unavailable.")
+        status_value, error_code = _scan(path, config)
+    except EvidenceError as exc:
+        status_value, error_code = "failed", "integrity_or_storage_failure"
+        safe_message = exc.detail
+    else:
+        safe_message = _scan_message(status_value)
+    item.scan_status = status_value
+    item.lifecycle_status = "available" if status_value == "clean" else "rejected" if status_value == "rejected" else "quarantined"
+    item.scan_error_code = error_code
+    item.scanned_at = datetime.now(UTC) if status_value in {"clean", "rejected", "failed"} else None
+    record_audit(db, user_id=actor_id, action="COORDINATION_ATTACHMENT_RESCAN_COMPLETED",
+        record_type="coordination_request", record_ref=request_ref,
+        new_value={"evidence_ref": item.evidence_ref, "scan_status": status_value})
+    db.commit()
+    return {"scan_status": item.scan_status, "lifecycle_status": item.lifecycle_status,
+        "scan_message": safe_message}

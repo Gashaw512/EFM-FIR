@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,7 +13,7 @@ class CoordinationRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_coordination_requests_request_ref"),
         CheckConstraint("priority IN ('Low', 'Normal', 'High', 'Urgent')", name="priority_valid"),
-        CheckConstraint("status IN ('Draft', 'Submitted', 'Assigned', 'In Progress', 'Response Submitted', 'Clarification Requested', 'Reviewed', 'Closed', 'Reopened')", name="status_valid"),
+        CheckConstraint("status IN ('Draft', 'Submitted', 'Assigned', 'In Progress', 'Response Submitted', 'Clarification Requested', 'Reviewed', 'Closed', 'Reopened', 'Withdrawn')", name="status_valid"),
         Index("ix_coordination_requests_status_due", "status", "due_date"),
         Index("ix_coordination_requests_incident_created", "incident_id", "created_at"),
     )
@@ -51,7 +51,10 @@ class CoordinationAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class CoordinationResponse(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "coordination_responses"
-    __table_args__ = (UniqueConstraint("request_id", "sequence", name="uq_coordination_response_sequence"),)
+    __table_args__ = (
+        UniqueConstraint("request_id", "sequence", name="uq_coordination_response_sequence"),
+        UniqueConstraint("id", "request_id", name="uq_coordination_response_id_request"),
+    )
 
     request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("coordination_requests.id", ondelete="RESTRICT"), nullable=False, index=True)
     assignment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(
@@ -61,6 +64,30 @@ class CoordinationResponse(UUIDPrimaryKeyMixin, Base):
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     response_text: Mapped[str] = mapped_column(Text, nullable=False)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CoordinationAttachment(UUIDPrimaryKeyMixin, Base):
+    """Explicit request/response link to a private, scanned evidence object."""
+
+    __tablename__ = "coordination_attachments"
+    __table_args__ = (
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
+        CheckConstraint("(withdrawn_at IS NULL AND withdrawn_by_id IS NULL AND withdrawal_reason IS NULL) OR (withdrawn_at IS NOT NULL AND withdrawn_by_id IS NOT NULL AND withdrawal_reason IS NOT NULL)", name="withdrawal_complete"),
+        Index("uq_coordination_attachment_request_hash", "request_id", "sha256", unique=True, postgresql_where=text("response_id IS NULL AND withdrawn_at IS NULL")),
+        Index("uq_coordination_attachment_response_hash", "response_id", "sha256", unique=True, postgresql_where=text("response_id IS NOT NULL AND withdrawn_at IS NULL")),
+        ForeignKeyConstraint(["response_id", "request_id"],
+            ["coordination_responses.id", "coordination_responses.request_id"], ondelete="RESTRICT"),
+    )
+
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("coordination_requests.id", ondelete="RESTRICT"), nullable=False, index=True)
+    response_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("evidence_objects.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    uploaded_by_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="RESTRICT"), nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    withdrawn_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="RESTRICT"))
+    withdrawal_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class CoordinationEvent(UUIDPrimaryKeyMixin, Base):

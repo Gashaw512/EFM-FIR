@@ -301,14 +301,13 @@ def create_user(db: Session, data: UserCreate, actor_id: uuid.UUID) -> UserOut:
     if any(role.name == SYSTEM_ADMINISTRATOR for role in roles) and not _is_system_admin(db, actor_id):
         raise HTTPException(403, "Only a System Administrator can assign the protected administrator role.")
     if data.user_category == DEPARTMENT_USER:
-        if data.department_id is None:
-            raise HTTPException(422, "Select a department for this Department User.")
-        department = db.get(Department, data.department_id)
-        today = business_today()
-        if department is None or not department.is_active or department.effective_from > today or (
-            department.effective_to is not None and department.effective_to < today
-        ):
-            raise HTTPException(422, "Select an active department.")
+        if data.department_id is not None:
+            department = db.get(Department, data.department_id)
+            today = business_today()
+            if department is None or not department.is_active or department.effective_from > today or (
+                department.effective_to is not None and department.effective_to < today
+            ):
+                raise HTTPException(422, "Select an active department.")
     elif data.department_id is not None:
         raise HTTPException(422, "Only Department Users can be assigned a department during account setup.")
 
@@ -357,7 +356,7 @@ def update_user(db: Session, user_id: uuid.UUID, data: UserUpdate, actor_id: uui
     category_changed = category != before_category
     membership_rows = _current_memberships(db, user.id)
     _validate_category_department(db, category, data.department_id, membership_rows,
-                                  required=(category == DEPARTMENT_USER and not membership_rows))
+                                  required=False)
     membership_change = data.department_id is not None and all(row.department_id != data.department_id for row in membership_rows)
     if (roles_changed or category_changed or membership_change) and not data.reason:
         raise HTTPException(422, "Enter a reason for changing role, category, or department access.")
