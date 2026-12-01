@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronDown, GitBranch, ListChecks, Pencil, Plus, Radio, ShieldCheck, Tags, Users, X } from "lucide-react";
+import { GitBranch, ListChecks, Pencil, Plus, Radio, ShieldCheck, Tags, Users, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, PageHeader, buttonPrimary, buttonSecondary } from "../components/ui";
@@ -19,6 +19,7 @@ interface RefItem {
   can_register?: boolean | null;
   subtype_count?: number | null;
   code_locked?: boolean | null;
+  fraud_type_id?: string | null;
 }
 interface ManagedChannel { name: string; is_active: boolean }
 type Section = "types" | "subtypes" | "channels" | "branches" | "workflow" | "departments";
@@ -88,7 +89,6 @@ export default function ReferenceData() {
   const availableSections = sections.filter((item) => item.id === "departments" ? can("department.manage") || can("department.membership.manage") : can("reference.manage"));
   const initialSection = availableSections.some((item) => item.id === requestedSection) ? requestedSection! : can("reference.manage") ? "types" : "departments";
   const [section, setSection] = useState<Section>(initialSection);
-  const [selectedTypeId, setSelectedTypeId] = useState("");
   const [ownershipType, setOwnershipType] = useState<RefItem | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
@@ -103,15 +103,13 @@ export default function ReferenceData() {
   const channels = useQuery({ queryKey: ["ref-channels", "admin"], queryFn: async () => (await api.get<{ values: ManagedChannel[] }>("/reference/channels/manage")).data.values, enabled: shouldLoadReferences });
   const statuses = useQuery({ queryKey: ["ref-statuses", "admin"], queryFn: async () => (await api.get<RefItem[]>("/reference/statuses")).data, enabled: shouldLoadReferences });
 
-  const selectedType = (types.data ?? []).find((item) => item.id === selectedTypeId) ?? types.data?.[0];
-  const loadError = types.error ?? branches.error ?? channels.error ?? statuses.error;
-  const isLoading = types.isLoading || branches.isLoading || channels.isLoading || statuses.isLoading;
-
   const subtypes = useQuery({
-    queryKey: ["ref-subtypes", selectedType?.id, "admin"],
-    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: selectedType!.id, include_inactive: true } })).data,
-    enabled: Boolean(selectedType?.id) && shouldLoadReferences,
+    queryKey: ["ref-subtypes", "admin"],
+    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { include_inactive: true } })).data,
+    enabled: shouldLoadReferences,
   });
+  const loadError = types.error ?? subtypes.error ?? branches.error ?? channels.error ?? statuses.error;
+  const isLoading = types.isLoading || subtypes.isLoading || branches.isLoading || channels.isLoading || statuses.isLoading;
 
   const invalidate = async (...keys: (string | readonly unknown[])[]) => Promise.all(keys.map((key) => qc.invalidateQueries({ queryKey: Array.isArray(key) ? key : [key] })));
   const save = async (action: () => Promise<unknown>, keys: (string | readonly unknown[])[], message: string) => {
@@ -129,7 +127,7 @@ export default function ReferenceData() {
 
   const openCreate = () => {
     if (section === "types") setModal({ kind: "type", value: { name: "", code: "", description: "" }, codeLocked: false });
-    if (section === "subtypes" && selectedType) setModal({ kind: "subtype", parentId: selectedType.id, value: "" });
+    if (section === "subtypes") setModal({ kind: "subtype", parentId: "", value: "" });
     if (section === "channels") setModal({ kind: "channel", value: "", isActive: true });
     if (section === "branches") setModal({ kind: "branch", value: { name: "", code: "" } });
   };
@@ -142,8 +140,8 @@ export default function ReferenceData() {
   };
   const saveSubtype = () => {
     if (!modal || modal.kind !== "subtype") return;
-    const request = modal.id ? api.patch(`/reference/fraud-subtypes/${modal.id}`, { name: modal.value.trim() }) : api.post("/reference/fraud-subtypes", { fraud_type_id: modal.parentId, name: modal.value.trim() });
-    void save(() => request, [["ref-subtypes", modal.parentId, "admin"], ["ref-subtypes"]], modal.id ? "Subtype updated." : "Subtype added.");
+    const request = modal.id ? api.patch(`/reference/fraud-subtypes/${modal.id}`, { name: modal.value.trim(), fraud_type_id: modal.parentId || null }) : api.post("/reference/fraud-subtypes", { fraud_type_id: modal.parentId || null, name: modal.value.trim() });
+    void save(() => request, [["ref-subtypes", "admin"], ["ref-subtypes"]], modal.id ? "Subtype updated." : "Subtype added.");
   };
   const saveBranch = () => {
     if (!modal || modal.kind !== "branch") return;
@@ -166,7 +164,7 @@ export default function ReferenceData() {
     const next = !item.is_active;
     if (!next && !window.confirm(`Deactivate “${item.name}”? It will no longer be offered for new incidents. Historical incident records remain unchanged.`)) return;
     const endpoint = kind === "type" ? `/reference/fraud-types/${item.id}` : kind === "subtype" ? `/reference/fraud-subtypes/${item.id}` : `/reference/branches/${item.id}`;
-    const keys: (string | readonly unknown[])[] = kind === "type" ? [["ref-types", "admin"], ["ref-types"], ["incident-categories"]] : kind === "subtype" ? [["ref-subtypes", selectedType?.id, "admin"], ["ref-subtypes"]] : [["ref-branches", "admin"], ["ref-branches"], ["incident-branches"]];
+    const keys: (string | readonly unknown[])[] = kind === "type" ? [["ref-types", "admin"], ["ref-types"], ["incident-categories"]] : kind === "subtype" ? [["ref-subtypes", "admin"], ["ref-subtypes"]] : [["ref-branches", "admin"], ["ref-branches"], ["incident-branches"]];
     await save(() => api.patch(endpoint, { is_active: next }), keys, `${label[0].toUpperCase()}${label.slice(1)} ${next ? "reactivated" : "deactivated"}; historical records are unchanged.`);
   };
   const toggleChannel = async (item: ManagedChannel) => {
@@ -177,7 +175,7 @@ export default function ReferenceData() {
   };
 
   if (isLoading) return <LoadingState label="Loading reference data" />;
-  if (loadError) return <ErrorState message={errorMessage(loadError)} onRetry={() => { void types.refetch(); void branches.refetch(); void channels.refetch(); void statuses.refetch(); }} />;
+  if (loadError) return <ErrorState message={errorMessage(loadError)} onRetry={() => { void types.refetch(); void subtypes.refetch(); void branches.refetch(); void channels.refetch(); void statuses.refetch(); }} />;
 
   const currentSection = availableSections.find((item) => item.id === section) ?? availableSections[0];
 
@@ -197,8 +195,8 @@ export default function ReferenceData() {
     <section role="tabpanel" aria-label={currentSection.label} className="space-y-4">
       {section === "departments" ? <OrganizationAdmin embedded /> : <>
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-        <div><h2 className="text-lg font-semibold text-ink-strong">{currentSection.label}</h2><p className="mt-1 max-w-3xl text-sm text-ink-muted">{section === "types" ? "Configure approved incident types and their ID prefixes. Codes cannot be changed after an ID has been issued." : section === "subtypes" ? "Manage subtypes under one selected incident type. Existing incident classifications are preserved." : section === "channels" ? "Maintain the channel choices available during registration. Deactivated channels remain available for historical display." : section === "branches" ? "Maintain responsible branch choices. Historical incidents retain their original branch reference." : "Review application-controlled values. Severity and incident statuses are governed by the approved workflow."}</p></div>
-        {section !== "workflow" && <button type="button" className={buttonPrimary} onClick={openCreate} disabled={section === "subtypes" && (!selectedType || !selectedType.is_active)} title={section === "subtypes" && selectedType && !selectedType.is_active ? "Subtypes can only be added under an active incident type." : undefined}><Plus size={16} aria-hidden /><AddLabel section={section} /></button>}
+        <div><h2 className="text-lg font-semibold text-ink-strong">{currentSection.label}</h2><p className="mt-1 max-w-3xl text-sm text-ink-muted">{section === "types" ? "Configure approved incident types and their ID prefixes. Codes cannot be changed after an ID has been issued." : section === "subtypes" ? "Manage subtypes independently. Linking an incident type is optional." : section === "channels" ? "Maintain the channel choices available during registration. Deactivated channels remain available for historical display." : section === "branches" ? "Maintain responsible branch choices. Historical incidents retain their original branch reference." : "Review application-controlled values. Severity and incident statuses are governed by the approved workflow."}</p></div>
+        {section !== "workflow" && <button type="button" className={buttonPrimary} onClick={openCreate}><Plus size={16} aria-hidden /><AddLabel section={section} /></button>}
       </div>
 
       {section !== "workflow" && <FilterControls query={query} setQuery={setQuery} status={statusFilter} setStatus={setStatusFilter} placeholder={`Search ${section === "types" ? "incident types or codes" : section === "subtypes" ? "subtypes" : section === "channels" ? "channels" : "branches"}`} />}
@@ -208,10 +206,7 @@ export default function ReferenceData() {
       </div>}
       {section === "types" && ownershipType && <FraudTypeOwnershipPanel key={ownershipType.id} type={ownershipType} onClose={() => setOwnershipType(null)} />}
 
-      {section === "subtypes" && <div className="space-y-3">
-        <div className="max-w-xl"><label htmlFor="subtype-parent" className="mb-1 block text-sm font-medium text-ink-strong">Parent incident type</label><div className="relative"><select id="subtype-parent" className={`${inputClass} appearance-none pr-9`} value={selectedType?.id ?? ""} onChange={(event) => setSelectedTypeId(event.target.value)}><option value="" disabled>Select an incident type</option>{(types.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}{!item.is_active ? " (Inactive)" : ""}</option>)}</select><ChevronDown className="pointer-events-none absolute right-3 top-2.5 text-ink-muted" size={16} /></div></div>
-        {!selectedType ? <EmptyState title="No incident type selected" description="Add or select an incident type before managing subtypes." /> : <div className="overflow-hidden rounded-lg border border-line bg-white"><div className="border-b border-line bg-surface-alt px-4 py-3 text-sm"><span className="text-ink-muted">Subtypes for </span><strong className="text-ink-strong">{selectedType.name}</strong></div>{subtypes.isLoading ? <LoadingState label="Loading subtypes" /> : visibleSubtypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Subtype</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleSubtypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "subtype", id: item.id, parentId: selectedType.id, value: item.name })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "subtype")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No subtypes match" description="Add a subtype for this incident type or adjust the search and status filter." />}</div>}
-      </div>}
+      {section === "subtypes" && <div className="overflow-hidden rounded-lg border border-line bg-white">{subtypes.isLoading ? <LoadingState label="Loading subtypes" /> : visibleSubtypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Subtype</th><th className="px-4 py-3">Optional incident type</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleSubtypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3 text-ink-muted">{types.data?.find((type) => type.id === item.fraud_type_id)?.name ?? "Independent"}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "subtype", id: item.id, parentId: item.fraud_type_id ?? "", value: item.name })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "subtype")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No subtypes match" description="Add a subtype or adjust the search and status filter." />}</div>}
 
       {section === "channels" && <div className="overflow-hidden rounded-lg border border-line bg-white">{visibleChannels.length ? <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Reporting channel</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleChannels.map((item) => <tr key={item.name} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "channel", originalName: item.name, value: item.name, isActive: item.is_active })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleChannel(item)}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No reporting channels match" description="Add a channel or adjust the search and status filter." />}</div>}
 
@@ -236,7 +231,7 @@ export default function ReferenceData() {
         <ModalActions busy={busy} onCancel={() => setModal(null)} />
       </form>}
       {modal.kind === "subtype" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); saveSubtype(); }}>
-        <div className="rounded-md bg-surface-alt p-3 text-sm"><span className="text-ink-muted">Parent incident type: </span><strong>{(types.data ?? []).find((item) => item.id === modal.parentId)?.name ?? "Not available"}</strong></div>
+        <label className="block text-sm font-medium text-ink-strong">Incident type <span className="font-normal text-ink-muted">(optional)</span><select className={`${inputClass} mt-1 font-normal`} value={modal.parentId} onChange={(event) => setModal({ ...modal, parentId: event.target.value })}><option value="">Independent subtype</option>{(types.data ?? []).filter((type) => type.is_active).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
         <label className="block text-sm font-medium text-ink-strong">Subtype name <span className="text-danger">*</span><input autoFocus className={`${inputClass} mt-1 font-normal`} maxLength={150} required value={modal.value} onChange={(event) => setModal({ ...modal, value: event.target.value })} /></label>
         <ModalActions busy={busy} onCancel={() => setModal(null)} />
       </form>}
@@ -273,7 +268,7 @@ function dialogTitle(modal: ModalState) {
 
 function dialogDescription(modal: ModalState) {
   if (modal.kind === "type") return "Use the approved business name and registry code. Changes are recorded in the audit trail.";
-  if (modal.kind === "subtype") return "This subtype will be available under its selected parent incident type.";
+  if (modal.kind === "subtype") return "The incident type link is optional. Historical incident selections remain unchanged.";
   if (modal.kind === "branch") return "Branch code is optional. A branch referenced by historical incidents cannot be renamed.";
   return "Maintain one channel value. Existing incident records retain their saved channel.";
 }

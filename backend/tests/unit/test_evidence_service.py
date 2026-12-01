@@ -101,6 +101,7 @@ def test_filename_is_display_only_and_traversal_is_removed():
     ("note.txt", b"synthetic evidence\n", "text/plain"),
     ("data.csv", b"date,amount\n2026-01-01,10\n", "text/csv"),
     ("photo.png", b"\x89PNG\r\n\x1a\nsynthetic", "image/png"),
+    ("photo.webp", b"RIFF\x00\x00\x00\x00WEBPsynthetic", "image/webp"),
 ])
 def test_detects_supported_content(filename, content, expected):
     assert evidence.detect_media_type(filename, content) == expected

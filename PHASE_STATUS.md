@@ -1,5 +1,13 @@
 # EFM-FIR Status
 
+## Increment 17 implementation in progress (2026-12-01)
+
+- Fraud subtypes can now be maintained without a parent Fraud Type; existing parent links remain optional metadata. Incident category and subtype selections are independent, while both selected values must be active. Forward-only migration `0015` makes the existing subtype parent column nullable; it has not been applied.
+- Evidence accepts WebP by content signature and now exposes the server-configured upload limit and allowed extensions to authorized upload users. The incident evidence UI provides an authenticated preview modal for clean-scanned images and PDFs; DOCX remains download-only after a clean scan. Scanner execution is still synchronous and remains quarantined if no approved scanner is configured.
+- The application shell includes a compact assistant entry point only when the synthetic Intelligence deployment is confirmed enabled and the user has the existing incident-view permission. It uses the existing synthetic query/conversation API and does not make production or real-record data available.
+- Focused safe backend tests: 29 passed after rerunning outside the sandbox because Windows denied writes to isolated evidence temp folders. Frontend TypeScript and production build passed. No browser, PostgreSQL, migration execution, scanner installation, or email/escalation configuration was tested. Department users remain coordination-scoped; no direct incident-view grant was added.
+- Automatic escalation, manager approval, email/Outlook delivery, and an asynchronous durable scanner queue remain unimplemented pending approved policy/recipient/provider configuration and an operational job mechanism. This increment is not complete for UAT acceptance.
+
 ## EFM Intelligence Increment 5 stabilization (2026-11-27)
 
 - Added a distinct typed execution lifecycle to intelligence responses: planner status, response outcome, execution method, explanation status, and explicit model/fallback booleans. Provider configuration/availability no longer implies that the model contributed to a particular answer. Rejected model plans remain classified as rejected even when the deterministic fallback produces a supported answer.

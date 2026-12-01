@@ -60,6 +60,13 @@ def _raise_evidence_error(exc: EvidenceError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
 
 
+@router.get("/evidence-upload-policy")
+def evidence_upload_policy(_: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_UPLOAD))):
+    settings = get_settings()
+    return {"max_upload_bytes": settings.evidence_max_upload_bytes,
+            "allowed_extensions": [".pdf", ".docx", ".jpg", ".jpeg", ".png", ".webp", ".txt", ".csv", ".xlsx"]}
+
+
 @router.post("", response_model=IncidentDetail, status_code=status.HTTP_201_CREATED)
 def create(
     body: IncidentCreate,

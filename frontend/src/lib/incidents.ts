@@ -166,8 +166,8 @@ export const incidentApi = {
   list: async (params: Record<string, string | number>) => (await api.get<IncidentPage>("/incidents", { params })).data,
   detail: async (id: string) => (await api.get<IncidentDetail>(`/incidents/${id}`)).data,
   categories: async () => (await api.get<RefItem[]>("/reference/fraud-types")).data,
-  types: async (categoryId: string) =>
-    (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
+  types: async (_categoryId?: string) =>
+    (await api.get<RefItem[]>("/reference/fraud-subtypes")).data,
   statuses: async () => (await api.get<RefItem[]>("/reference/statuses")).data,
   channels: async () => (await api.get<string[]>("/reference/channels")).data,
 };

@@ -34,7 +34,7 @@ class RefCreate(BaseModel):
 
 
 class SubtypeCreate(RefCreate):
-    fraud_type_id: uuid.UUID
+    fraud_type_id: uuid.UUID | None = None
 
 
 class FraudTypeCreate(RefCreate):
@@ -84,6 +84,7 @@ class ReferenceUpdate(BaseModel):
 
 class SubtypeUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
+    fraud_type_id: uuid.UUID | None = None
     is_active: bool | None = None
 
     @field_validator("name", mode="before")
@@ -160,14 +161,16 @@ def statuses(_: AuthContext = Depends(_READ), db: Session = Depends(get_db)):
 
 @router.get("/fraud-subtypes", response_model=list[RefItem])
 def fraud_subtypes(
-    fraud_type_id: uuid.UUID,
+    fraud_type_id: uuid.UUID | None = None,
     include_inactive: bool = False,
     ctx: AuthContext = Depends(_READ),
     db: Session = Depends(get_db),
 ):
     if include_inactive and REFERENCE_MANAGE not in ctx.permissions:
         raise HTTPException(403, "Reference administration permission is required to view inactive subtypes")
-    stmt = select(FraudSubtype).where(FraudSubtype.fraud_type_id == fraud_type_id).order_by(FraudSubtype.name)
+    stmt = select(FraudSubtype).order_by(FraudSubtype.name)
+    if fraud_type_id is not None:
+        stmt = stmt.where(FraudSubtype.fraud_type_id == fraud_type_id)
     if not include_inactive:
         stmt = stmt.where(FraudSubtype.is_active.is_(True))
     rows = db.scalars(stmt).all()
@@ -280,18 +283,20 @@ def update_fraud_category(category_id: uuid.UUID, body: ReferenceUpdate,
 
 @router.post("/fraud-subtypes", response_model=RefItem, status_code=201)
 def create_fraud_subtype(body: SubtypeCreate, ctx: AuthContext = Depends(require_permission(REFERENCE_MANAGE)), db: Session = Depends(get_db)):
-    parent = db.get(FraudType, body.fraud_type_id)
+    parent = db.get(FraudType, body.fraud_type_id) if body.fraud_type_id else None
     name = body.name.strip()
-    if parent is None or not parent.is_active or not name:
-        raise HTTPException(422, "Select an active fraud category and provide a subtype name")
-    exists = db.scalar(select(FraudSubtype.id).where(FraudSubtype.fraud_type_id == parent.id, FraudSubtype.name.ilike(name)))
+    if not name or (body.fraud_type_id and (parent is None or not parent.is_active)):
+        raise HTTPException(422, "Select an active parent type when provided and enter a subtype name")
+    duplicate = select(FraudSubtype.id).where(func.lower(FraudSubtype.name) == name.lower())
+    duplicate = duplicate.where(FraudSubtype.fraud_type_id == parent.id if parent else FraudSubtype.fraud_type_id.is_(None))
+    exists = db.scalar(duplicate)
     if exists:
-        raise HTTPException(409, "Fraud type already exists under this category")
-    row = FraudSubtype(fraud_type_id=parent.id, name=name)
+        raise HTTPException(409, "Subtype already exists for this parent (or as an independent subtype)")
+    row = FraudSubtype(fraud_type_id=parent.id if parent else None, name=name)
     db.add(row)
     db.flush()
     record_audit(db, user_id=ctx.user.id, action="REFERENCE_FRAUD_TYPE_CREATED", record_type="reference", record_ref=str(row.id),
-        new_value={"category_id": str(parent.id), "name": name})
+        new_value={"category_id": str(parent.id) if parent else None, "name": name})
     db.commit()
     return RefItem(id=row.id, name=row.name, is_active=row.is_active, fraud_type_id=row.fraud_type_id)
 
@@ -309,16 +314,22 @@ def update_fraud_subtype(subtype_id: uuid.UUID, body: SubtypeUpdate,
     if used and changes.get("name", row.name) != row.name:
         raise HTTPException(409, "A type used by historical incidents cannot be renamed; deactivate it and add a replacement")
     name = changes.get("name", row.name)
-    if not name or db.scalar(select(FraudSubtype.id).where(
-        FraudSubtype.fraud_type_id == row.fraud_type_id,
+    next_parent_id = changes.get("fraud_type_id", row.fraud_type_id)
+    parent = db.get(FraudType, next_parent_id) if next_parent_id else None
+    if next_parent_id and (parent is None or not parent.is_active):
+        raise HTTPException(422, "The selected parent type must be active")
+    duplicate = select(FraudSubtype.id).where(
+        FraudSubtype.fraud_type_id == next_parent_id if next_parent_id else FraudSubtype.fraud_type_id.is_(None),
         func.lower(FraudSubtype.name) == name.lower(), FraudSubtype.id != row.id,
-    )):
-        raise HTTPException(409, "Fraud type name is invalid or already used in this category")
-    old = {key: getattr(row, key) for key in changes}
+    )
+    if not name or db.scalar(duplicate):
+        raise HTTPException(409, "Subtype name is invalid or already used with this parent")
+    old = {key: (str(getattr(row, key)) if isinstance(getattr(row, key), uuid.UUID) else getattr(row, key)) for key in changes}
+    audit_changes = {key: (str(value) if isinstance(value, uuid.UUID) else value) for key, value in changes.items()}
     for key, value in changes.items():
         setattr(row, key, value)
     record_audit(db, user_id=ctx.user.id, action="REFERENCE_FRAUD_TYPE_UPDATED", record_type="reference",
-        record_ref=str(row.id), previous_value=old, new_value=changes)
+        record_ref=str(row.id), previous_value=old, new_value=audit_changes)
     db.commit()
     return RefItem(id=row.id, name=row.name, is_active=row.is_active, fraud_type_id=row.fraud_type_id)
 

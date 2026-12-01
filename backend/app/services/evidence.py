@@ -33,6 +33,7 @@ _ALLOWED = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
     ".txt": "text/plain",
     ".csv": "text/csv",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -57,7 +58,7 @@ def safe_filename(value: str | None) -> str:
         raise EvidenceError(422, "Evidence filename is empty or too long.")
     suffix = Path(name).suffix.casefold()
     if suffix not in _ALLOWED:
-        raise EvidenceError(422, "Allowed evidence types are PDF, PNG, JPEG, TXT, CSV, XLSX, and DOCX.")
+        raise EvidenceError(422, "Allowed evidence types are PDF, PNG, JPEG, WebP, TXT, CSV, XLSX, and DOCX.")
     return name
 
 
@@ -72,6 +73,8 @@ def detect_media_type(filename: str, content: bytes) -> str:
         detected = "image/png"
     elif content.startswith(b"\xff\xd8\xff"):
         detected = "image/jpeg"
+    elif len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        detected = "image/webp"
     elif content.startswith(b"PK\x03\x04"):
         detected = _detect_ooxml(content)
     else:

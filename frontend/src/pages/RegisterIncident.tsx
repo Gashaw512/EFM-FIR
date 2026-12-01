@@ -54,9 +54,8 @@ export default function RegisterIncident() {
   const [branchId, setBranchId] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
   const types = useQuery({
-    queryKey: ["incident-types", categoryId],
-    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
-    enabled: !!categoryId,
+    queryKey: ["incident-subtypes"],
+    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes")).data,
   });
   const typeOwnership = useQuery({
     queryKey: ["fraud-type-ownership", categoryId],
@@ -137,7 +136,7 @@ export default function RegisterIncident() {
   const validateReferences = () => {
     const errors: Record<string, string> = {};
     if (!categoryId) errors.category = "Choose a fraud incident type from the approved list.";
-    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose a subtype from the selected type or clear this optional field.";
+    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose an active subtype or clear this optional field.";
     if (branchSearch && !branchId) errors.branch = "Choose a branch from the approved list or clear this optional field.";
     if (recoveryExceedsLoss) errors.recovered = "Amount recovered cannot exceed financial loss.";
     setValidationErrors(errors);
@@ -172,7 +171,7 @@ export default function RegisterIncident() {
             </>, true)}
             {field("Incident Registry ID preview", "incident-id", <div id="incident-id" className={`${inputClass} flex items-center justify-between gap-2 bg-surface-alt font-semibold text-ink-strong`} aria-live="polite"><span>{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "Code not configured" : "Select an incident type")}</span><span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-muted">Preview</span></div>)}
             {field("Fraud subtype (optional)", "fraud-type", <>
-              <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={!categoryId || types.isLoading} onChange={(event) => {
+              <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={types.isLoading} onChange={(event) => {
                 const text = event.target.value;
                 const match = types.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
                 setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? ""); setValidationErrors((current) => ({ ...current, subtype: "" }));

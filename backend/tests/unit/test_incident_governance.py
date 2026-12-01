@@ -23,6 +23,38 @@ class Session:
         self.committed = True
 
 
+def test_incident_subtype_is_validated_independently_from_category():
+    from app.models import FraudSubtype, FraudType
+    from app.services.incidents import _validate_type_pair
+
+    category_id, subtype_id = uuid4(), uuid4()
+    category = SimpleNamespace(id=category_id, is_active=True)
+    subtype = SimpleNamespace(id=subtype_id, is_active=True, fraud_type_id=uuid4())
+    db = Session({(FraudType, category_id): category, (FraudSubtype, subtype_id): subtype})
+
+    _validate_type_pair(db, category_id, subtype_id)
+
+
+def test_inactive_subtype_cannot_be_selected_for_new_incident():
+    from app.models import FraudSubtype, FraudType
+    from app.services.incidents import _validate_type_pair
+
+    category_id, subtype_id = uuid4(), uuid4()
+    category = SimpleNamespace(id=category_id, is_active=True)
+    subtype = SimpleNamespace(id=subtype_id, is_active=False, fraud_type_id=None)
+    db = Session({(FraudType, category_id): category, (FraudSubtype, subtype_id): subtype})
+
+    with pytest.raises(HTTPException) as error:
+        _validate_type_pair(db, category_id, subtype_id)
+    assert error.value.status_code == 422
+
+
+def test_subtype_reference_can_be_created_without_parent_type():
+    from app.api.reference import SubtypeCreate
+
+    assert SubtypeCreate(name="Independent scheme").fraud_type_id is None
+
+
 @pytest.mark.parametrize(("current_name", "target_name"), [
     ("Submitted", "Under Review"),
     ("Submitted", "Rejected"),

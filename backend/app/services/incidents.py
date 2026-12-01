@@ -434,15 +434,15 @@ def _detail(
     )
 
 
-def _validate_type_pair(db: Session, category_id: uuid.UUID, subtype_id: uuid.UUID | None) -> None:
-    category = db.get(FraudType, category_id)
-    if category is None or not category.is_active:
+def _validate_type_pair(db: Session, category_id: uuid.UUID | None, subtype_id: uuid.UUID | None) -> None:
+    category = db.get(FraudType, category_id) if category_id is not None else None
+    if category_id is not None and (category is None or not category.is_active):
         raise HTTPException(422, "Fraud category is not available")
     if subtype_id is None:
         return
     subtype = db.get(FraudSubtype, subtype_id)
-    if subtype is None or not subtype.is_active or subtype.fraud_type_id != category_id:
-        raise HTTPException(422, "Fraud type does not belong to the selected category")
+    if subtype is None or not subtype.is_active:
+        raise HTTPException(422, "Fraud subtype is not available")
 
 
 def _status(db: Session, name: str) -> IncidentStatus:
@@ -684,10 +684,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     next_category = provided.get("fraud_category_id", incident.fraud_type_id)
     next_type = provided.get("fraud_type_id", incident.fraud_subtype_id)
     if "fraud_category_id" in provided or "fraud_type_id" in provided:
-        if next_category is None and next_type is not None:
-            raise HTTPException(422, "Fraud type cannot be set without a fraud category")
-        if next_category is not None:
-            _validate_type_pair(db, next_category, next_type)
+        _validate_type_pair(db, next_category, next_type)
 
     financial_loss = provided.get("financial_loss", financial.actual_loss if financial else None)
     recovered = provided.get("amount_recovered", financial.recovered_amount if financial else None)

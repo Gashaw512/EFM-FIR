@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../lib/auth";
 import WegagenLogo from "./WegagenLogo";
+import GlobalIntelligenceAssistant from "./GlobalIntelligenceAssistant";
 import { NAV_ITEMS } from "./navigation";
 
 export default function Layout() {
@@ -114,6 +115,7 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+      <GlobalIntelligenceAssistant />
     </div>
   );
 }

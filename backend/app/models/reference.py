@@ -27,8 +27,8 @@ class FraudSubtype(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "fraud_subtypes"
     __table_args__ = (UniqueConstraint("fraud_type_id", "name", name="uq_fraud_subtypes_type_name"),)
 
-    fraud_type_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("fraud_types.id", ondelete="RESTRICT"), nullable=False, index=True
+    fraud_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fraud_types.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
