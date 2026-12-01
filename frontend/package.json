@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test:intelligence-chat": "node scripts/test-intelligence-chat.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

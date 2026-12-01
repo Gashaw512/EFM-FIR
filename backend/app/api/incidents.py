@@ -5,6 +5,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,8 @@ from app.core.permissions import (
     ENTITY_SENSITIVE_VIEW,
     INCIDENT_CREATE,
     INCIDENT_EDIT,
+    INCIDENT_EVIDENCE_UPLOAD,
+    INCIDENT_EVIDENCE_VIEW,
     INCIDENT_OVERSIGHT_VIEW,
     INCIDENT_REVIEW,
     INCIDENT_VIEW,
@@ -37,9 +40,31 @@ from app.schemas.incident import (
 from app.services import incidents as svc
 from app.services.audit import record_audit
 from app.services.incident_import import ImportFileError, MAX_FILE_BYTES, analyze_import
+from app.schemas.evidence import EvidenceRecord
+from app.services import evidence as evidence_svc
+from app.services.evidence import EvidenceError
+from app.core.config import get_settings
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 _READ = require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW)
+
+
+def _evidence_incident(db: Session, incident_id: uuid.UUID) -> Incident:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise HTTPException(404, "Incident not found")
+    return incident
+
+
+def _raise_evidence_error(exc: EvidenceError) -> None:
+    raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+
+
+@router.get("/evidence-upload-policy")
+def evidence_upload_policy(_: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_UPLOAD))):
+    settings = get_settings()
+    return {"max_upload_bytes": settings.evidence_max_upload_bytes,
+            "allowed_extensions": [".pdf", ".docx", ".jpg", ".jpeg", ".png", ".webp", ".txt", ".csv", ".xlsx"]}
 
 
 @router.post("", response_model=IncidentDetail, status_code=status.HTTP_201_CREATED)
@@ -285,6 +310,96 @@ def detail(
             )
         db.commit()
     return result
+
+
+@router.get("/{incident_id}/evidence", response_model=list[EvidenceRecord])
+def list_evidence(
+    incident_id: uuid.UUID,
+    ctx: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_VIEW)),
+    db: Session = Depends(get_db),
+):
+    if INCIDENT_VIEW not in ctx.permissions:
+        raise HTTPException(403, "You do not have permission to view this incident's evidence")
+    incident = _evidence_incident(db, incident_id)
+    items = evidence_svc.list_incident_evidence(db, incident, ctx.user.id)
+    record_audit(db, user_id=ctx.user.id, action="INCIDENT_EVIDENCE_LIST_VIEWED", record_type="incident",
+                 record_ref=incident.incident_ref, new_value={"evidence_count": len(items)})
+    db.commit()
+    return items
+
+
+@router.post("/{incident_id}/evidence", response_model=EvidenceRecord, status_code=status.HTTP_201_CREATED)
+async def upload_evidence(
+    incident_id: uuid.UUID,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_UPLOAD)),
+    db: Session = Depends(get_db),
+):
+    if INCIDENT_EDIT not in ctx.permissions or INCIDENT_EVIDENCE_VIEW not in ctx.permissions:
+        raise HTTPException(403, "You do not have permission to add evidence to this incident")
+    incident = _evidence_incident(db, incident_id)
+    limit = get_settings().evidence_max_upload_bytes
+    content = await file.read(limit + 1)
+    await file.close()
+    try:
+        return evidence_svc.upload_incident_evidence(db, incident, ctx.user.id, file.filename or "", content)
+    except EvidenceError as exc:
+        _raise_evidence_error(exc)
+
+
+@router.get("/{incident_id}/evidence/{evidence_ref}", response_model=EvidenceRecord)
+def evidence_metadata(
+    incident_id: uuid.UUID,
+    evidence_ref: str,
+    ctx: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_VIEW)),
+    db: Session = Depends(get_db),
+):
+    if INCIDENT_VIEW not in ctx.permissions:
+        raise HTTPException(403, "You do not have permission to view this incident's evidence")
+    incident = _evidence_incident(db, incident_id)
+    try:
+        item, metadata = evidence_svc.get_incident_evidence(db, incident, evidence_ref)
+        record_audit(db, user_id=ctx.user.id, action="INCIDENT_EVIDENCE_METADATA_VIEWED", record_type="incident_evidence",
+                     record_ref=item.evidence_ref, new_value={"incident_reference": incident.incident_ref,
+                                                               "outcome": item.scan_status})
+        db.commit()
+        return metadata
+    except EvidenceError as exc:
+        _raise_evidence_error(exc)
+
+
+@router.post("/{incident_id}/evidence/{evidence_ref}/scan", response_model=EvidenceRecord)
+def rescan_evidence(
+    incident_id: uuid.UUID,
+    evidence_ref: str,
+    ctx: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_UPLOAD)),
+    db: Session = Depends(get_db),
+):
+    if INCIDENT_EDIT not in ctx.permissions or INCIDENT_EVIDENCE_VIEW not in ctx.permissions:
+        raise HTTPException(403, "You do not have permission to rescan evidence for this incident")
+    incident = _evidence_incident(db, incident_id)
+    try:
+        return evidence_svc.rescan_incident_evidence(db, incident, evidence_ref, ctx.user.id)
+    except EvidenceError as exc:
+        _raise_evidence_error(exc)
+
+
+@router.get("/{incident_id}/evidence/{evidence_ref}/download")
+def download_evidence(
+    incident_id: uuid.UUID,
+    evidence_ref: str,
+    ctx: AuthContext = Depends(require_permission(INCIDENT_EVIDENCE_VIEW)),
+    db: Session = Depends(get_db),
+):
+    if INCIDENT_VIEW not in ctx.permissions:
+        raise HTTPException(403, "You do not have permission to view this incident's evidence")
+    incident = _evidence_incident(db, incident_id)
+    try:
+        item, path, _metadata = evidence_svc.authorize_download(db, incident, evidence_ref, ctx.user.id)
+    except EvidenceError as exc:
+        _raise_evidence_error(exc)
+    return FileResponse(path, media_type=item.detected_media_type, filename=item.original_filename,
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.patch("/{incident_id}", response_model=IncidentDetail)

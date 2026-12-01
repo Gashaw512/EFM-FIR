@@ -145,12 +145,22 @@ def _detail(
         # Keep this projection authoritative so both detail scopes preserve the
         # nullable branch name returned by the joined incident query.
         item_fields["responsible_branch"] = responsible_branch
+        from app.services.organization import fraud_type_ownership, scenario_for_incident
+        legacy_scenario_fields = scenario_for_incident(db, incident.fraud_scenario_id, incident.incident_date)
+        legacy_scenario_fields = {key: value for key, value in legacy_scenario_fields.items() if key.startswith("fraud_scenario_")}
+        type_ownership = fraud_type_ownership(db, incident.fraud_type_id, when=incident.incident_date) if incident.fraud_type_id else None
         return IncidentDetail(
             **item_fields,
             view_scope="oversight",
             historical_excel_registrar=None,
             fraud_category_id=incident.fraud_type_id,
             fraud_type_id=incident.fraud_subtype_id,
+            **legacy_scenario_fields,
+            primary_department_id=type_ownership["primary_department_id"] if type_ownership else None,
+            supporting_department_ids=[item["id"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
+            primary_department_name=type_ownership["primary_department_name"] if type_ownership else None,
+            supporting_department_names=[item["name"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
+            ownership_needs_review=type_ownership["needs_review"] if type_ownership else False,
             branch_id=incident.branch_id,
             incident_date=incident.incident_date,
             date_reported=incident.date_reported,
@@ -375,12 +385,22 @@ def _detail(
     # Keep this projection authoritative so full-scope details preserve the
     # nullable branch name returned by the joined incident query.
     item_fields["responsible_branch"] = responsible_branch
+    from app.services.organization import fraud_type_ownership, scenario_for_incident
+    legacy_scenario_fields = scenario_for_incident(db, incident.fraud_scenario_id, incident.incident_date)
+    legacy_scenario_fields = {key: value for key, value in legacy_scenario_fields.items() if key.startswith("fraud_scenario_")}
+    type_ownership = fraud_type_ownership(db, incident.fraud_type_id, when=incident.incident_date) if incident.fraud_type_id else None
     return IncidentDetail(
         **item_fields,
         view_scope="full",
         historical_excel_registrar=incident.reporting_officer,
         fraud_category_id=incident.fraud_type_id,
         fraud_type_id=incident.fraud_subtype_id,
+        **legacy_scenario_fields,
+        primary_department_id=type_ownership["primary_department_id"] if type_ownership else None,
+        supporting_department_ids=[item["id"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
+        primary_department_name=type_ownership["primary_department_name"] if type_ownership else None,
+        supporting_department_names=[item["name"] for item in type_ownership["supporting_departments"]] if type_ownership else [],
+        ownership_needs_review=type_ownership["needs_review"] if type_ownership else False,
         branch_id=incident.branch_id,
         incident_date=incident.incident_date,
         date_reported=incident.date_reported,
@@ -414,15 +434,15 @@ def _detail(
     )
 
 
-def _validate_type_pair(db: Session, category_id: uuid.UUID, subtype_id: uuid.UUID | None) -> None:
-    category = db.get(FraudType, category_id)
-    if category is None or not category.is_active:
+def _validate_type_pair(db: Session, category_id: uuid.UUID | None, subtype_id: uuid.UUID | None) -> None:
+    category = db.get(FraudType, category_id) if category_id is not None else None
+    if category_id is not None and (category is None or not category.is_active):
         raise HTTPException(422, "Fraud category is not available")
     if subtype_id is None:
         return
     subtype = db.get(FraudSubtype, subtype_id)
-    if subtype is None or not subtype.is_active or subtype.fraud_type_id != category_id:
-        raise HTTPException(422, "Fraud type does not belong to the selected category")
+    if subtype is None or not subtype.is_active:
+        raise HTTPException(422, "Fraud subtype is not available")
 
 
 def _status(db: Session, name: str) -> IncidentStatus:
@@ -664,10 +684,7 @@ def update_incident(db: Session, incident_id: uuid.UUID, data: IncidentUpdate, a
     next_category = provided.get("fraud_category_id", incident.fraud_type_id)
     next_type = provided.get("fraud_type_id", incident.fraud_subtype_id)
     if "fraud_category_id" in provided or "fraud_type_id" in provided:
-        if next_category is None and next_type is not None:
-            raise HTTPException(422, "Fraud type cannot be set without a fraud category")
-        if next_category is not None:
-            _validate_type_pair(db, next_category, next_type)
+        _validate_type_pair(db, next_category, next_type)
 
     financial_loss = provided.get("financial_loss", financial.actual_loss if financial else None)
     recovered = provided.get("amount_recovered", financial.recovered_amount if financial else None)
@@ -781,6 +798,9 @@ def change_status(
     }
     if target.name not in transitions.get(current.name, set()):
         raise HTTPException(422, f"Status transition from {current.name} to {target.name} is not permitted")
+    independent_decisions = {"Under Review", "Pending Approval", "Closed", "Rejected"}
+    if target.name in independent_decisions and incident.registered_by_id == actor_id:
+        raise HTTPException(403, "The registering user cannot independently review, approve, reject, or close this incident.")
     incident.status_id = target.id
     incident.last_updated_by_id = actor_id
     db.add(
@@ -851,6 +871,8 @@ def change_confirmation(
     incident = db.get(Incident, incident_id)
     if incident is None:
         raise _not_found()
+    if incident.registered_by_id == actor_id:
+        raise HTTPException(403, "The registering user cannot independently confirm or reverse the fraud decision for this incident.")
     if incident.is_confirmed_fraud == data.is_confirmed_fraud:
         raise HTTPException(422, "Incident already has this confirmation status")
     before = incident.is_confirmed_fraud

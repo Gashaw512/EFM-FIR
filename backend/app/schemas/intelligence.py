@@ -1,9 +1,9 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 EntityType = Literal["Individual", "Organization", "Unknown"]
 AssociationStatus = Literal["Suspected", "Confirmed", "Reported", "Unknown", "Cleared"]
@@ -11,6 +11,59 @@ IndicatorType = Literal[
     "Bank Account", "Beneficiary Account", "Telephone Number", "Email Address", "Device Identifier",
     "IP Address", "Digital Wallet", "Card Reference", "Transaction Reference", "Merchant Identifier", "Other",
 ]
+
+
+class IntelligenceOperationEvidence(BaseModel):
+    """Typed deterministic evidence for one allow-listed synthetic analysis."""
+
+    model_config = ConfigDict(extra="allow")
+    capability: str
+    answer: str
+    reporting_period: dict[str, Any] | None = None
+    facts: dict[str, Any] = Field(default_factory=dict)
+    source: str
+    calculation: str
+    interpretation: str
+    citations: list[str] = Field(default_factory=list)
+
+
+class IntelligenceResponse(BaseModel):
+    """Stable outer response shared by assistant, fallback, and clarification paths."""
+
+    model_config = ConfigDict(extra="allow")
+    answer: str
+    mode: str
+    mode_label: str
+    source: str
+    generated_at: datetime
+    reporting_period: dict[str, Any]
+    calculation: str
+    facts: dict[str, Any] = Field(default_factory=dict)
+    interpretation: str
+    citations: list[str] = Field(default_factory=list)
+    answer_kind: Literal["analytics", "product_information", "unsupported", "clarification", "execution_error"] | None = None
+    conversation_id: uuid.UUID | None = None
+    ai_summary: str | None = None
+    ai_fallback_reason: str | None = None
+    interpretation_engine: str | None = None
+    planned_operations: list[str] = Field(default_factory=list)
+    analysis_results: list[IntelligenceOperationEvidence] = Field(default_factory=list)
+    planner_status: Literal[
+        "model_not_needed", "model_used", "model_unavailable", "provider_timeout",
+        "provider_error", "invalid_model_output", "rejected_model_plan",
+    ]
+    response_status: Literal[
+        "answer_ready", "unsupported_request", "clarification_required", "deterministic_fallback_failed",
+    ]
+    execution_method: Literal[
+        "model_planned_python", "python_analytics", "deterministic_fallback_used", "none",
+    ]
+    explanation_status: Literal[
+        "not_attempted", "generated", "provider_timeout", "provider_error",
+        "invalid_model_output", "rejected_model_output",
+    ]
+    model_used: bool = False
+    fallback_used: bool = False
 
 
 class EntityCreate(BaseModel):

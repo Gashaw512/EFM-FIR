@@ -37,6 +37,7 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("fraud_types.id"), nullable=True, index=True
     )
     fraud_subtype_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_subtypes.id"))
+    fraud_scenario_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("fraud_scenarios.id", ondelete="RESTRICT"), index=True)
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("incident_sources.id"))
     status_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incident_statuses.id"), nullable=True, index=True

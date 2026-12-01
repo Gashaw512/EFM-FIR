@@ -4,6 +4,8 @@ This roadmap keeps the current FastAPI/PostgreSQL and React/TypeScript architect
 
 > **Current status:** The Phase 3–5 incident, entity, victim, indicator, import, dashboard and reporting code is substantially implemented; the original phase descriptions below are planning history and should not be read as a claim that these modules are absent. Current gaps and verification evidence are tracked in [PHASE_STATUS.md](PHASE_STATUS.md), [UAT_TEST_PLAN.md](UAT_TEST_PLAN.md), and [IMPLEMENTATION_CHECKLIST.md](IMPLEMENTATION_CHECKLIST.md). Production readiness remains unverified.
 
+> **Coordination update (30 November 2026):** Persistent incident-linked requests, department membership scoping, response review, secure request/response attachment links, scoped dashboard/report metrics, and request last-activity display are present in source through migration `0014`. The revised routing workflow distinguishes mapped normal recipients from reasoned exceptions using existing assignment authority. These changes have database-independent test coverage; database migration execution and browser/UAT acceptance remain unverified. No policy approval is implied.
+
 ## Phase 1 — Foundation (repository status: implemented; verify as needed)
 
 - FastAPI, SQLAlchemy 2, PostgreSQL, Alembic, Pydantic, React, TypeScript, Vite, Tailwind, core settings, health checks, and reference models exist.
@@ -73,3 +75,21 @@ This roadmap keeps the current FastAPI/PostgreSQL and React/TypeScript architect
 4. Add synthetic regression tests and frontend tests for changed behavior.
 5. Verify test database target before any suite that rebuilds schemas; run backend tests, frontend tests, and frontend build as applicable.
 6. Report actual commands/results, migration implications, unresolved decisions, and remaining risks. Do not claim unrun checks passed.
+
+## Increment 15 source status
+
+The latest source and verification status is recorded in [Increment 15 implementation status](INCREMENT_15_IMPLEMENTATION_STATUS.md). It supersedes older source statements that request creation requires an ownership mapping. Fraud Type ownership is routing guidance; when no effective mapping exists, the requester selects an active department. Routing outside a configured or conflicting mapping remains separately controlled. This does not approve new permission policy or automatic escalation.
+
+## Increment 16 verification note
+
+The Department User selector contract now returns the active flag required by the client. Department administration exposes current primary/supporting Fraud Types and links to the same ownership editor/history used in the Fraud Incident Types section. The database model and migrations are unchanged. Source, unit tests, Python compilation, and frontend production build were verified; no PostgreSQL, browser, UAT, or deployment verification occurred. Full-chain offline SQL rendering remains limited by schema inspection in legacy revisions 0002 and earlier.
+
+## Operational Intelligence / Email Delivery source note (2026-12-01)
+
+The current source adds permission-checked deterministic operational questions through existing dashboard and coordination services, plus System Administrator configuration and explicit tests for an outbound TLS SMTP transport. It adds no new database, schema, roles, automatic notification policy, external model, or dependency. The implementation has focused database-independent tests; actual operational database access, browser role journey, mail-server connectivity, Microsoft 365 authentication approval, and production readiness remain unverified. See [Phase Status](PHASE_STATUS.md) and [Email Delivery Configuration](docs/EMAIL_DELIVERY_CONFIGURATION.md).
+
+The Notifications and AI Intelligence administration views are separated. Email settings support explicit administrator testing. Notification Engine Module 1 now provides the persistent outbox and bounded delivery/retry foundation; business event hooks, approved recipient policy, and editable templates remain future work.
+
+AI Intelligence Administration is a separate `system.health.manage`-protected route, apart from the employee Assistant and Notifications. Operational analysis remains deterministic and permission-scoped; an opt-in local Ollama service may explain validated aggregate results after an administrator configures and successfully checks it. The established 2 GiB inference guard remains in force. Knowledge indexing/retrieval and model training are not implemented. See the latest entry in `PHASE_STATUS.md`.
+
+Notification Engine Module 1 adds a forward-only persistent outbox and an opt-in worker foundation; workflow event hooks and approved recipient policies remain future work. See [Notification Engine](docs/NOTIFICATION_ENGINE.md). Do not enable the worker until migration `0016` and approved mail transport are verified.

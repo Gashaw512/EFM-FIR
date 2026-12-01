@@ -1,13 +1,13 @@
 # EFM-FIR Role and Access Control Assessment
 
-**Status:** source-based assessment and recommendation; approval required before changing role grants, user assignments, or workflow authority.  
+**Status:** original assessment below remains the policy baseline; this branch now contains a technical implementation of configurable roles and scoped Department User coordination described in the implementation delta at the end. It is not evidence of bank approval or a live account migration.
 **Scope:** current checked-out application source and repository documentation. No database was queried, no live user/role assignments were inspected, and no permission implementation was changed. This is not a certification, penetration test, or approval for production use.
 
 ## Executive assessment
 
 The five roles are real permission bundles, not merely labels. Backend endpoints enforce permission codes independently of frontend navigation, and `/auth/me` recomputes permissions from the user's current database role links on each request. A disabled user is rejected. Those are useful foundations.
 
-The principal governance weakness is role composition: `UserUpdate.roles` accepts multiple roles, the user interface permits selecting any combination, and permissions are combined additively. There is no prohibition on an administrator holding an operational role, an officer also holding a reviewer role, or one person being both EFM Supervisor and EFM Manager. This can defeat separation of duties. In particular, the application restricts draft submission to the registering user, but does not prevent that same user from taking a later review/status or confirmation action if the user also holds a role with `incident.review`.
+Role composition remains a governance risk: `UserUpdate.roles` accepts multiple roles, the user interface permits selecting combinations, and permissions are combined additively. Increment 15 adds a service-level, immutable-user-ID denial for the registrant's review/approval-like status transitions and fraud confirmation/reversal, so role combinations cannot bypass that check. Other incompatible role combinations and final bank-approved review, closure, and confirmation authority remain unresolved; see `INCREMENT_15_IMPLEMENTATION_STATUS.md`.
 
 Incident editing is also not scoped to the registered-by user, assigned officer, branch, or status. Any user with `incident.edit` can call the update API for any incident ID. The model has `assigned_officer_id`, but there is no assignment API/UI or assignment-scoped access rule. These are material record-level authorization gaps; changing role names alone will not fix them.
 
@@ -278,3 +278,16 @@ Victim PII is encrypted at rest and exact-match fields use HMAC lookup. The serv
 
 **Conclusion:** retain the five roles as the current baseline, but the victim model is not sufficiently scoped to claim need-to-know access. The immediate safe improvement is record-level access auditing. Grants of full victim fields to Officers or Managers, changes to current Supervisor reveal, and a new Auditor role require EFM, IAM, Information Security, Privacy/Records and (where applicable) Internal Audit approval.
 
+## Organizational access implementation delta (source-only)
+
+The continuation branch adds `EFM` and `DEPARTMENT` categories to database-backed role definitions, while preserving the original five EFM roles as starting templates. An active Department Request Participant template is added by new revision `0013`; existing user-role and role-permission associations are not rewritten. Role and permission management is integrated into User Administration. `AppUser` remains the only account identity, and category is derived from active role assignments rather than duplicated on the user row.
+
+Backend role configuration prevents Department roles from receiving non-coordination permissions, blocks custom role grants of protected administrative/sensitive permissions, and requires active department membership for effective Department User permissions. Legacy system role permissions are preserved; role editing may retain or remove sensitive grants already on that role, but cannot add new sensitive grants. The protected System Administrator role cannot be changed, self-privilege changes are blocked, assigned roles cannot be deactivated, and the final active System Administrator cannot be removed.
+
+The coordination service applies Department-category scoping independent of `view_all`, minimizes Department User projections, and checks current active membership. Fraud Type ownership provides a current routing recommendation but is not required to create a request: without a mapping, the EFM requester may select an active department. Routing outside a configured or conflicting map requires existing assignment authority and a reason. Department access is request assignment plus active membership, not all incidents of the type. No EFM role grants changed and no department notifications were added.
+
+**Verification boundary:** revision `0013` was not applied and no database was queried. A live user-role inventory, real-account migration, authenticated browser session, and PostgreSQL upgrade/schema verification remain unverified. The role, department and coordination defaults are implementation choices requested for this development task, not evidence of EFM/IAM/Information Security approval. Complete the named-role UAT and approval gates above before operational rollout.
+
+## Increment 15 current-source correction
+
+An earlier paragraph states that request creation requires an effective Fraud Type owner and restricts recipients to the mapped departments. That described the earlier implementation and is superseded: no effective map permits manual choice of an active department; outside/conflicting configured routing requires the existing assignment permission and a reason. Department User visibility remains actual-assignment plus active-membership scoped. No role grants changed. Refer to `INCREMENT_15_IMPLEMENTATION_STATUS.md`; management/IAM policy approval remains open.

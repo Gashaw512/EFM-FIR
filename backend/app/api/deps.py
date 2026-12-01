@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.security import TokenError, decode_access_token
 from app.db.session import get_db
 from app.models import AppUser, RevokedToken
-from app.services.rbac import permissions_for_user
+from app.services.rbac import category_for_user, permissions_for_user
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -22,6 +22,7 @@ class AuthContext:
     permissions: set[str]
     jti: str
     token_expires_at: datetime
+    user_category: str | None = None
 
 
 def _unauthorized() -> HTTPException:
@@ -51,6 +52,7 @@ def get_auth_context(
     return AuthContext(
         user=user,
         permissions=permissions_for_user(db, user.id),
+        user_category=category_for_user(db, user.id),
         jti=claims["jti"],
         token_expires_at=datetime.fromtimestamp(claims["exp"], UTC),
     )

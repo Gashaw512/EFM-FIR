@@ -21,6 +21,10 @@ const VictimRegistry = lazy(() => import("./pages/VictimRegistry"));
 const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
 const HistoricalIntelligence = lazy(() => import("./pages/HistoricalIntelligence"));
 const SystemStatus = lazy(() => import("./pages/SystemStatus"));
+const EfmIntelligence = lazy(() => import("./pages/EfmIntelligence"));
+const AiGovernance = lazy(() => import("./pages/AiGovernance"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const CoordinationWorkspace = lazy(() => import("./pages/CoordinationWorkspace"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
 function Home() {
@@ -39,9 +43,14 @@ export default function App() {
           <Route index element={<Home />} />
           <Route element={<ProtectedRoute permission="system.health.manage" />}>
             <Route path="status" element={<SystemStatus />} />
+            <Route path="notifications" element={<Notifications />} />
+            <Route path="ai-governance" element={<AiGovernance />} />
           </Route>
           <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"]} />}>
             <Route path="intelligence" element={<HistoricalIntelligence />} />
+          </Route>
+            <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view", "coordination.request.view"]} />}>
+            <Route path="efm-intelligence" element={<EfmIntelligence />} />
           </Route>
           <Route element={<ProtectedRoute permission="entity.view" />}>
             <Route path="entities" element={<EntityRegistry />} />
@@ -68,8 +77,12 @@ export default function App() {
           <Route element={<ProtectedRoute permission="report.view" />}>
             <Route path="reports" element={<Reports />} />
           </Route>
-          <Route element={<ProtectedRoute permission="reference.manage" />}>
+          <Route element={<ProtectedRoute anyPermissions={["reference.manage", "department.manage", "department.membership.manage"]} />}>
             <Route path="references" element={<ReferenceData />} />
+            <Route path="organization" element={<Navigate to="/references?section=departments" replace />} />
+          </Route>
+          <Route element={<ProtectedRoute permission="coordination.request.view" />}>
+            <Route path="coordination" element={<CoordinationWorkspace />} />
           </Route>
           <Route element={<ProtectedRoute permission="audit.view" />}>
             <Route path="audit" element={<AuditTrail />} />

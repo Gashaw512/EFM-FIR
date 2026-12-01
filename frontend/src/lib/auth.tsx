@@ -9,6 +9,7 @@ export interface CurrentUser {
   full_name: string;
   email: string | null;
   roles: string[];
+  user_category: "EFM" | "DEPARTMENT" | null;
   permissions: string[];
 }
 

@@ -92,6 +92,9 @@ export interface IncidentDetail extends IncidentListItem {
   historical_excel_registrar: string | null;
   fraud_category_id: string | null;
   fraud_type_id: string | null;
+  primary_department_name: string | null;
+  supporting_department_names: string[];
+  ownership_needs_review: boolean;
   incident_date: string | null;
   date_reported: string | null;
   detailed_description: string | null;
@@ -163,8 +166,8 @@ export const incidentApi = {
   list: async (params: Record<string, string | number>) => (await api.get<IncidentPage>("/incidents", { params })).data,
   detail: async (id: string) => (await api.get<IncidentDetail>(`/incidents/${id}`)).data,
   categories: async () => (await api.get<RefItem[]>("/reference/fraud-types")).data,
-  types: async (categoryId: string) =>
-    (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
+  types: async (_categoryId?: string) =>
+    (await api.get<RefItem[]>("/reference/fraud-subtypes")).data,
   statuses: async () => (await api.get<RefItem[]>("/reference/statuses")).data,
   channels: async () => (await api.get<string[]>("/reference/channels")).data,
 };

@@ -63,3 +63,11 @@ Record decision owner, approver, date, approved option, conditions, and related 
 **Recommendation:** keep Administrator denied; keep Manager masked by default; permit Officer reveal only if management approves a narrowly scoped operational need (such as a victim created by them or associated with an incident they may access); scope Supervisor reveal to an approved supervisory remit; keep Read-Only denied unless its audience and masked use are defined. Add an Auditor/Compliance role only with Internal Audit approval, read-only scope, and masked-by-default fields. Retain encryption and HMAC exact lookup. Require purpose/reason, record-level access auditing, and periodic review for any exceptional reveal.
 
 **Approval needed:** role-specific field list and audience; officer/supervisor resource scope; user-to-branch/team mapping; manager escalation authority and approval; read-only audience; Auditor access; exact-search and incident-detail audit policy; retention/monitoring owner; treatment of users with multiple roles. No sensitive-view grants or new roles were added. The code change adds per-record audit events only.
+## Increment 15 — decisions still open
+
+- Confirm whether the existing `coordination.request.assign` authority is the approved authority for routing outside a configured or conflicting Fraud Type mapping. This implementation does not add permission grants.
+- Confirm the minimum incident context Department Users may see. Current access is request-assignment and active-membership scoped; no visibility to all incidents for a Fraud Type is granted.
+- Define any SLA calendar, due-soon threshold, reminder, or escalation policy before automation. Current overdue state uses only the recorded due date; there is no automatic escalation.
+- Approve scanner operations and any database-enforced audit-integrity control before production. Source-level append-oriented events are not represented as tamper-proof audit storage.
+
+No approval is recorded by this implementation. See `INCREMENT_15_IMPLEMENTATION_STATUS.md`.

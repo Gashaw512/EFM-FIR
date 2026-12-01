@@ -198,3 +198,6 @@ Use synthetic fixtures on a verified isolated PostgreSQL test database only. Ext
 - Audit create/update events contain actor, target, reason and role change, but no passwords, token, raw personal identifiers or plaintext indicator values.
 - No application endpoint can update/delete audit history; production DB role cannot modify audit table except through the approved append path (operational test).
 
+## Increment 15 source status clarification
+
+Fraud Type ownership is now used as request-routing guidance, not as a prerequisite for request creation. Where no effective mapping exists, an EFM request creator may choose an active department. Routes outside configured or conflicting ownership require the existing request-assignment permission and a reason. Department access is still limited to requests actually assigned to an active department where the user has current membership. This is source behavior, not approval to expand department-wide incident visibility. See `INCREMENT_15_IMPLEMENTATION_STATUS.md`.

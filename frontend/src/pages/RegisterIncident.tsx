@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ErrorState, inputClass, LoadingState, PageHeader } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { incidentApi, netLossText } from "../lib/incidents";
+import { useAuth } from "../lib/auth";
 import type { RefItem } from "../lib/incidents";
 
 const SEVERITIES = ["Low", "Medium", "High", "Critical"] as const;
@@ -34,6 +35,7 @@ function FormSection({ title, description, children }: { title: string; descript
 }
 
 export default function RegisterIncident() {
+  const { can } = useAuth();
   const requestId = useRef("");
   if (!requestId.current) {
     const stored = sessionStorage.getItem("efm-fir.incident-registration-request-id");
@@ -52,9 +54,13 @@ export default function RegisterIncident() {
   const [branchId, setBranchId] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
   const types = useQuery({
-    queryKey: ["incident-types", categoryId],
-    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
-    enabled: !!categoryId,
+    queryKey: ["incident-subtypes"],
+    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes")).data,
+  });
+  const typeOwnership = useQuery({
+    queryKey: ["fraud-type-ownership", categoryId],
+    queryFn: async () => (await api.get<{ primary_department_name: string | null; supporting_departments: { name: string }[]; needs_review: boolean }>(`/organization/fraud-types/${categoryId}/ownership`)).data,
+    enabled: Boolean(categoryId),
   });
   const selectedIncidentType = categories.data?.find((item) => item.id === categoryId);
   const idPreview = useQuery({
@@ -67,6 +73,7 @@ export default function RegisterIncident() {
   const [recovered, setRecovered] = useState("");
   const [amountInvolved, setAmountInvolved] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const netLossAvailable = loss.trim() !== "" && recovered.trim() !== "";
   const netLoss = netLossAvailable ? netLossText(loss, recovered) : "Not available";
@@ -93,9 +100,22 @@ export default function RegisterIncident() {
         currency: data.get("currency"),
         action,
       });
-      return response.data;
+      const uploadErrors: string[] = [];
+      for (const file of evidenceFiles) {
+        const attachment = new FormData();
+        attachment.append("file", file, file.name);
+        try {
+          await api.post(`/incidents/${response.data.id}/evidence`, attachment);
+        } catch {
+          uploadErrors.push(file.name);
+        }
+      }
+      return { ...response.data, uploadErrors };
     },
-    onSuccess: (created) => { sessionStorage.setItem("efm-fir.incident-registration-request-id", newRequestId()); navigate(`/incidents/${created.id}`, { replace: true }); },
+    onSuccess: (created) => {
+      sessionStorage.setItem("efm-fir.incident-registration-request-id", newRequestId());
+      navigate(`/incidents/${created.id}`, { replace: true, state: { evidenceUploadErrors: created.uploadErrors } });
+    },
     onError: (error) => setServerError(errorMessage(error)),
   });
 
@@ -116,7 +136,7 @@ export default function RegisterIncident() {
   const validateReferences = () => {
     const errors: Record<string, string> = {};
     if (!categoryId) errors.category = "Choose a fraud incident type from the approved list.";
-    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose a subtype from the selected type or clear this optional field.";
+    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose an active subtype or clear this optional field.";
     if (branchSearch && !branchId) errors.branch = "Choose a branch from the approved list or clear this optional field.";
     if (recoveryExceedsLoss) errors.recovered = "Amount recovered cannot exceed financial loss.";
     setValidationErrors(errors);
@@ -151,7 +171,7 @@ export default function RegisterIncident() {
             </>, true)}
             {field("Incident Registry ID preview", "incident-id", <div id="incident-id" className={`${inputClass} flex items-center justify-between gap-2 bg-surface-alt font-semibold text-ink-strong`} aria-live="polite"><span>{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "Code not configured" : "Select an incident type")}</span><span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-muted">Preview</span></div>)}
             {field("Fraud subtype (optional)", "fraud-type", <>
-              <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={!categoryId || types.isLoading} onChange={(event) => {
+              <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={types.isLoading} onChange={(event) => {
                 const text = event.target.value;
                 const match = types.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
                 setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? ""); setValidationErrors((current) => ({ ...current, subtype: "" }));
@@ -161,6 +181,11 @@ export default function RegisterIncident() {
             </>)}
             {validationErrors.category && <p role="alert" className="text-xs text-danger">{validationErrors.category}</p>}
             {validationErrors.subtype && <p role="alert" className="text-xs text-danger">{validationErrors.subtype}</p>}
+            {categoryId && <div className="sm:col-span-2 lg:col-span-3 rounded-md border border-line bg-surface-alt px-3 py-2 text-sm">
+              <span className="font-medium text-ink-strong">Type ownership: </span>
+              {typeOwnership.isLoading ? <span className="text-ink-muted">Loading department assignment…</span> : typeOwnership.error ? <span className="text-ink-muted">Not available; incident registration can continue.</span> : typeOwnership.data?.needs_review ? <span className="text-warning">Legacy department mappings need administrator review.</span> : <span className="text-ink-muted">{typeOwnership.data?.primary_department_name ?? "No primary department configured"}{typeOwnership.data?.supporting_departments?.length ? ` · Supporting: ${typeOwnership.data.supporting_departments.map((department) => department.name).join(", ")}` : ""}</span>}
+              <span className="ml-1 text-xs text-ink-muted">This is the ownership configured for the selected Fraud Incident Type. It does not assign or change the incident.</span>
+            </div>}
             {field("EFM Alert ID (Clari5) (optional)", "external-reference", <><input id="external-reference" name="external_reference" maxLength={100} className={inputClass} aria-describedby="efm-alert-help" /><p id="efm-alert-help" className="mt-1 text-[11px] text-ink-muted">Enter the alert reference generated by Clari5, if available.</p></>)}
             {field("Reporting channel", "channel", <>
               <input id="channel" name="channel" list="incident-channel-options" maxLength={100} className={inputClass} placeholder="Select or enter a channel" />
@@ -211,6 +236,20 @@ export default function RegisterIncident() {
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">D. Control observations (optional)</summary>
           <div className="border-t border-line p-4">{field("Control gap identified", "control-gap", <textarea id="control-gap" name="control_gap_identified" maxLength={10000} rows={2} className={inputClass} />)}</div>
         </details>
+
+        {can("incident.evidence.upload") && <details className="rounded-lg border border-line bg-white">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">E. Supporting evidence (optional)</summary>
+          <div className="border-t border-line p-4">
+            <p className="mb-3 text-xs text-ink-muted">Evidence is attached after the incident is saved and is subject to the configured upload limit. Files remain unavailable for download until they pass the configured security scan.</p>
+            <label htmlFor="incident-evidence" className="mb-1 block text-sm font-medium text-ink">Choose files</label>
+            <input id="incident-evidence" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.xlsx,.docx" onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              setEvidenceFiles((current) => [...current, ...files]);
+              event.currentTarget.value = "";
+            }} className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-white file:px-3 file:py-2 file:text-sm file:font-medium" />
+            {evidenceFiles.length > 0 && <ul className="mt-3 divide-y divide-line rounded border border-line" aria-label="Selected evidence files">{evidenceFiles.map((file, index) => <li key={`${file.name}-${file.size}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="min-w-0 truncate">{file.name} <span className="text-xs text-ink-muted">({(file.size / 1024).toFixed(0)} KB)</span></span><button type="button" onClick={() => setEvidenceFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="shrink-0 text-xs font-medium text-danger">Remove</button></li>)}</ul>}
+          </div>
+        </details>}
 
         <p className="rounded-md border border-line bg-surface-alt px-3 py-2 text-xs text-ink-muted">After saving, you can link existing people, organizations, victims, and identifiers from Incident Details. No profiles are created automatically.</p>
 

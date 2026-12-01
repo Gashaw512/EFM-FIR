@@ -9,6 +9,7 @@ venv/
 .env
 .env.*
 !.env.example
+.demo-state/
 
 # Frontend
 node_modules/

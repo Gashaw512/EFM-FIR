@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { lazy, useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { Link, useLocation, useParams } from "react-router-dom";
 
 import { buttonPrimary, buttonSecondary, ErrorState, inputClass, LoadingState, PageHeader, StatusBadge } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
@@ -36,7 +36,12 @@ type EditValues = {
   amount_involved: string; financial_loss: string; amount_recovered: string; currency: string;
 };
 
-type IncidentTab = "overview" | "parties" | "connections" | "history";
+type IncidentTab = "overview" | "parties" | "connections" | "history" | "requests" | "evidence";
+const CoordinationWorkspace = lazy(() => import("./CoordinationWorkspace"));
+type EvidenceItem = {
+  evidence_ref: string; original_filename: string; detected_media_type: string; file_size: number; sha256: string;
+  uploaded_by: string; uploaded_at: string; linked_at: string; scan_status: string; lifecycle_status: string; scan_message: string;
+};
 
 function initialEdit(item: IncidentDetail): EditValues {
   return {
@@ -50,6 +55,7 @@ function initialEdit(item: IncidentDetail): EditValues {
 
 export default function IncidentDetails() {
   const { incidentId = "" } = useParams();
+  const location = useLocation();
   const { can, user } = useAuth();
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["incident", incidentId], queryFn: () => incidentApi.detail(incidentId), enabled: !!incidentId });
@@ -73,6 +79,13 @@ export default function IncidentDetails() {
   const [indicatorValue, setIndicatorValue] = useState("");
   const [indicatorLinkMessage, setIndicatorLinkMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
+  const [evidencePreview, setEvidencePreview] = useState<{ item: EvidenceItem; url: string } | null>(null);
+  const [evidenceNotice] = useState(() => {
+    const state = location.state as { evidenceUploadErrors?: string[] } | null;
+    return state?.evidenceUploadErrors?.length ? `The incident was saved, but these files could not be attached: ${state.evidenceUploadErrors.join(", ")}. You can retry below.` : "";
+  });
   const incident = query.data;
   const importedValue = (field: string, value: string | null | undefined) => value ?? (incident?.imported_from_excel && incident.import_missing_fields.includes(field) ? "Imported with no value" : "Not recorded");
   const financialValue = (field: string, value: string | null) => value === null ? importedValue(field, value) : `${incident?.currency ?? "Currency not recorded"} ${moneyText(value)}`;
@@ -85,15 +98,27 @@ export default function IncidentDetails() {
     })).data,
   });
   const recentAuditEvents = auditEvents.data?.items.filter((entry) => !ROUTINE_AUDIT_ACTIONS.has(entry.action)).slice(0, 10) ?? [];
+  const canViewEvidence = can("incident.evidence.view") && can("incident.view");
+  const canUploadEvidence = can("incident.evidence.upload") && can("incident.edit");
+  const evidenceQuery = useQuery({
+    queryKey: ["incident-evidence", incidentId],
+    enabled: Boolean(incidentId && canViewEvidence),
+    queryFn: async () => (await api.get<EvidenceItem[]>(`/incidents/${incidentId}/evidence`)).data,
+  });
+  const evidencePolicy = useQuery({
+    queryKey: ["incident-evidence-policy"],
+    enabled: canUploadEvidence,
+    queryFn: async () => (await api.get<{ max_upload_bytes: number; allowed_extensions: string[] }>("/incidents/evidence-upload-policy")).data,
+  });
 
   useEffect(() => {
     if (incident) setForm(initialEdit(incident));
   }, [incident]);
 
   const types = useQuery({
-    queryKey: ["incident-types", selectedCategory || form?.fraud_category_id],
-    queryFn: () => incidentApi.types(selectedCategory || form?.fraud_category_id || ""),
-    enabled: editing && !!(selectedCategory || form?.fraud_category_id),
+    queryKey: ["incident-subtypes"],
+    queryFn: () => incidentApi.types(),
+    enabled: editing,
   });
   const invalidate = async () => {
     await Promise.all([
@@ -188,6 +213,42 @@ export default function IncidentDetails() {
     onSuccess: async () => { setError(null); setIndicatorLinkMessage("Identifier linked to this incident."); await invalidate(); indicatorLookup.mutate(); },
     onError: (reason) => setError(errorMessage(reason)),
   });
+  const uploadEvidence = useMutation({
+    mutationFn: async (files: File[]) => {
+      const failures: string[] = [];
+      for (const file of files) {
+        const data = new FormData(); data.append("file", file, file.name);
+        try { await api.post(`/incidents/${incidentId}/evidence`, data); }
+        catch (reason) { failures.push(`${file.name}: ${errorMessage(reason)}`); }
+      }
+      return failures;
+    },
+    onSuccess: async (failures) => {
+      setEvidenceError(failures.length ? failures.join(" ") : null);
+      setEvidenceFiles([]);
+      await evidenceQuery.refetch();
+    },
+  });
+  const rescanEvidence = useMutation({
+    mutationFn: async (evidenceRef: string) => api.post(`/incidents/${incidentId}/evidence/${encodeURIComponent(evidenceRef)}/scan`),
+    onSuccess: async () => { setEvidenceError(null); await evidenceQuery.refetch(); },
+    onError: (reason) => setEvidenceError(errorMessage(reason)),
+  });
+  const downloadEvidence = useMutation({
+    mutationFn: async (item: EvidenceItem) => (await api.get<Blob>(`/incidents/${incidentId}/evidence/${encodeURIComponent(item.evidence_ref)}/download`, { responseType: "blob" })).data,
+    onSuccess: (blob, item) => {
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = item.original_filename;
+      document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    },
+    onError: (reason) => setEvidenceError(errorMessage(reason)),
+  });
+  const previewEvidence = useMutation({
+    mutationFn: async (item: EvidenceItem) => (await api.get<Blob>(`/incidents/${incidentId}/evidence/${encodeURIComponent(item.evidence_ref)}/download`, { responseType: "blob" })).data,
+    onSuccess: (blob, item) => { setEvidencePreview((previous) => { if (previous) URL.revokeObjectURL(previous.url); return { item, url: URL.createObjectURL(blob) }; }); },
+    onError: (reason) => setEvidenceError(errorMessage(reason)),
+  });
+  useEffect(() => () => { if (evidencePreview) URL.revokeObjectURL(evidencePreview.url); }, [evidencePreview?.url]);
 
   if (query.isLoading || !incident) {
     if (query.error) return <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />;
@@ -201,6 +262,8 @@ export default function IncidentDetails() {
     ...(fullView && (can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "parties" as const, label: "People & victims" }] : []),
     ...(fullView && (can("indicator.search") || can("entity.view") || can("victim.view") || can("victim.search")) ? [{ id: "connections" as const, label: "Identifiers & connections" }] : []),
     ...(fullView || can("audit.view") ? [{ id: "history" as const, label: "History & review" }] : []),
+    ...(fullView && can("coordination.request.view") ? [{ id: "requests" as const, label: "Departmental requests" }] : []),
+    ...(canViewEvidence ? [{ id: "evidence" as const, label: "Evidence" }] : []),
   ];
   const editField = (label: string, key: keyof EditValues, control: ReactNode, required = false) => (
     <div><label htmlFor={`edit-${key}`} className="mb-1 block text-sm font-medium text-ink">{label}{required && " *"}</label>{control}</div>
@@ -244,6 +307,39 @@ export default function IncidentDetails() {
           }
         }} onClick={() => setActiveTab(tab.id)} className={`shrink-0 rounded-md px-3 py-2 font-medium ${activeTab === tab.id ? "bg-brand text-ink-strong" : "text-ink-muted hover:bg-surface-alt hover:text-ink"}`}>{tab.label}</button>)}
       </nav>
+      {canViewEvidence && <div id="incident-panel-evidence" role="tabpanel" aria-labelledby="incident-tab-evidence" hidden={activeTab !== "evidence"}>
+        <section className="overflow-hidden rounded-lg border border-line bg-white">
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="text-sm font-semibold text-ink-strong">Incident evidence</h2>
+            <p className="mt-1 text-xs text-ink-muted">Files are private to this incident. Evidence is not available for download until an approved security scan reports clean.</p>
+          </div>
+          {evidenceNotice && <p role="status" className="border-b border-warning/20 bg-warning/5 px-5 py-3 text-sm text-warning">{evidenceNotice}</p>}
+          {evidenceError && <div className="p-4"><ErrorState message={evidenceError} /></div>}
+          {canUploadEvidence && <form className="border-b border-line bg-surface-alt/40 p-4" onSubmit={(event) => { event.preventDefault(); if (evidenceFiles.length) { setEvidenceError(null); uploadEvidence.mutate(evidenceFiles); } }}>
+            <label htmlFor="add-incident-evidence" className="mb-1 block text-sm font-medium text-ink">Add supporting files</label>
+            <p className="mb-3 text-xs text-ink-muted">{evidencePolicy.data ? `${evidencePolicy.data.allowed_extensions.join(", ")} · maximum ${(evidencePolicy.data.max_upload_bytes / 1_048_576).toFixed(0)} MB per file` : evidencePolicy.isError ? "Allowed formats and size limit could not be loaded. Upload validation is enforced by the server." : "Loading allowed formats and size limit…"}</p>
+            <input id="add-incident-evidence" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xlsx,.docx" onChange={(event) => {
+              const chosen = Array.from(event.currentTarget.files ?? []);
+              setEvidenceFiles((current) => [...current, ...chosen]); event.currentTarget.value = "";
+            }} className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border-0 file:border-line file:bg-white file:px-3 file:py-2 file:text-sm file:font-medium" />
+            {evidenceFiles.length > 0 && <ul className="mt-3 divide-y divide-line rounded border border-line bg-white">{evidenceFiles.map((file, index) => <li key={`${file.name}-${file.size}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="min-w-0 truncate">{file.name} <span className="text-xs text-ink-muted">({(file.size / 1024).toFixed(0)} KB)</span></span><button type="button" onClick={() => setEvidenceFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="shrink-0 text-xs font-medium text-danger">Remove</button></li>)}</ul>}
+            <div className="mt-3 flex justify-end"><button type="submit" disabled={!evidenceFiles.length || uploadEvidence.isPending} className={buttonPrimary}>{uploadEvidence.isPending ? "Uploading and scanning…" : `Attach ${evidenceFiles.length || ""} file${evidenceFiles.length === 1 ? "" : "s"}`}</button></div>
+          </form>}
+          {evidencePreview && <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-strong/70 p-3 sm:p-8" role="dialog" aria-modal="true" aria-label={`Evidence preview: ${evidencePreview.item.original_filename}`} onClick={() => setEvidencePreview(null)}><div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3"><div className="min-w-0"><h2 className="truncate font-semibold text-ink-strong">{evidencePreview.item.original_filename}</h2><p className="text-xs text-ink-muted">Preview available after a clean security scan</p></div><button type="button" autoFocus onClick={() => setEvidencePreview(null)} className={buttonSecondary}>Close preview</button></div><div className="min-h-0 flex-1 overflow-auto bg-surface-alt p-2">{evidencePreview.item.detected_media_type.startsWith("image/") ? <img src={evidencePreview.url} alt={evidencePreview.item.original_filename} className="mx-auto max-h-[75vh] max-w-full object-contain" /> : <iframe src={evidencePreview.url} title={`PDF preview: ${evidencePreview.item.original_filename}`} sandbox="" className="h-[75vh] w-full border-0" />}</div></div></div>}
+          {evidenceQuery.isLoading ? <div className="p-5"><LoadingState label="Loading incident evidence" /></div> : evidenceQuery.error ? <div className="p-5"><ErrorState message={errorMessage(evidenceQuery.error)} onRetry={() => void evidenceQuery.refetch()} /></div> : evidenceQuery.data?.length ? <div className="overflow-x-auto">
+            <table className="w-full min-w-[880px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase text-ink-muted"><tr>{["File", "Type and size", "Uploaded by", "Uploaded", "Integrity", "Security status", "Action"].map((label) => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
+              <tbody>{evidenceQuery.data.map((item) => <tr key={item.evidence_ref} className="border-t border-line align-top"><td className="max-w-64 px-4 py-3"><span className="block break-words font-medium text-ink-strong" title={item.original_filename}>{item.original_filename}</span><span className="mt-1 block text-xs text-ink-muted">{item.evidence_ref}</span></td><td className="px-4 py-3 text-xs"><span className="block max-w-48 break-all text-ink-muted">{item.detected_media_type}</span><span className="mt-1 block font-medium text-ink-strong">{(item.file_size / 1024).toFixed(0)} KB</span></td><td className="max-w-40 break-words px-4 py-3">{item.uploaded_by}</td><td className="whitespace-nowrap px-4 py-3">{new Date(item.uploaded_at).toLocaleString()}</td><td className="px-4 py-3"><button type="button" title={`Copy full SHA-256: ${item.sha256}`} aria-label={`Copy full SHA-256 for ${item.original_filename}`} onClick={() => { void navigator.clipboard?.writeText(item.sha256); }} className="text-left"><code className="text-xs">SHA-256 {item.sha256.slice(0, 12)}…</code><span className="sr-only">Copy full digest</span></button></td><td className="max-w-64 px-4 py-3"><span className={`inline-flex rounded px-2 py-1 text-xs font-medium ${item.scan_status === "clean" && item.lifecycle_status === "available" ? "bg-success/10 text-success" : item.scan_status === "rejected" || item.scan_status === "failed" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"}`}>{item.scan_status.replace(/_/g, " ")}</span><p className="mt-1 text-xs text-ink-muted">{item.scan_message}</p></td><td className="px-4 py-3"><div className="flex flex-col items-start gap-2">{item.scan_status === "clean" && item.lifecycle_status === "available" ? <>{(item.detected_media_type.startsWith("image/") || item.detected_media_type === "application/pdf") && <button type="button" disabled={previewEvidence.isPending} onClick={() => previewEvidence.mutate(item)} className="text-xs font-medium text-brand underline">Preview</button>}<button type="button" disabled={downloadEvidence.isPending} onClick={() => downloadEvidence.mutate(item)} className="text-xs font-medium text-brand underline">{downloadEvidence.isPending && downloadEvidence.variables?.evidence_ref === item.evidence_ref ? "Preparing…" : "Download"}</button></> : <span className="text-xs text-ink-muted">Download unavailable</span>}{canUploadEvidence && item.scan_status !== "clean" && <button type="button" disabled={rescanEvidence.isPending} onClick={() => rescanEvidence.mutate(item.evidence_ref)} className="text-xs font-medium text-brand underline">{rescanEvidence.isPending && rescanEvidence.variables === item.evidence_ref ? "Checking…" : "Retry security scan"}</button>}</div></td></tr>)}</tbody>
+            </table>
+          </div> : <p className="px-5 py-8 text-center text-sm text-ink-muted">No evidence has been attached to this incident.</p>}
+        </section>
+      </div>}
+
+      {fullView && can("coordination.request.view") && <div id="incident-panel-requests" role="tabpanel" aria-labelledby="incident-tab-requests" hidden={activeTab !== "requests"}>
+        <section className="rounded-lg border border-line bg-white p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3"><div><h2 className="text-sm font-semibold text-ink-strong">Departmental requests for this incident</h2><p className="mt-1 text-xs text-ink-muted">Requests coordinate follow-up work. Their status does not change the incident status or confirm fraud.</p></div><Link to="/coordination" className="text-sm font-medium text-brand underline">Open request queue</Link></div>
+          <CoordinationWorkspace incidentId={incident.id} embedded />
+        </section>
+      </div>}
       <div id="incident-panel-overview" role="tabpanel" aria-labelledby="incident-tab-overview" hidden={activeTab !== "overview"}>
       <section id="incident-information" className="scroll-mt-16 rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-5 py-4 text-sm font-semibold text-ink-strong">{editing ? "Edit incident" : "Incident information"}</h2>
@@ -257,7 +353,7 @@ export default function IncidentDetails() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {editField("Detection date", "date_detected", <input id="edit-date_detected" type="date" value={form.date_detected} onChange={setValue("date_detected")} className={inputClass} />)}
               {editField("Channel", "channel", <input id="edit-channel" maxLength={100} value={form.channel} onChange={setValue("channel")} className={inputClass} />)}
-              {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value, fraud_type_id: "" }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
+              {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Fraud type", "fraud_type_id", <select id="edit-fraud_type_id" value={form.fraud_type_id} onChange={setValue("fraud_type_id")} className={inputClass}><option value="">{types.data?.length ? "Select type (optional)" : "No types configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Responsible branch (optional)", "branch_id", <select id="edit-branch_id" value={form.branch_id} onChange={setValue("branch_id")} className={inputClass}><option value="">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Severity", "severity", <select id="edit-severity" value={form.severity} onChange={setValue("severity")} className={inputClass}><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>)}
@@ -280,6 +376,8 @@ export default function IncidentDetails() {
             <Detail label="Channel" value={importedValue("channel", incident.channel)} />
             <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
             <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
+            <Detail label="Primary department for incident type" value={incident.primary_department_name ?? "Not configured"} />
+            {incident.ownership_needs_review && <p role="status" className="text-sm text-warning">This incident type has conflicting preserved legacy department mappings. An administrator should review the ownership history; no department was selected automatically.</p>}
             <Detail label="Severity" value={importedValue("severity", incident.severity)} />
             <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />
             <Detail label="Incident status" value={importedValue("status", incident.status)} />
