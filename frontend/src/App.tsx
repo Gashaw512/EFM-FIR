@@ -22,6 +22,8 @@ const IndicatorSearch = lazy(() => import("./pages/IndicatorSearch"));
 const HistoricalIntelligence = lazy(() => import("./pages/HistoricalIntelligence"));
 const SystemStatus = lazy(() => import("./pages/SystemStatus"));
 const EfmIntelligence = lazy(() => import("./pages/EfmIntelligence"));
+const AiGovernance = lazy(() => import("./pages/AiGovernance"));
+const Notifications = lazy(() => import("./pages/Notifications"));
 const CoordinationWorkspace = lazy(() => import("./pages/CoordinationWorkspace"));
 
 /** Start page: the dashboard for users who can view incidents, otherwise their first accessible module. */
@@ -41,11 +43,13 @@ export default function App() {
           <Route index element={<Home />} />
           <Route element={<ProtectedRoute permission="system.health.manage" />}>
             <Route path="status" element={<SystemStatus />} />
+            <Route path="notifications" element={<Notifications />} />
+            <Route path="ai-governance" element={<AiGovernance />} />
           </Route>
           <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "entity.view", "victim.view", "victim.search", "indicator.search"]} />}>
             <Route path="intelligence" element={<HistoricalIntelligence />} />
           </Route>
-          <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view"]} />}>
+            <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view", "coordination.request.view"]} />}>
             <Route path="efm-intelligence" element={<EfmIntelligence />} />
           </Route>
           <Route element={<ProtectedRoute permission="entity.view" />}>

@@ -87,3 +87,5 @@ The Department User selector contract now returns the active flag required by th
 ## Operational Intelligence / Email Delivery source note (2026-12-01)
 
 The current source adds permission-checked deterministic operational questions through existing dashboard and coordination services, plus System Administrator configuration and explicit tests for an outbound TLS SMTP transport. It adds no new database, schema, roles, automatic notification policy, external model, or dependency. The implementation has focused database-independent tests; actual operational database access, browser role journey, mail-server connectivity, Microsoft 365 authentication approval, and production readiness remain unverified. See [Phase Status](PHASE_STATUS.md) and [Email Delivery Configuration](docs/EMAIL_DELIVERY_CONFIGURATION.md).
+
+The Notifications and AI Intelligence administration views are now separated. Automated event delivery, recipient policy, templates, retries, and a delivery outbox remain future implementation work; email settings support explicit administrator testing only.
