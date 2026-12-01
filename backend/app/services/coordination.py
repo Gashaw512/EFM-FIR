@@ -141,9 +141,10 @@ def _initial_routing(ownership: dict | None, department_id, permissions: set[str
     """Validate normal versus exceptional manual routing and return audit values."""
     configured_ids = set()
     if ownership and not ownership.get("needs_review"):
-        configured_ids = {ownership.get("primary_department_id"), *(
-            row["id"] for row in ownership.get("supporting_departments", [])
-        )} - {None}
+        # Permanent ownership supplies one normal routing recommendation. Other
+        # involved departments are incident-specific assignments and therefore
+        # use the existing explicit exception authority and audit reason.
+        configured_ids = {ownership.get("primary_department_id")} - {None}
     if department_id in configured_ids:
         return "ownership", "Initial assignment to a configured Fraud Type department."
 
@@ -157,10 +158,10 @@ def _initial_routing(ownership: dict | None, department_id, permissions: set[str
     # COORDINATION_ASSIGN is the existing explicit authority to route/re-route
     # requests to departments. It does not grant any additional role access.
     if COORDINATION_ASSIGN not in permissions:
-        raise HTTPException(403, "This department is outside the configured Fraud Type routing. Ask an authorized EFM Supervisor to submit an exception request.")
+        raise HTTPException(403, "Only an EFM User with department assignment authority can add this incident-specific department involvement.")
     explanation = (reason or "").strip()
     if len(explanation) < 5:
-        raise HTTPException(422, "Explain why this request must be routed outside the configured Fraud Type departments.")
+        raise HTTPException(422, "Explain why this department needs to support this incident.")
     return "exception", explanation
 
 

@@ -377,9 +377,7 @@ export default function IncidentDetails() {
             <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
             <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
             <Detail label="Primary department for incident type" value={incident.primary_department_name ?? "Not configured"} />
-            <Detail label="Supporting departments for incident type" value={incident.supporting_department_names?.join(", ") || "None configured"} />
             {incident.ownership_needs_review && <p role="status" className="text-sm text-warning">This incident type has conflicting preserved legacy department mappings. An administrator should review the ownership history; no department was selected automatically.</p>}
-            <Detail label="Supporting departments" value={incident.supporting_department_names.length ? incident.supporting_department_names.join(", ") : "None configured"} />
             <Detail label="Severity" value={importedValue("severity", incident.severity)} />
             <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />
             <Detail label="Incident status" value={importedValue("status", incident.status)} />

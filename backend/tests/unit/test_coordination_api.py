@@ -256,14 +256,19 @@ def test_configured_route_exception_requires_existing_assignment_authority_and_r
     assert _initial_routing(None, department_id, {INCIDENT_VIEW, COORDINATION_CREATE}, None)[0] == "manual"
 
 
-def test_configured_primary_and_supporting_routes_need_no_exception_authority():
+def test_incident_supporting_department_uses_existing_assignment_authority():
+    from fastapi import HTTPException
     from app.services.coordination import _initial_routing
+    from app.core.permissions import COORDINATION_ASSIGN
 
     primary, supporting = uuid4(), uuid4()
     ownership = {"primary_department_id": primary,
                  "supporting_departments": [{"id": supporting}], "needs_review": False}
     assert _initial_routing(ownership, primary, {INCIDENT_VIEW}, None)[0] == "ownership"
-    assert _initial_routing(ownership, supporting, {INCIDENT_VIEW}, None)[0] == "ownership"
+    with pytest.raises(HTTPException) as error:
+        _initial_routing(ownership, supporting, {INCIDENT_VIEW}, "Synthetic reason")
+    assert error.value.status_code == 403
+    assert _initial_routing(ownership, supporting, {INCIDENT_VIEW, COORDINATION_ASSIGN}, "Synthetic incident support") == ("exception", "Synthetic incident support")
 
 
 def test_coordination_inputs_reject_blank_or_invalid_review_data():

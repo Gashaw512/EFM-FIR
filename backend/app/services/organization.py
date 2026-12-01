@@ -581,7 +581,7 @@ def set_fraud_type_ownership(db: Session, fraud_type_id, data, actor_id) -> dict
         raise HTTPException(404, "Fraud incident type not found")
     if not fraud_type.is_active:
         raise HTTPException(422, "Reactivate the fraud incident type before changing its ownership.")
-    ids = [data.primary_department_id, *data.supporting_department_ids]
+    ids = ([data.primary_department_id] if data.primary_department_id is not None else []) + data.supporting_department_ids
     departments = {row.id: row for row in db.scalars(select(Department).where(Department.id.in_(ids)))}
     if len(departments) != len(set(ids)):
         raise HTTPException(422, "One or more selected departments were not found.")
@@ -603,21 +603,23 @@ def set_fraud_type_ownership(db: Session, fraud_type_id, data, actor_id) -> dict
         elif _windows_overlap(prior.effective_from, prior.effective_to, data.effective_from, None):
             raise HTTPException(409, "The requested ownership date overlaps a preserved historical mapping.")
 
-    ownership = FraudTypeOwnership(
-        fraud_type_id=fraud_type.id,
-        primary_department_id=data.primary_department_id,
-        effective_from=data.effective_from,
-        change_reason=data.reason,
-        created_by_id=actor_id,
-        updated_by_id=actor_id,
-    )
-    db.add(ownership)
-    db.flush()
-    for department_id in data.supporting_department_ids:
-        db.add(FraudTypeSupportingDepartment(ownership_id=ownership.id, department_id=department_id))
+    ownership = None
+    if data.primary_department_id is not None:
+        ownership = FraudTypeOwnership(
+            fraud_type_id=fraud_type.id,
+            primary_department_id=data.primary_department_id,
+            effective_from=data.effective_from,
+            change_reason=data.reason,
+            created_by_id=actor_id,
+            updated_by_id=actor_id,
+        )
+        db.add(ownership)
+        db.flush()
+        for department_id in data.supporting_department_ids:
+            db.add(FraudTypeSupportingDepartment(ownership_id=ownership.id, department_id=department_id))
     _audit(db, actor_id, "FRAUD_TYPE_OWNERSHIP_CHANGED", "fraud_type", fraud_type.name, data.reason,
         previous={"ownership_ids_closed": closed_ids},
-        new={"ownership_id": str(ownership.id), "primary_department_id": str(data.primary_department_id),
+          new={"ownership_id": str(ownership.id) if ownership else None, "primary_department_id": str(data.primary_department_id) if data.primary_department_id else None,
              "supporting_department_ids": [str(item) for item in data.supporting_department_ids],
              "effective_from": data.effective_from.isoformat()})
     _commit(db, "Ownership dates conflict with an existing fraud-type mapping.")

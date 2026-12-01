@@ -134,7 +134,7 @@ class ScenarioUpdate(BaseModel):
 
 
 class OwnershipChange(BaseModel):
-    primary_department_id: uuid.UUID
+    primary_department_id: uuid.UUID | None
     supporting_department_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     effective_from: date
     reason: str = Field(min_length=5, max_length=500)
@@ -148,8 +148,12 @@ class OwnershipChange(BaseModel):
     def unique_supporting(self):
         if len(set(self.supporting_department_ids)) != len(self.supporting_department_ids):
             raise ValueError("Supporting departments must be unique")
-        if self.primary_department_id in self.supporting_department_ids:
+        if self.primary_department_id is None and self.supporting_department_ids:
+            raise ValueError("Supporting departments require a primary Fraud Type ownership mapping")
+        if self.primary_department_id is not None and self.primary_department_id in self.supporting_department_ids:
             raise ValueError("Primary department cannot also be supporting")
+        if self.supporting_department_ids:
+            raise ValueError("Supporting departments are assigned through incident-specific coordination requests")
         return self
 
 

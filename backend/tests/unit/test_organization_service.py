@@ -29,6 +29,18 @@ def test_ownership_change_rejects_duplicate_or_primary_supporting_department():
                         effective_from=date(2026, 1, 1), reason="Synthetic test assignment")
 
 
+def test_primary_ownership_can_be_ended_but_supporting_only_mapping_is_rejected():
+    change = OwnershipChange(primary_department_id=None, supporting_department_ids=[],
+                             effective_from=date(2026, 1, 2), reason="Synthetic ownership removal")
+    assert change.primary_department_id is None
+    with pytest.raises(ValidationError, match="Supporting departments require a primary"):
+        OwnershipChange(primary_department_id=None, supporting_department_ids=[uuid4()],
+                        effective_from=date(2026, 1, 2), reason="Synthetic invalid mapping")
+    with pytest.raises(ValidationError, match="incident-specific coordination requests"):
+        OwnershipChange(primary_department_id=uuid4(), supporting_department_ids=[uuid4()],
+                        effective_from=date(2026, 1, 2), reason="Synthetic incident support")
+
+
 def test_department_codes_normalize_and_effective_dates_are_validated():
     item = DepartmentCreate(code=" ops-01 ", name=" Operations ", effective_from=date(2026, 1, 1))
     assert item.code == "OPS-01" and item.name == "Operations" and item.source == "manual"
