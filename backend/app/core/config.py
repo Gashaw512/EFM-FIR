@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_oauth_access_token: SecretStr | None = None
     smtp_timeout_seconds: int = Field(default=8, ge=2, le=30)
+    notification_worker_enabled: bool = False
+    notification_poll_seconds: int = Field(default=5, ge=2, le=60)
+    notification_max_attempts: int = Field(default=5, ge=1, le=10)
+    notification_retry_base_seconds: int = Field(default=30, ge=5, le=3600)
+    notification_claim_timeout_seconds: int = Field(default=300, ge=30, le=3600)
+    notification_db_statement_timeout_seconds: int = Field(default=5, ge=1, le=30)
 
     @field_validator("business_timezone")
     @classmethod

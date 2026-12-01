@@ -24,6 +24,10 @@ _HOST_PATTERN = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-
 _EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 
 
+class PermanentEmailDeliveryError(ValueError):
+    """An unchanged recipient/message rejection is not eligible for retry."""
+
+
 def _now() -> datetime:
     return datetime.now(ZoneInfo(get_settings().business_timezone))
 
@@ -176,6 +180,39 @@ def send_test_email(db: Session, recipient: str) -> dict[str, Any]:
         client = _connect_and_authenticate(config)
         client.send_message(message)
         return {"state": "sent", "checked_at": _now(), "message": "The test email was accepted by the configured mail server."}
+    except Exception as exc:
+        raise _safe_failure(exc) from None
+    finally:
+        if client:
+            try:
+                client.quit()
+            except Exception:
+                client.close()
+
+
+def send_notification_email(db: Session, recipient: str, subject: str, body: str) -> None:
+    """Send a bounded plain-text notification using the configured TLS transport."""
+    config = load_config(db)
+    _validate(config, require_enabled=True)
+    if not _EMAIL_PATTERN.fullmatch(recipient) or any(ch in recipient for ch in "\r\n"):
+        raise PermanentEmailDeliveryError("Notification recipient address is invalid.")
+    if not subject or len(subject) > 180 or any(ch in subject for ch in "\r\n"):
+        raise ValueError("Notification subject is invalid.")
+    if not body or len(body) > 5000:
+        raise ValueError("Notification message is invalid.")
+    message = EmailMessage()
+    message["From"] = formataddr((config["sender_name"], config["sender_email"]))
+    message["To"] = recipient
+    message["Subject"] = subject
+    message.set_content(body)
+    # Release the settings read transaction before doing network I/O.
+    db.rollback()
+    client = None
+    try:
+        client = _connect_and_authenticate(config)
+        client.send_message(message)
+    except smtplib.SMTPRecipientsRefused:
+        raise PermanentEmailDeliveryError("The mail server rejected the notification recipient.") from None
     except Exception as exc:
         raise _safe_failure(exc) from None
     finally:

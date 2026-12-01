@@ -27,6 +27,9 @@ class FakeDb:
     def commit(self):
         self.committed = True
 
+    def rollback(self):
+        pass
+
 
 def valid_config(**updates):
     values = {"sender_email": "efm@example.org", "sender_name": "EFM-FIR", "smtp_host": "mail.example.org",
@@ -134,6 +137,28 @@ def test_test_email_is_explicit_non_confidential_and_requires_enablement(monkeyp
     body = sent[0].get_content()
     assert "incident" not in body.casefold() or "no incident" in body.casefold()
     assert "private-value" not in body
+
+
+def test_notification_email_uses_existing_tls_transport_and_plain_text(monkeypatch):
+    db = FakeDb()
+    email_delivery.save_config(db, valid_config(enabled=True))
+    monkeypatch.setattr(email_delivery, "get_settings", lambda: SimpleNamespace(
+        business_timezone="UTC", smtp_password=SecretStr("server-secret"), smtp_oauth_access_token=None, smtp_timeout_seconds=3))
+    sent = []
+
+    class FakeSmtp:
+        def send_message(self, message): sent.append(message)
+        def quit(self): pass
+        def close(self): pass
+
+    monkeypatch.setattr(email_delivery, "_connect_and_authenticate", lambda _config: FakeSmtp())
+    email_delivery.send_notification_email(db, "staff@example.org", "EFM-FIR: Request assigned", "Request reference: REQ-1")
+    assert sent[0]["To"] == "staff@example.org"
+    assert sent[0].get_content_type() == "text/plain"
+    assert "REQ-1" in sent[0].get_content()
+    assert "server-secret" not in sent[0].get_content()
+    with pytest.raises(email_delivery.PermanentEmailDeliveryError):
+        email_delivery.send_notification_email(db, "invalid", "subject", "body")
 
 
 def test_email_administration_routes_have_existing_system_admin_permission_guard():

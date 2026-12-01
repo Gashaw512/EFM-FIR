@@ -57,7 +57,9 @@ assert.equal(navigationSource.includes('label: "Notifications"') && navigationSo
 assert.equal(navigationSource.includes('label: "AI Intelligence"') && navigationSource.includes('path: "/ai-governance"'), true);
 assert.equal(notificationsSource.includes("/intelligence/email-delivery"), true);
 assert.equal(notificationsSource.includes("credential_configured"), true);
+assert.equal(notificationsSource.includes('api.get<DeliveryPage>("/notifications/deliveries"'), true);
+assert.equal(notificationsSource.includes("/notifications/deliveries/${deliveryId}/retry"), true);
 assert.equal(governanceSource.includes("/intelligence-demo/ai-runtime"), true);
 assert.equal(governanceSource.includes("Model training"), true);
 
-process.stdout.write("intelligence chat routing and administration separation tests passed (40 assertions)\n");
+process.stdout.write("intelligence chat routing and administration separation tests passed (42 assertions)\n");

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MailCheck, Send, ShieldCheck } from "lucide-react";
+import { MailCheck, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -15,6 +15,8 @@ type EmailStatus = {
   settings: EmailSettings | null; credential_configured: boolean; credential_source: string;
   connection_state: string; last_successful_test: string | null;
 };
+type Delivery = { id: string; event_type: string; event_reference: string | null; recipient_email: string; template_key: string; status: string; attempt_count: number; max_attempts: number; retryable: boolean; next_retry_at: string | null; last_attempt_at: string | null; sent_at: string | null; failure_reason: string | null; created_at: string };
+type DeliveryPage = { items: Delivery[]; total: number; page: number; page_size: number };
 type Section = "Email Settings" | "Notification Rules" | "Email Templates" | "Delivery History";
 const sections: Section[] = ["Email Settings", "Notification Rules", "Email Templates", "Delivery History"];
 const stamp = (value?: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "Not available";
@@ -37,6 +39,9 @@ export default function Notifications() {
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ["email-delivery-status"] }); } });
   const testEmail = useMutation({ mutationFn: async () => (await api.post("/intelligence/email-delivery/test-email", { recipient })).data,
     onSuccess: async () => { setRecipient(""); await client.invalidateQueries({ queryKey: ["email-delivery-status"] }); } });
+  const history = useQuery({ queryKey: ["notification-deliveries"], enabled: section === "Delivery History", retry: false, queryFn: async () => (await api.get<DeliveryPage>("/notifications/deliveries", { params: { page: 1, page_size: 50 } })).data });
+  const retry = useMutation({ mutationFn: async (deliveryId: string) => (await api.post(`/notifications/deliveries/${deliveryId}/retry`)).data,
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["notification-deliveries"] }); } });
   const saved = Boolean(status.data?.settings && Object.keys(draft).every((key) => draft[key as keyof EmailSettings] === status.data?.settings?.[key as keyof EmailSettings]));
   const update = <K extends keyof EmailSettings>(key: K, value: EmailSettings[K]) => setDraft((current) => ({ ...current, [key]: value }));
 
@@ -81,6 +86,6 @@ export default function Notifications() {
 
     {section === "Notification Rules" && <Card title="Automatic notification rules"><EmptyState title="Automatic email rules are not configured" description="The current application records coordination events, but it does not yet have a durable email delivery process. No workflow emails will be sent." /><p className="mx-auto max-w-xl text-center text-xs text-ink-muted">Recipient rules must be approved before messages are sent. Department-wide mailing lists are not assumed.</p></Card>}
     {section === "Email Templates" && <Card title="Email templates"><EmptyState title="Reusable notification templates are not configured" description="No workflow email templates are active. Test emails use a fixed non-confidential message." /></Card>}
-    {section === "Delivery History" && <Card title="Delivery history"><EmptyState title="Automatic delivery history is not available" description="Connection checks and explicit test-email actions are recorded in the audit trail. Workflow email delivery is not configured." /><Link to="/audit" className="mx-auto mt-2 inline-flex items-center gap-2 text-sm font-medium text-brand underline"><ShieldCheck size={15} aria-hidden />Open Audit Trail</Link></Card>}
+    {section === "Delivery History" && <Card title="Delivery history">{history.isLoading ? <p className="text-sm text-ink-muted">Loading delivery history...</p> : history.error ? <ErrorState message={errorMessage(history.error)} onRetry={() => void history.refetch()} /> : history.data?.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b border-line text-xs text-ink-muted"><th className="py-2 pr-3">Event</th><th className="py-2 pr-3">Recipient</th><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Attempts</th><th>Action</th></tr></thead><tbody>{history.data.items.map((delivery) => <tr key={delivery.id} className="border-b border-line/70"><td className="py-3 pr-3">{delivery.event_type.replace(/[._]/g, " ")}{delivery.event_reference && <span className="block text-xs text-ink-muted">{delivery.event_reference}</span>}</td><td className="py-3 pr-3">{delivery.recipient_email}</td><td className="py-3 pr-3">{stamp(delivery.sent_at ?? delivery.last_attempt_at ?? delivery.created_at)}</td><td className="py-3 pr-3"><span className="capitalize">{delivery.status}</span>{delivery.failure_reason && <span className="block max-w-xs text-xs text-danger">{delivery.failure_reason}</span>}</td><td className="py-3 pr-3">{delivery.attempt_count}/{delivery.max_attempts}</td><td>{delivery.status === "failed" && delivery.retryable ? <button type="button" className={buttonSecondary} disabled={retry.isPending} onClick={() => retry.mutate(delivery.id)}><RefreshCw size={14} aria-hidden />Retry</button> : <span className="text-xs text-ink-muted">No action</span>}</td></tr>)}</tbody></table><p className="mt-3 text-xs text-ink-muted">Showing {history.data.items.length} of {history.data.total} deliveries. Message content and credentials are not displayed.</p>{retry.error && <div className="mt-3"><ErrorState message={errorMessage(retry.error)} /></div>}{retry.isSuccess && <p role="status" className="mt-3 text-sm text-success">Retry queued.</p>}</div> : <EmptyState title="No notification deliveries yet" description="Automatic business notifications will appear here after an approved workflow is connected to delivery." />}<Link to="/audit" className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-brand underline"><ShieldCheck size={15} aria-hidden />Open Audit Trail</Link></Card>}
   </div>;
 }

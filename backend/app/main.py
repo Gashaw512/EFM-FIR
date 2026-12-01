@@ -1,25 +1,49 @@
 import logging
 import ipaddress
 import re
+import asyncio
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import audit, auth, coordination, dashboard, entities, health, incidents, indicators, intelligence, intelligence_demo, organization, reference, reports, system_health, users, victims
+from app.api import audit, auth, coordination, dashboard, entities, health, incidents, indicators, intelligence, intelligence_demo, notifications, organization, reference, reports, system_health, users, victims
 from app.core.config import get_settings, validate_demo_database_scope, validate_sensitive_data_keys
 from app.services.field_crypto import SensitiveDataProtectionError
+from app.services.notification_worker import run_notification_worker
 
 settings = get_settings()
 validate_sensitive_data_keys(settings)
 validate_demo_database_scope(settings)
 security_logger = logging.getLogger("efm.security")
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    stop = asyncio.Event()
+    worker = asyncio.create_task(run_notification_worker(stop), name="efm-notification-worker")
+    try:
+        yield
+    finally:
+        stop.set()
+        try:
+            # Worker handles one message at a time; allow the configured SMTP
+            # timeout plus bounded DB work to finish before cancelling shutdown.
+            await asyncio.wait_for(worker, timeout=65)
+        except TimeoutError:
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
+
 app = FastAPI(
     title="EFM-FIR API",
     description="Enterprise Fraud Incident Registry. Confidential - Internal Use Only.",
     version="0.1.0",
+    lifespan=lifespan,
     docs_url="/docs" if settings.app_env != "production" else None,
     redoc_url=None,
 )
@@ -85,5 +109,5 @@ async def evidence_upload_content_length_limit(request: Request, call_next):
 
 for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router, organization.router, coordination.router,
           reports.router, audit.router, entities.router, victims.router, indicators.router, system_health.router,
-          intelligence.router, intelligence_demo.router):
+          intelligence.router, intelligence_demo.router, notifications.router):
     app.include_router(r, prefix="/api")
