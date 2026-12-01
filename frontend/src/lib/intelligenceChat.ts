@@ -104,6 +104,7 @@ export function operationalIntent(question: string): OperationalIntent | null {
   if (/\b(category|categories|fraud type|fraud types)\b/.test(q)) return "category";
   if (/\b(status|statuses|open|closed|pending)\b/.test(q)) return "status";
   if (/\b(how many|count|number of|incident volume|total incidents|total cases)\b/.test(q)) return "count";
+  if (/\b(incidents?|fraud|branches?|departments?|recovered|loss|requests?)\b/.test(q)) return "unsupported";
   return null;
 }
 

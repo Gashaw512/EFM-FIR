@@ -30,6 +30,7 @@ assert.equal(operationalIntent("How many confirmed fraud incidents?"), "count");
 assert.equal(operationalIntent("Show financial loss by currency"), "financial");
 assert.equal(operationalIntent("Show the regional distribution"), "unsupported");
 assert.equal(operationalIntent("Compare current and previous quarter incident totals"), "unsupported");
+assert.equal(operationalIntent("Show the highest-priority incidents I am authorized to access"), "unsupported");
 assert.equal(operationalIntent("Explain EFM"), null);
 assert.deepEqual(Object.keys(requestedPeriod("Analyze incidents over the last six months")).sort(), ["end_date", "start_date"]);
 

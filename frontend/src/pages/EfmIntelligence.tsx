@@ -22,15 +22,17 @@ type ConversationTurn = { question: string; answer: Answer };
 type DemoConfig = { dataset: string; suggested_questions: string[]; report_types: { value: string; label: string }[]; departments: string[]; priorities: string[]; coordination_statuses: string[]; incident_references: string[]; capabilities: { key: string; label: string; description: string; filters: string[]; source: string; evidence: string }[] };
 type AiStatus = { status: string; message: string; model: string | null; model_version?: string | null; available: boolean; requested_enabled: boolean; effective_state: "deployment_disabled" | "runtime_state_error" | "disabled" | "blocked_memory" | "provider_unavailable" | "model_unavailable" | "available"; inference_preflight: "passed" | "blocked"; runtime: RuntimePolicy; configuration: DemoConfig };
 type CoordinationRequest = { id: string; incident_reference: string; department: string; subject: string; description: string; due_date: string; priority: string; status: string; response: string | null; overdue?: boolean; history: { at: string; event: string; note?: string; previous_department?: string; new_department?: string }[] };
-type Report = { report_type: string; executive_summary: string; ai_summary?: string; counts: Analytics["counts"]; period: Analytics["period"]; by_category: Analytics["by_category"]; by_method: Analytics["by_method"]; by_month: Analytics["by_month"]; by_region: Analytics["by_region"]; financial_exposure_by_currency: Analytics["financial_exposure_by_currency"]; sources: Analytics["sources"]; calculation: string; recommendations: string[]; coordination_summary?: { request_count: number; overdue_count: number; by_status: Record<string, number> } };
 type SampleReport = { summary: string; report_id: string; imported_at: string; counts: { accepted_rows: number; rejected_rows: number; alerts: number; report_rows: number }; aggregates_by_currency: { currency: string; alert_count: number; amount_under_monitoring: string }[]; rows: { row: number; reference: string; date: string; scenario: string; alert_count: number; status: string }[]; rejected_rows: { row: number; reasons: string[] }[]; cross_source_comparison: { interpretation: string; periods: { month: string; confirmed_incidents: number; monitoring_report_rows: number }[] } };
+type Report = { report_type: string; executive_summary: string; ai_summary?: string; counts: Analytics["counts"]; period: Analytics["period"]; by_category: Analytics["by_category"]; by_method: Analytics["by_method"]; by_month: Analytics["by_month"]; by_region: Analytics["by_region"]; financial_exposure_by_currency: Analytics["financial_exposure_by_currency"]; sources: Analytics["sources"]; calculation: string; recommendations: string[]; coordination_summary?: { request_count: number; overdue_count: number; by_status: Record<string, number> } };
+type OperationalSource = { source_id: string; name: string; primary: boolean; active: boolean; enabled: boolean; connection: string; credentials_exposed: false; approved_schema: string; approved_objects: string[]; capabilities: string[]; enabled_capabilities: string[]; health_state: string; last_successful_check: string | null; synthetic_demonstration: { enabled: boolean; operating_profile: string; control: string } };
 
-const sections = ["Intelligence", "Synthetic analytics", "Coordination demo", "Report demo"] as const;
+const sections = ["Intelligence", "Synthetic analytics", "Coordination demo", "Report demo", "Data sources"] as const;
 type Section = typeof sections[number];
-const visibleSections = (canQuery: boolean, canReport: boolean, canCoordinate: boolean): Section[] => sections.filter((item) => {
+const visibleSections = (canQuery: boolean, canReport: boolean, canCoordinate: boolean, canManageSources: boolean): Section[] => sections.filter((item) => {
   if (item === "Intelligence" || item === "Synthetic analytics") return canQuery;
   if (item === "Coordination demo") return canCoordinate;
   if (item === "Report demo") return canReport;
+  if (item === "Data sources") return canManageSources;
   return false;
 });
 const colors = ["#00334E", "#FF6600", "#64748B", "#94A3B8", "#0F766E"];
@@ -81,7 +83,9 @@ export default function EfmIntelligence() {
   const canReview = can("incident.review");
   const canReport = can("report.view");
   const canManageAi = can("system.health.manage");
-  const [section, setSection] = useState<Section>(canQuery ? "Intelligence" : "Report demo");
+  const [section, setSection] = useState<Section>(canManageAi && !canQuery && !canReport ? "Data sources" : canQuery ? "Intelligence" : "Report demo");
+  const [sourceEnabledDraft, setSourceEnabledDraft] = useState(false);
+  const [sourceCapabilitiesDraft, setSourceCapabilitiesDraft] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -105,6 +109,25 @@ export default function EfmIntelligence() {
     queryFn: async () => (await api.get<Analytics>("/intelligence-demo/analytics", { params: { start: period.start || undefined, end: period.end || undefined, category: analyticsFilters.category || undefined, region: analyticsFilters.region || undefined, department: analyticsFilters.department || undefined } })).data,
   });
   const aiStatus = useQuery({ queryKey: ["intelligence-ai-status"], enabled: canQuery || canReport, refetchInterval: 30000, queryFn: async () => (await api.get<AiStatus>("/intelligence-demo/ai-status")).data });
+  const sourceQuery = useQuery({ queryKey: ["operational-intelligence-sources"], enabled: canManageAi, retry: false, queryFn: async () => (await api.get<OperationalSource[]>("/intelligence/data-sources")).data });
+  useEffect(() => {
+    const source = sourceQuery.data?.[0];
+    if (!source) return;
+    setSourceEnabledDraft(source.enabled);
+    setSourceCapabilitiesDraft(source.enabled_capabilities);
+  }, [sourceQuery.data]);
+  const sourceConfigMutation = useMutation({ mutationFn: async () => {
+    const source = sourceQuery.data?.[0];
+    if (!source) throw new Error("The operational source has not loaded.");
+    return (await api.put<OperationalSource>(`/intelligence/data-sources/${source.source_id}`, {
+      source_id: source.source_id, enabled: sourceEnabledDraft, enabled_capabilities: sourceCapabilitiesDraft,
+    })).data;
+  }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
+  const sourceTestMutation = useMutation({ mutationFn: async () => {
+    const source = sourceQuery.data?.[0];
+    if (!source) throw new Error("The operational source has not loaded.");
+    return (await api.post(`/intelligence/data-sources/${source.source_id}/test`)).data;
+  }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
   const runtimeEnabled = aiStatus.data?.runtime.enabled === true;
   const aiRuntime = useMutation({ mutationFn: async (requested_enabled: boolean) => (await api.put<AiStatus>("/intelligence-demo/ai-runtime", { requested_enabled })).data,
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-status"] }); },
@@ -180,12 +203,30 @@ export default function EfmIntelligence() {
     {aiRuntime.isError && <p role="alert" className="-mt-3 rounded border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-ink">{aiControlError(aiRuntime.error)}</p>}
     {aiRuntime.isSuccess && <p role="status" className="-mt-3 text-xs text-ink-muted">AI setting saved. Availability is determined by the server preflight.</p>}
     {runtimeEnabled && <nav aria-label="Related EFM-FIR workspaces" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">{canQuery && <Link to="/intelligence" className="font-medium text-brand underline underline-offset-2">Historical Intelligence</Link>}{canReport && <Link to="/reports" className="font-medium text-brand underline underline-offset-2">Reports & Analytics</Link>}{canQuery && <Link to="/incidents" className="font-medium text-brand underline underline-offset-2">Incident Registry</Link>}</nav>}
-    {!runtimeEnabled && <Card><EmptyState title={aiStatus.isError ? "Deployment profile could not be verified" : "EFM Intelligence is unavailable"} description={aiStatus.isError ? "The server has not confirmed an enabled Intelligence operating profile. No synthetic or operational data is shown." : "The server has disabled this workspace for the current deployment."} /></Card>}
-    {runtimeEnabled && <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="EFM Intelligence workspace">
-      {visibleSections(canQuery, canReport, can("incident.view")).map((item) => <button key={item} role="tab" aria-selected={section === item} onClick={() => setSection(item)} className={`border-b-2 px-3 py-2.5 text-sm font-medium ${section === item ? "border-brand text-brand" : "border-transparent text-ink-muted hover:text-ink"}`}>{item}</button>)}
+    {!runtimeEnabled && section !== "Data sources" && <Card><EmptyState title={aiStatus.isError ? "Synthetic workspace unavailable" : "Synthetic workspace disabled"} description={aiStatus.isError ? "The server has not confirmed an enabled demonstration profile. Operational data remains separate." : "The synthetic demonstration is disabled for this deployment. Operational source settings remain available to administrators."} /></Card>}
+    {(runtimeEnabled || canManageAi) && <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="EFM Intelligence workspace">
+      {visibleSections(canQuery && runtimeEnabled, canReport && runtimeEnabled, can("incident.view") && runtimeEnabled, canManageAi).map((item) => <button key={item} role="tab" aria-selected={section === item} onClick={() => setSection(item)} className={`border-b-2 px-3 py-2.5 text-sm font-medium ${section === item ? "border-brand text-brand" : "border-transparent text-ink-muted hover:text-ink"}`}>{item}</button>)}
     </div>}
-    {!canQuery && !canReport && <Card><EmptyState title="Access is not available" description="Your current permissions do not include an EFM Intelligence workspace capability." /></Card>}
+    {!canQuery && !canReport && !canManageAi && <Card><EmptyState title="Access is not available" description="Your current permissions do not include an EFM Intelligence workspace capability." /></Card>}
     {runtimeEnabled && section === "Report demo" && canReport && <div className="max-w-sm"><FieldLabel htmlFor="management-report-type">Synthetic report type</FieldLabel><select id="management-report-type" className={inputClass} value={reportType} onChange={(e) => setReportType(e.target.value)}>{(aiStatus.data?.configuration.report_types ?? []).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></div>}
+
+    {section === "Data sources" && canManageAi && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,.65fr)]">
+      {sourceQuery.isLoading ? <Card><p className="text-sm text-ink-muted">Loading registered sources…</p></Card> : sourceQuery.error ? <Card><ErrorState message={errorMessage(sourceQuery.error)} onRetry={() => void sourceQuery.refetch()} /></Card> : sourceQuery.data?.map((source) => <Card key={source.source_id} title={source.name}>
+        <div className="mb-4 flex flex-wrap items-center gap-2"><span className="rounded bg-surface-alt px-2 py-1 text-xs font-medium">Primary operational source</span><span className={`rounded px-2 py-1 text-xs font-medium ${source.health_state === "available" ? "bg-success/10 text-success" : source.health_state === "unavailable" ? "bg-danger/10 text-danger" : "bg-surface-alt text-ink-muted"}`}>{source.health_state.replace(/_/g, " ")}</span></div>
+        <p className="text-sm text-ink-muted">{source.connection}. Secrets and connection strings are never returned here.</p>
+        <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2"><div><span className="text-ink-muted">Schema</span><p className="font-medium">{source.approved_schema}</p></div><div><span className="text-ink-muted">Last successful check</span><p className="font-medium">{stamp(source.last_successful_check)}</p></div></div>
+        <div className="mt-4"><p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Approved objects (fixed allowlist)</p><p className="mt-1 text-xs leading-5 text-ink">{source.approved_objects.join(" · ")}</p></div>
+        <div className="mt-5 border-t border-line pt-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={sourceEnabledDraft} onChange={(event) => setSourceEnabledDraft(event.target.checked)} />Enable operational Intelligence source</label>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">{source.capabilities.map((capability) => <label key={capability} className="flex items-center gap-2 text-xs text-ink"><input type="checkbox" checked={sourceCapabilitiesDraft.includes(capability)} onChange={(event) => setSourceCapabilitiesDraft((items) => event.target.checked ? [...items, capability] : items.filter((item) => item !== capability))} />{capability.replace(/_/g, " ")}</label>)}</div>
+          {sourceConfigMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(sourceConfigMutation.error)} /></div>}
+          {sourceConfigMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Operational source settings saved and audited.</p>}
+          <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={buttonPrimary} disabled={sourceConfigMutation.isPending} onClick={() => sourceConfigMutation.mutate()}>{sourceConfigMutation.isPending ? "Saving…" : "Save source settings"}</button><button type="button" className={buttonSecondary} disabled={sourceTestMutation.isPending} onClick={() => sourceTestMutation.mutate()}>{sourceTestMutation.isPending ? "Testing…" : "Test database connection"}</button></div>
+          {sourceTestMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(sourceTestMutation.error)} /></div>}
+          {sourceTestMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Connection test succeeded using the existing application database session.</p>}
+        </div>
+      </Card>)}
+      <Card title="Synthetic demonstration mode"><p className="text-sm">State: <strong>{sourceQuery.data?.[0]?.synthetic_demonstration.enabled ? "enabled" : "disabled"}</strong></p><p className="mt-2 text-xs text-ink-muted">{sourceQuery.data?.[0]?.synthetic_demonstration.control} This is separate from the operational source and is deployment controlled.</p></Card>
+    </div>}
 
     {runtimeEnabled && section === "Intelligence" && canQuery && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]">
       <Card title="Ask about confirmed historical incidents">

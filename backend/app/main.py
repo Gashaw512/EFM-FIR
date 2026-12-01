@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import audit, auth, coordination, dashboard, entities, health, incidents, indicators, intelligence_demo, organization, reference, reports, system_health, users, victims
+from app.api import audit, auth, coordination, dashboard, entities, health, incidents, indicators, intelligence, intelligence_demo, organization, reference, reports, system_health, users, victims
 from app.core.config import get_settings, validate_demo_database_scope, validate_sensitive_data_keys
 from app.services.field_crypto import SensitiveDataProtectionError
 
@@ -85,5 +85,5 @@ async def evidence_upload_content_length_limit(request: Request, call_next):
 
 for r in (health.router, auth.router, users.router, incidents.router, dashboard.router, reference.router, organization.router, coordination.router,
           reports.router, audit.router, entities.router, victims.router, indicators.router, system_health.router,
-          intelligence_demo.router):
+          intelligence.router, intelligence_demo.router):
     app.include_router(r, prefix="/api")

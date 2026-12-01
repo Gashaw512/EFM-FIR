@@ -18,19 +18,6 @@ type AssistantAnswer = {
   interpretation: string;
   generated_at: string;
 };
-type Point = { label: string; count: number };
-type DashboardSummary = {
-  total_incidents: number;
-  financial_totals_by_currency: Array<{ currency: string | null; total_financial_exposure: string | null; financial_loss: string | null; amount_recovered: string | null; outstanding_loss: string | null }>;
-};
-type DashboardCharts = {
-  monthly: Point[]; by_fraud_type: Point[]; by_fraud_subtype: Point[]; by_severity: Point[]; by_status: Point[]; by_branch: Point[];
-};
-type CoordinationSummary = {
-  generated_at: string; period_start: string | null; period_end: string | null; request_count: number; incident_count: number;
-  open_request_count: number; overdue_request_count: number; awaiting_department_response_count: number;
-  awaiting_efm_review_count: number; clarification_count: number; closed_request_count: number;
-};
 type ReportFile = { name: string; url: string; generatedAt: string; filters: string[] };
 type ChatMessage = {
   id: string; role: "user" | "assistant"; text: string; details?: string[]; source?: string; generatedAt?: string;
@@ -106,68 +93,43 @@ async function resolveReportFilters(definition: ReportDefinition): Promise<Repor
   return { ...definition, params };
 }
 
-function OperationalResult({ intent, period, question }: { intent: OperationalIntent; period: Record<string, string>; question: string }) {
-  const incidentAccess = intent !== "coordination";
-  const summaryQuery = useQuery({
-    queryKey: ["assistant-dashboard-summary", period],
-    enabled: incidentAccess,
-    queryFn: async () => (await api.get<DashboardSummary>("/dashboard/summary", { params: period })).data,
-  });
-  const chartQuery = useQuery({
-    queryKey: ["assistant-dashboard-charts", period],
-    enabled: incidentAccess,
-    queryFn: async () => (await api.get<DashboardCharts>("/dashboard/charts", { params: period })).data,
-  });
-  const coordinationQuery = useQuery({
-    queryKey: ["assistant-coordination-summary"],
-    enabled: !incidentAccess,
-    queryFn: async () => (await api.get<CoordinationSummary>("/coordination/requests/summary", { params: period })).data,
-  });
-  const [result, setResult] = useState<{ text: string; details: string[]; source: string } | null>(null);
+function OperationalResult({ question }: { question: string }) {
+  type Result = { answer: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean };
+  const query = useQuery({ queryKey: ["assistant-operational-question", question], queryFn: async () => (await api.post<Result>("/intelligence/query", { question }, { timeout: 15000 })).data, retry: false });
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (intent === "coordination" && coordinationQuery.data) {
-      const data = coordinationQuery.data;
-      setResult({ text: `There are ${data.open_request_count} open departmental requests, including ${data.overdue_request_count} overdue.`,
-        details: [`Total requests: ${data.request_count}`, `Linked incidents (distinct): ${data.incident_count}`, `Awaiting department response: ${data.awaiting_department_response_count}`, `Awaiting EFM review: ${data.awaiting_efm_review_count}`, `Clarification requested: ${data.clarification_count}`, `Closed: ${data.closed_request_count}`],
-        source: "Authorized departmental coordination summary" });
-      return;
-    }
-    if (!summaryQuery.data || !chartQuery.data) return;
-    const summary = summaryQuery.data; const charts = chartQuery.data;
-    const points = intent === "category" ? charts.by_fraud_type : intent === "subtype" ? charts.by_fraud_subtype
-      : intent === "branch" || intent === "unsupported" ? charts.by_branch : intent === "severity" ? charts.by_severity : intent === "status" ? charts.by_status : charts.monthly;
-    if (intent === "unsupported") {
-      const comparison = /\b(compare|comparison|versus|vs\.?)\b/i.test(question);
-      const regional = /\b(region|regional)\b/i.test(question);
-      setResult({ text: comparison ? "The current dashboard APIs do not provide a validated period-comparison result. Please use the Reports & Analytics filters to compare supported reports." : regional ? "The authorized dashboard does not provide a regional dimension. The available branch distribution is shown instead." : "This question requests a combination that the available dashboard summary cannot answer reliably. Ask for one supported measure at a time.", details: regional ? points.map((point) => `${point.label}: ${point.count}`) : [], source: "EFM-FIR dashboard API" });
-    } else if (intent === "count") {
-      setResult({ text: `The selected reporting scope contains ${summary.total_incidents} incidents.`, details: [], source: "Permission-checked EFM-FIR dashboard summary" });
-    } else if (intent === "financial") {
-      const rows = summary.financial_totals_by_currency.map((row) => `${row.currency ?? "Currency not recorded"}: amount involved ${row.total_financial_exposure ?? "not available"}; financial loss ${row.financial_loss ?? "not available"}; recovered ${row.amount_recovered ?? "not available"}; outstanding ${row.outstanding_loss ?? "not available"}`);
-      setResult({ text: rows.length ? "Recorded financial figures are shown separately by original currency." : "No financial totals are available for this reporting scope.", details: rows, source: "Permission-checked EFM-FIR dashboard summary; currencies are not combined" });
-    } else {
-      const rows = points.map((point) => `${point.label}: ${point.count}`);
-      const title = intent === "trend" ? "Monthly incident trend" : intent === "category" ? "Fraud type distribution" : intent === "subtype" ? "Fraud subtype distribution" : intent === "branch" ? "Branch distribution" : intent === "severity" ? "Severity distribution" : "Incident status distribution";
-      setResult({ text: title, details: rows.length ? rows : ["No rows were returned for this scope."], source: "Permission-checked EFM-FIR dashboard charts" });
-    }
-  }, [intent, summaryQuery.data, chartQuery.data, coordinationQuery.data]);
-
-  const loading = incidentAccess ? summaryQuery.isLoading || chartQuery.isLoading : coordinationQuery.isLoading;
-  const error = incidentAccess ? summaryQuery.error || chartQuery.error : coordinationQuery.error;
-  if (loading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized summary…</span>;
-  if (error) return <span role="alert">I could not retrieve this summary. Check your access or connection, then <button type="button" className="underline" onClick={() => { if (incidentAccess) { void summaryQuery.refetch(); void chartQuery.refetch(); } else void coordinationQuery.refetch(); }}>retry</button>.</span>;
-  if (!result) return <span>There is no supported summary available for this question.</span>;
-  const copySummary = async () => {
-    try { await navigator.clipboard.writeText([result.text, ...result.details, `Source: ${result.source}`, `Reporting period: ${periodLabel(period)}`].join("\n")); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
-    catch { setCopied(false); }
-  };
+  if (query.isLoading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized EFM-FIR results…</span>;
+  if (query.error) return <span role="alert">Operational information is unavailable or your role cannot access it. No synthetic data was substituted. Please retry or use Reports & Analytics.</span>;
+  if (!query.data) return <span>No operational result was returned.</span>;
+  const response = query.data;
+  const rows: string[] = [];
+  const result = response.results;
+  if (typeof result.count === "number") rows.push(`${String(result.metric ?? "Incidents")}: ${result.count}`);
+  if (typeof result.difference === "number") rows.push(`Change: ${result.difference > 0 ? "+" : ""}${result.difference}`);
+  for (const key of ["previous_period", "selected_period"] as const) {
+    const item = result[key] as { from?: string; to?: string; incident_count?: number } | undefined;
+    if (item) rows.push(`${key === "previous_period" ? "Previous" : "Selected"} period (${item.from} to ${item.to}): ${item.incident_count} incidents`);
+  }
+  for (const key of ["items", "by_department", "financial_totals_by_currency", "monthly_amounts_by_currency"] as const) {
+    const entries = result[key];
+    if (Array.isArray(entries)) entries.forEach((entry) => {
+      if (!entry || typeof entry !== "object") return;
+      const item = entry as Record<string, unknown>;
+      rows.push(key === "financial_totals_by_currency"
+        ? `${item.currency ?? "Currency not recorded"}: exposure ${item.total_financial_exposure ?? "n/a"}; loss ${item.financial_loss ?? "n/a"}; recovered ${item.amount_recovered ?? "n/a"}; outstanding ${item.outstanding_loss ?? "n/a"}`
+        : key === "monthly_amounts_by_currency"
+          ? `${item.month} · ${item.currency ?? "Currency not recorded"}: ${String(result.measure ?? "amount").replace(/_/g, " ")} ${item.financial_loss ?? item.amount_recovered ?? "n/a"}`
+        : key === "by_department" ? `${item.department}: ${item.request_count} requests; ${item.overdue_count} overdue`
+          : `${item.label}: ${item.count}`);
+    });
+  }
+  const period = response.reporting_period.from || response.reporting_period.to ? `${response.reporting_period.from ?? "Beginning not specified"} to ${response.reporting_period.to ?? "End not specified"}` : "All available records";
+  const copy = async () => { try { await navigator.clipboard.writeText([response.answer, ...rows, `Source: ${response.source}`, `Period: ${period}`].join("\n")); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } };
   return <>
-    <p>{result.text}</p>
-    {result.details.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{result.details.map((line) => <li key={line}>{line}</li>)}</ul>}
-    <button type="button" onClick={() => void copySummary()} className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied ? "Copied" : "Copy summary"}</button>
-    <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><p className="mt-2">Source: {result.source}</p><p>Reporting period: {periodLabel(period)}</p><p>Retrieved: {new Date().toLocaleString()}</p><p>Calculated by the authorized application service. Results are not generated by an AI model.</p></details>
+    <p>{response.answer}</p>
+    {rows.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{rows.map((row) => <li key={row}>{row}</li>)}</ul>}
+    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">Operational database · deterministic calculation · no model used</p>
+    <button type="button" onClick={() => void copy()} className="ml-2 mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied ? "Copied" : "Copy summary"}</button>
+    <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><p className="mt-2">Source: {response.source}</p><p>Reporting period: {period}</p><p>Generated: {new Date(response.generated_at).toLocaleString()}</p><p>{response.calculation}</p>{response.limitations.map((item) => <p key={item}>{item}</p>)}</details>
   </>;
 }
 
@@ -340,7 +302,7 @@ export default function GlobalIntelligenceAssistant() {
           {messages.map((message) => <article key={message.id} className={`space-y-2 ${message.role === "user" ? "ml-8" : "mr-3"}`}>
             <div className={`rounded-lg px-3 py-2 text-sm ${message.role === "user" ? "bg-ink-strong text-white" : "border border-line bg-white text-ink"}`}>
               {message.text && <p className="whitespace-pre-wrap">{message.text}</p>}
-              {message.operation && <OperationalResult intent={message.operation.intent} period={message.operation.period} question={message.operation.question} />}
+              {message.operation && <OperationalResult question={message.operation.question} />}
               {message.role === "assistant" && message.synthetic && <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800"><Bot size={13} aria-hidden />Synthetic demonstration · {message.method?.replace(/_/g, " ") || "deterministic result"}</p>}
               {message.proposal && <button type="button" disabled={busy || !exportAccess || !message.proposal.requiredPermissions.every(can)} onClick={() => void downloadReport(message.id, message.proposal!)} className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:cursor-not-allowed disabled:opacity-50"><Download size={15} aria-hidden />Generate report</button>}
               {message.file && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3"><div className="text-sm font-medium text-ink-strong">{message.file.name}</div><div className="mt-1 text-xs text-ink-muted">CSV · Generated {new Date(message.file.generatedAt).toLocaleString()} · {message.file.filters.join("; ")}</div><a href={message.file.url} download={message.file.name} onClick={() => { const url = message.file!.url; window.setTimeout(() => { URL.revokeObjectURL(url); createdUrls.current.delete(url); setMessages((current) => current.map((item) => item.id === message.id ? { ...item, file: undefined, text: `${item.text} Download started.` } : item)); }, 1000); }} className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md border border-line bg-white px-3 text-sm font-medium text-ink hover:bg-surface-alt"><Download size={15} aria-hidden />Download CSV</a></div>}
