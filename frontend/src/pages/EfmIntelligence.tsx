@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowDownToLine, Bot, Check, Clipboard, FileSpreadsheet, MessageSquareText, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Card, EmptyState, ErrorState, inputClass, PageHeader, buttonPrimary, buttonSecondary } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import AiGovernance from "./AiGovernance";
 
 type Analytics = {
   generated_at: string; period: { from: string | null; to: string | null }; filters: Record<string, string | null>;
@@ -24,12 +25,13 @@ type AiStatus = { status: string; message: string; model: string | null; model_v
 type CoordinationRequest = { id: string; incident_reference: string; department: string; subject: string; description: string; due_date: string; priority: string; status: string; response: string | null; overdue?: boolean; history: { at: string; event: string; note?: string; previous_department?: string; new_department?: string }[] };
 type SampleReport = { summary: string; report_id: string; imported_at: string; counts: { accepted_rows: number; rejected_rows: number; alerts: number; report_rows: number }; aggregates_by_currency: { currency: string; alert_count: number; amount_under_monitoring: string }[]; rows: { row: number; reference: string; date: string; scenario: string; alert_count: number; status: string }[]; rejected_rows: { row: number; reasons: string[] }[]; cross_source_comparison: { interpretation: string; periods: { month: string; confirmed_incidents: number; monitoring_report_rows: number }[] } };
 type Report = { report_type: string; executive_summary: string; ai_summary?: string; counts: Analytics["counts"]; period: Analytics["period"]; by_category: Analytics["by_category"]; by_method: Analytics["by_method"]; by_month: Analytics["by_month"]; by_region: Analytics["by_region"]; financial_exposure_by_currency: Analytics["financial_exposure_by_currency"]; sources: Analytics["sources"]; calculation: string; recommendations: string[]; coordination_summary?: { request_count: number; overdue_count: number; by_status: Record<string, number> } };
-const sections = ["Assistant", "Demonstration"] as const;
+const sections = ["Assistant", "Demonstration", "Administration"] as const;
 type Section = typeof sections[number];
 type DemoSection = "Synthetic assistant" | "Synthetic analytics" | "Coordination" | "Reports";
-const visibleSections = (canAssistant: boolean, canDemo: boolean): Section[] => [
+const visibleSections = (canAssistant: boolean, canDemo: boolean, canAdmin: boolean): Section[] => [
   ...(canAssistant ? ["Assistant" as const] : []),
   ...(canDemo ? ["Demonstration" as const] : []),
+  ...(canAdmin ? ["Administration" as const] : []),
 ];
 const colors = ["#00334E", "#FF6600", "#64748B", "#94A3B8", "#0F766E"];
 const stamp = (value?: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "Not available";
@@ -58,6 +60,7 @@ function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor:
 
 export default function EfmIntelligence() {
   const { can } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const client = useQueryClient();
   const canQuery = can("incident.view") || can("incident.oversight.view");
   const canCreate = can("incident.edit");
@@ -65,7 +68,9 @@ export default function EfmIntelligence() {
   const canReport = can("report.view");
   const canCoordinate = can("coordination.request.view");
   const canAssistant = canQuery || canReport || canCoordinate;
-  const [section, setSection] = useState<Section>("Assistant");
+  const canAdmin = can("system.health.manage");
+  const requestedSection = searchParams.get("section");
+  const [section, setSection] = useState<Section>(requestedSection === "Administration" && canAdmin || !canAssistant && canAdmin ? "Administration" : "Assistant");
   const [demoSection, setDemoSection] = useState<DemoSection>("Synthetic assistant");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -143,20 +148,22 @@ export default function EfmIntelligence() {
   function submitCreate(event: FormEvent) { event.preventDefault(); createRequest.mutate(); }
 
   return <div className="mx-auto max-w-7xl space-y-5">
-    <PageHeader title="EFM Intelligence" description={canQuery ? "Ask questions about recorded fraud incidents and departmental work." : canCoordinate ? "Ask questions about your authorized departmental work." : "Ask for reports available to your role."} />
-    {section === "Demonstration" && runtimeEnabled && <div className="rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink"><strong>Synthetic demonstration.</strong> This workspace uses fictional records only. Optional local AI availability is managed by an administrator in AI Intelligence Administration.</div>}
+    <PageHeader title="EFM Intelligence" description={canAssistant ? canQuery ? "Ask questions about recorded fraud incidents and departmental work." : canCoordinate ? "Ask questions about your authorized departmental work." : "Ask for reports available to your role." : "Review approved information access and AI governance."} />
+    {section === "Demonstration" && runtimeEnabled && <div className="rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink"><strong>Fictional demonstration.</strong> This workspace uses fictional records only. Demonstration model controls are available under Administration.</div>}
+    {!canAssistant && !canAdmin && <Card><EmptyState title="Access is not available" description="Your current permissions do not include an Intelligence workspace capability." /></Card>}
     <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="EFM Intelligence workspace">
-      {visibleSections(canAssistant, runtimeEnabled && (canQuery || canReport || can("incident.view"))).map((item) => <button key={item} role="tab" aria-selected={section === item} onClick={() => setSection(item)} className={`border-b-2 px-3 py-2.5 text-sm font-medium ${section === item ? "border-brand text-brand" : "border-transparent text-ink-muted hover:text-ink"}`}>{item}</button>)}
+      {visibleSections(canAssistant, runtimeEnabled && (canQuery || canReport || can("incident.view")), canAdmin).map((item) => <button key={item} type="button" role="tab" aria-selected={section === item} onClick={() => { setSection(item); setSearchParams(item === "Administration" ? { section: "Administration" } : {}); }} className={`border-b-2 px-3 py-2.5 text-sm font-medium ${section === item ? "border-brand text-brand" : "border-transparent text-ink-muted hover:text-ink"}`}>{item}</button>)}
     </div>
-    {!canAssistant && <Card><EmptyState title="Access is not available" description="Your current permissions do not include an Intelligence workspace capability." /></Card>}
     {section === "Assistant" && canAssistant && <div className="max-w-4xl space-y-4">
       <Card title="Intelligence Assistant">
-        <p className="text-sm text-ink-muted">Ask about information recorded in EFM-FIR. Answers follow your existing access and use operational data; demonstration records are not substituted.</p>
+        <p className="text-sm text-ink-muted">Ask about information recorded in EFM-FIR. Answers follow your current access permissions; demonstration records are never substituted.</p>
+        <div className="mt-4"><h3 className="text-sm font-semibold text-ink">Available information</h3><ul className="mt-2 grid gap-x-6 gap-y-1 text-sm text-ink-muted sm:grid-cols-2">{canQuery && <><li>Incident counts, status and trends</li><li>Fraud Type, subtype, branch and channel summaries</li><li>Severity and financial figures by currency</li></>}{canCoordinate && <li>Departmental requests and overdue work within your access</li>}{canReport && <li>Reports available to your role</li>}</ul></div>
         <div className="mt-4 flex flex-wrap gap-2">{(canQuery ? ["How many fraud incidents were registered this month?", "Which Fraud Types have the highest incident volume?", "What is the financial loss by currency?"] : []).concat(canCoordinate ? ["Which departmental requests are overdue?"] : []).slice(0, 4).map((suggestion) => <button key={suggestion} type="button" onClick={() => window.dispatchEvent(new CustomEvent("efm-intelligence:open", { detail: { question: suggestion } }))} className="rounded-full border border-line bg-white px-3 py-2 text-left text-sm text-ink hover:border-brand hover:bg-surface-alt">{suggestion}</button>)}</div>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md bg-surface-alt p-4"><div><p className="text-sm font-semibold text-ink">Continue in the assistant</p><p className="mt-1 text-xs text-ink-muted">Your conversation, follow-up questions, sources and report actions are available in the shared chat.</p></div><button type="button" className={buttonPrimary} onClick={() => window.dispatchEvent(new CustomEvent("efm-intelligence:open"))}><MessageSquareText size={16} aria-hidden />Open assistant</button></div>
       </Card>
       {canReport && <p className="text-sm text-ink-muted">You can also ask the assistant to prepare a report available to your role.</p>}
     </div>}
+    {section === "Administration" && canAdmin && <AiGovernance embedded />}
     {section === "Demonstration" && runtimeEnabled && <nav aria-label="Demonstration tools" className="flex flex-wrap gap-2">{(["Synthetic assistant", "Synthetic analytics", "Coordination", "Reports"] as DemoSection[]).filter((item) => item === "Synthetic assistant" || item === "Synthetic analytics" ? canQuery : item === "Coordination" ? can("incident.view") : canReport).map((item) => <button key={item} type="button" aria-pressed={demoSection === item} onClick={() => setDemoSection(item)} className={`rounded-md px-3 py-2 text-sm ${demoSection === item ? "bg-ink-strong text-white" : "border border-line text-ink hover:bg-surface-alt"}`}>{item}</button>)}</nav>}
     {section === "Demonstration" && demoSection === "Reports" && canReport && <div className="max-w-sm"><FieldLabel htmlFor="management-report-type">Demonstration report</FieldLabel><select id="management-report-type" className={inputClass} value={reportType} onChange={(e) => setReportType(e.target.value)}>{(aiStatus.data?.configuration.report_types ?? []).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></div>}
 

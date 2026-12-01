@@ -26,3 +26,9 @@ Within a browser session, the assistant sends the current user-scoped conversati
 ## Model evaluation status
 
 Actual local inference with `qwen3.5:0.8b` was verified through the FastAPI router using synthetic fixtures. This does not verify the React browser journey, JWT login, database-backed setup, general model factuality, Amharic, Bank licensing approval, or production use. The live model initially returned a schema-valid but semantically incorrect plan; semantic validation rejected it and Python handled the explicit date comparison. See [Actual AI Test Results](ACTUAL_AI_TEST_RESULTS.md).
+
+## Current EFM Intelligence administration workspace (2026-12-01)
+
+System Administrators open **EFM Intelligence → Administration** using the existing `system.health.manage` permission. The former `/ai-governance` path redirects to this section. Notifications remain on their separate administration page. Operational data-source settings use the same EFM-FIR database session and audited source configuration; the displayed connection state is the last recorded connection test, not a continuous health probe.
+
+`GET /api/intelligence/ai-service-status` is administrator-only. It reports that no model is configured for operational record access and, when the isolated synthetic demo is allowed, exposes only the existing local model's safe health fields. It does not return provider addresses or credentials. Its last-successful-health field is currently unrecorded. Operational model configuration, approved knowledge document registration/review/indexing/retrieval, and model training are not implemented. The page labels those functions accordingly; no incident evidence is made available to Intelligence.

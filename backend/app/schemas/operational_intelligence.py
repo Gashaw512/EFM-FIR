@@ -30,9 +30,39 @@ class OperationalSourceStatus(BaseModel):
     credentials_exposed: Literal[False]
     capabilities: list[str]
     capability_labels: dict[str, str]
+    capability_access: dict[str, str]
     supported_data_domains: list[str]
     enabled_capabilities: list[str]
     health_state: str
     last_successful_check: datetime | None
     synthetic_demonstration: dict
+
+
+class OperationalModelStatus(BaseModel):
+    enabled: bool
+    status: Literal["not_configured"]
+    provider: None = None
+    model: None = None
+    message: str
+
+
+class DemonstrationModelStatus(BaseModel):
+    workspace_enabled: bool
+    requested_enabled: bool
+    available: bool
+    effective_state: Literal[
+        "deployment_disabled", "runtime_state_error", "disabled", "blocked_memory",
+        "provider_unavailable", "model_unavailable", "available",
+    ]
+    provider: str | None
+    model: str | None
+    model_version: str | None
+    inference_preflight: Literal["passed", "blocked"]
+    message: str
+    last_successful_health_check: datetime | None
+
+
+class IntelligenceAiServiceStatus(BaseModel):
+    operational_model: OperationalModelStatus
+    demonstration_model: DemonstrationModelStatus
 

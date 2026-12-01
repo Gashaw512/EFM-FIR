@@ -90,4 +90,6 @@ The current source adds permission-checked deterministic operational questions t
 
 The Notifications and AI Intelligence administration views are separated. Email settings support explicit administrator testing. Notification Engine Module 1 now provides the persistent outbox and bounded delivery/retry foundation; business event hooks, approved recipient policy, and editable templates remain future work.
 
+The EFM Intelligence administration experience is now a permission-gated section within the existing EFM Intelligence page, rather than a second navigation entry. It reuses operational source/capability controls and reports the absent knowledge indexing, operational model configuration, and training functionality honestly. Source connection health is the last recorded connection test, not a continuous health probe. No knowledge workflow or production AI capability is implied; see the latest entry in `PHASE_STATUS.md`.
+
 Notification Engine Module 1 adds a forward-only persistent outbox and an opt-in worker foundation; workflow event hooks and approved recipient policies remain future work. See [Notification Engine](docs/NOTIFICATION_ENGINE.md). Do not enable the worker until migration `0016` and approved mail transport are verified.

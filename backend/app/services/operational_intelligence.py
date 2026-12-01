@@ -40,6 +40,14 @@ CAPABILITY_LABELS = {
     "coordination_workload": "Authorized coordination workload", "overdue_coordination": "Overdue coordination requests",
     "period_comparison": "Incident count period comparison",
 }
+CAPABILITY_ACCESS = {
+    capability: "Incident view or administrator oversight" for capability in ALLOWED_CAPABILITIES
+    if capability not in {"coordination_workload", "overdue_coordination"}
+}
+CAPABILITY_ACCESS.update({
+    "coordination_workload": "Coordination request view; Department Users are limited to active department membership scope",
+    "overdue_coordination": "Coordination request view; Department Users are limited to active department membership scope",
+})
 
 
 def _default_config() -> dict[str, Any]:
@@ -89,6 +97,7 @@ def source_summary(db: Session) -> dict[str, Any]:
         "credentials_exposed": False,
         "capabilities": sorted(ALLOWED_CAPABILITIES),
         "capability_labels": CAPABILITY_LABELS,
+        "capability_access": CAPABILITY_ACCESS,
         "supported_data_domains": [
             "Incident counts and statuses", "Fraud Types and Subtypes", "Branch and reporting channel",
             "Severity and recorded financial fields by currency", "Permission-scoped coordination requests and responses",

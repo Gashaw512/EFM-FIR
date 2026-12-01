@@ -1,5 +1,14 @@
 # EFM-FIR Status
 
+## EFM Intelligence workspace administration (2026-12-01)
+
+- The existing EFM Intelligence navigation now contains Assistant, the separately labeled fictional Demonstration workspace when enabled, and an Administration tab shown only to users with the existing `system.health.manage` permission. The former `/ai-governance` route redirects to this same protected section; Notifications stays separate.
+- Administration is organized into Overview, AI Service, Data Access, Knowledge, and Governance. Data Access reuses the existing authenticated application database/session, existing capability settings, connection test, and audited save operations. Capability requirements are returned by the backend for display; runtime query authorization remains enforced by existing services.
+- Operational analysis is deterministic and does not require a model. The optional local model is clearly labeled as demonstration-only and retains its existing guarded control. Operational provider/model configuration and a separate operational model health check are not implemented.
+- Knowledge registration, approval, indexing and retrieval do not exist in the current backend. The UI marks these functions unavailable; incident evidence remains separate. Model training is not configured. No migration was added.
+- Verification: the database-independent operational Intelligence unit suite passed (**29 passed**), including the admin-only AI service status guard and secret-free response; Python compilation passed; frontend routing/admin integration test passed (**50 assertions**); `npm run build` passed (`tsc -b` and Vite, 2,318 modules); staged and unstaged diff checks passed. No browser, database, or deployment validation was performed.
+- The AI service status endpoint probes only the isolated synthetic local provider when demo mode allows it. Operational model/provider configuration remains unavailable by design; last-successful model health is not persisted. Knowledge document lifecycle and training remain unimplemented.
+
 ## Increment 17 implementation in progress (2026-12-01)
 
 - Fraud subtypes can now be maintained without a parent Fraud Type; existing parent links remain optional metadata. Incident category and subtype selections are independent, while both selected values must be active. Forward-only migration `0015` makes the existing subtype parent column nullable; it has not been applied.
@@ -10,7 +19,7 @@
 
 ## Administration separation (2026-12-01; pre-outbox checkpoint)
 
-- Added a `Notifications` administration route, protected by the existing `system.health.manage` permission. It owns the existing email transport settings and explicit administrator-triggered connection/test-email actions. Added an `AI Intelligence` governance route with operational data-source capabilities and a separately labeled synthetic demonstration AI control. The employee Intelligence workspace no longer contains email or source administration.
+- Added a `Notifications` administration route, protected by the existing `system.health.manage` permission. It owns the existing email transport settings and explicit administrator-triggered connection/test-email actions. The earlier AI governance route was consolidated into the EFM Intelligence workspace in the update above; the employee assistant and Notifications remain separate.
 - Notification Rules, configurable templates, workflow-triggered delivery, delivery history, and automatic retries are **not implemented**. The backend has no notification outbox/dispatcher, event-recipient policy, or template persistence. The Notifications page states these limitations and links to Audit Trail for the existing test-action records; it does not expose fake toggles or delivery records.
 - AI knowledge sources, document indexing/retrieval, and model training remain **not configured**. Operational answers remain deterministic and permission-scoped; optional model state is only for the separate synthetic demonstration. No migration, database connection, real email, permission grant, commit, push, or deployment was made for this UI separation.
 - Verification: focused frontend routing/administration separation test passed (40 assertions); TypeScript project build passed; Vite production build passed (2,318 modules transformed); targeted `git diff --check` passed. Vite initially could not spawn esbuild in the sandbox (`EPERM`), then passed on the approved retry. No backend source changed, so no backend tests were run. Browser authorization testing remains unverified.

@@ -10,10 +10,14 @@ from app.core.config import get_settings
 from app.core.permissions import SYSTEM_HEALTH_MANAGE
 from app.db.session import get_db
 from app.models import SystemSetting
-from app.schemas.operational_intelligence import OperationalQuestion, OperationalSourceStatus, OperationalSourceUpdate
+from app.schemas.operational_intelligence import (
+    IntelligenceAiServiceStatus, OperationalQuestion, OperationalSourceStatus, OperationalSourceUpdate,
+)
 from app.schemas.email_delivery import EmailDeliveryConfigUpdate, EmailDeliveryStatus, EmailTestResult, TestEmailRequest
 from app.services.audit import record_audit
 from app.services import email_delivery
+from app.services import local_ai
+from app.services.intelligence_runtime import runtime_policy
 from app.services.operational_intelligence import (
     ALLOWED_CAPABILITIES, SETTING_KEY, SOURCE_KEY, execute_question, save_source_config,
     source_config, source_summary, test_primary_source,
@@ -21,6 +25,35 @@ from app.services.operational_intelligence import (
 
 router = APIRouter(prefix="/intelligence", tags=["operational-intelligence"])
 _LOGGER = logging.getLogger(__name__)
+
+
+@router.get("/ai-service-status", response_model=IntelligenceAiServiceStatus)
+def get_ai_service_status(_: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE))):
+    """Return safe operational-model policy and isolated demo-model health details."""
+    settings = get_settings()
+    status = local_ai.status(settings)
+    policy = runtime_policy(settings)
+    return {
+        "operational_model": {
+            "enabled": False,
+            "status": "not_configured",
+            "provider": None,
+            "model": None,
+            "message": "Operational answers use deterministic EFM-FIR services; model access to operational records is not configured.",
+        },
+        "demonstration_model": {
+            "workspace_enabled": bool(settings.efm_demo_mode and policy.enabled),
+            "requested_enabled": status["requested_enabled"],
+            "available": status["available"],
+            "effective_state": status["effective_state"],
+            "provider": status["provider"],
+            "model": status["model"],
+            "model_version": status["model_version"],
+            "inference_preflight": status["inference_preflight"],
+            "message": status["message"],
+            "last_successful_health_check": None,
+        },
+    }
 
 
 @router.post("/query")

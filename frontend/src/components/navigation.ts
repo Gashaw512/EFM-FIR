@@ -41,5 +41,4 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Administration", label: "User and Role Management", description: "Manage user accounts and role assignments", path: "/admin", icon: Settings, permission: "user.manage" },
   { group: "Administration", label: "System Status", description: "Run application and server diagnostics", path: "/status", icon: ShieldCheck, permission: "system.health.manage" },
   { group: "Administration", label: "Notifications", description: "Manage email connection and notification setup", path: "/notifications", icon: BellRing, permission: "system.health.manage" },
-  { group: "Administration", label: "AI Intelligence", description: "Manage approved AI information access and governance", path: "/ai-governance", icon: BrainCircuit, permission: "system.health.manage" },
 ];
