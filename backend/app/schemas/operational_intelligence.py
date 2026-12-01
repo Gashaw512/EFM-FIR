@@ -35,34 +35,38 @@ class OperationalSourceStatus(BaseModel):
     enabled_capabilities: list[str]
     health_state: str
     last_successful_check: datetime | None
-    synthetic_demonstration: dict
 
 
-class OperationalModelStatus(BaseModel):
+class OperationalAiConfigUpdate(BaseModel):
     enabled: bool
-    status: Literal["not_configured"]
-    provider: None = None
-    model: None = None
-    message: str
+    provider: Literal["ollama"] = "ollama"
+    model: str | None = Field(default=None, max_length=200)
+    service_address: str | None = Field(default=None, max_length=240)
+    response_timeout_seconds: int = Field(ge=1, le=90)
+    max_response_tokens: int = Field(ge=64, le=1200)
 
 
-class DemonstrationModelStatus(BaseModel):
-    workspace_enabled: bool
-    requested_enabled: bool
-    available: bool
-    effective_state: Literal[
-        "deployment_disabled", "runtime_state_error", "disabled", "blocked_memory",
-        "provider_unavailable", "model_unavailable", "available",
-    ]
-    provider: str | None
+class OperationalAiStatus(BaseModel):
+    enabled: bool
+    provider: Literal["ollama"]
     model: str | None
-    model_version: str | None
-    inference_preflight: Literal["passed", "blocked"]
-    message: str
-    last_successful_health_check: datetime | None
+    service_address: str | None
+    response_timeout_seconds: int
+    max_response_tokens: int
+    credential_configured: Literal[False]
+    credential_mode: str
+    configured: bool
+    connection_state: Literal["not_configured", "not_tested", "connected", "model_unavailable", "unavailable"]
+    effective_state: Literal["not_configured", "disabled", "blocked_memory", "needs_attention", "connected"]
+    memory_preflight: Literal["passed", "blocked"]
+    last_tested_at: datetime | None
+    last_successful_test: datetime | None
+    last_error: str | None
 
 
-class IntelligenceAiServiceStatus(BaseModel):
-    operational_model: OperationalModelStatus
-    demonstration_model: DemonstrationModelStatus
+class OperationalAiTestResult(BaseModel):
+    state: Literal["connected", "model_unavailable", "unavailable"]
+    tested_at: datetime
+    model_available: bool
+    message: str | None = None
 

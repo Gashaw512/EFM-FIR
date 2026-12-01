@@ -1,5 +1,5 @@
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, ChevronRight, LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../lib/auth";
@@ -12,6 +12,7 @@ export default function Layout() {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ Administration: true });
 
   const items = NAV_ITEMS.filter((n) => n.permission ? can(n.permission) : n.anyPermissions ? n.anyPermissions.some(can) : true);
   const current = NAV_ITEMS.find((n) => (n.path === "/" ? pathname === "/" : pathname.startsWith(n.path)));
@@ -23,16 +24,28 @@ export default function Layout() {
     return result;
   }, []);
 
-  const nav = (compact: boolean) => (
-    <nav className="min-h-0 flex-1 space-y-3 overflow-hidden p-2" aria-label="Primary">
+  useEffect(() => {
+    const active = groups.find((group) => group.items.some((item) => item.path === "/" ? pathname === "/" : pathname.startsWith(item.path)));
+    if (active) setCollapsedGroups((value) => value[active.label] ? { ...value, [active.label]: false } : value);
+  }, [pathname]);
+
+  const nav = (compact: boolean, instance: "desktop" | "mobile") => (
+    <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2" aria-label="Primary">
       {groups.map((group) => <section key={group.label} aria-label={group.label}>
-        <h2 className={`mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-white/45 ${compact ? "sr-only" : ""}`}>{group.label}</h2>
-        <div className="space-y-1">{group.items.map(({ label, path, icon: Icon }) => (
+        {compact ? <h2 className="sr-only">{group.label}</h2> : <button
+          type="button"
+          aria-expanded={!collapsedGroups[group.label]}
+          aria-controls={`${instance}-nav-group-${group.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+          onClick={() => setCollapsedGroups((value) => ({ ...value, [group.label]: !value[group.label] }))}
+          title={group.label}
+          className="mb-1 flex w-full items-center justify-between rounded px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-white/55 hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-accent"
+        ><span>{group.label}</span>{collapsedGroups[group.label] ? <ChevronRight size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}</button>}
+        <div id={`${instance}-nav-group-${group.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} className={`space-y-1 ${!compact && collapsedGroups[group.label] ? "hidden" : ""}`}>{group.items.map(({ label, path, icon: Icon, description }) => (
           <NavLink
             key={path}
             to={path}
             end={path === "/"}
-            title={compact ? label : undefined}
+            title={compact ? `${label} — ${description}` : undefined}
             onClick={() => setMobileOpen(false)}
             className={({ isActive }) =>
               `flex min-h-9 items-center gap-3 rounded-md border-l-4 px-3 py-2 text-sm transition-colors ${
@@ -71,7 +84,7 @@ export default function Layout() {
     <div className="h-dvh overflow-hidden">
       <aside className={`fixed inset-y-0 left-0 z-30 hidden h-dvh shrink-0 flex-col overflow-hidden bg-ink-strong text-white md:flex ${collapsed ? "w-16" : "w-64"}`}>
         {brand(collapsed)}
-        {nav(collapsed)}
+        {nav(collapsed, "desktop")}
       </aside>
 
       {mobileOpen && (
@@ -79,7 +92,7 @@ export default function Layout() {
           <div className="absolute inset-0 bg-ink-strong/50" onClick={() => setMobileOpen(false)} />
           <aside className="relative flex h-dvh w-64 flex-col overflow-hidden bg-ink-strong text-white">
             {brand(false, true)}
-            {nav(false)}
+            {nav(false, "mobile")}
           </aside>
         </div>
       )}

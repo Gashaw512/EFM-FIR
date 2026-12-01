@@ -3,104 +3,89 @@ import { Activity, BookOpen, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Card, EmptyState, ErrorState, PageHeader, buttonPrimary, buttonSecondary } from "../components/ui";
+import { Card, EmptyState, ErrorState, PageHeader, buttonPrimary, buttonSecondary, inputClass } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 
-type Source = {
-  source_id: string; name: string; primary: boolean; active: boolean; enabled: boolean;
-  credentials_exposed: false; capabilities: string[]; capability_labels: Record<string, string>;
-  capability_access: Record<string, string>;
-  supported_data_domains: string[]; enabled_capabilities: string[]; health_state: string;
-  last_successful_check: string | null; synthetic_demonstration: { enabled: boolean; operating_profile: string; control: string };
-};
-type AiServiceStatus = {
-  operational_model: { enabled: boolean; status: "not_configured"; provider: null; model: null; message: string };
-  demonstration_model: { workspace_enabled: boolean; requested_enabled: boolean; available: boolean;
-    effective_state: "deployment_disabled" | "runtime_state_error" | "disabled" | "blocked_memory" | "provider_unavailable" | "model_unavailable" | "available";
-    provider: string | null; model: string | null; model_version: string | null; inference_preflight: string;
-    message: string; last_successful_health_check: string | null };
-};
-type Section = "Overview" | "AI Service" | "Data Access" | "Knowledge" | "Governance";
-const sections: Section[] = ["Overview", "AI Service", "Data Access", "Knowledge", "Governance"];
+type Source = { source_id: string; name: string; enabled: boolean; capabilities: string[]; capability_labels: Record<string, string>; capability_access: Record<string, string>; supported_data_domains: string[]; enabled_capabilities: string[]; health_state: string; last_successful_check: string | null };
+type Model = { enabled: boolean; provider: "ollama"; model: string | null; service_address: string | null; response_timeout_seconds: number; max_response_tokens: number; credential_configured: false; credential_mode: string; configured: boolean; connection_state: string; effective_state: string; memory_preflight: string; last_tested_at: string | null; last_successful_test: string | null; last_error: string | null };
+type Demo = { workspace_enabled: boolean; requested_enabled: boolean; available: boolean; effective_state: string; provider: string | null; model: string | null; message: string; last_successful_health_check: string | null };
+type Section = "Overview" | "AI Model" | "Operational Data" | "Access Controls" | "Knowledge" | "Governance";
+const sections: Section[] = ["Overview", "AI Model", "Operational Data", "Access Controls", "Knowledge", "Governance"];
 const stamp = (value?: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "Not available";
+const stateLabel: Record<string, string> = { connected: "Connected", disabled: "Disabled", blocked_memory: "Needs attention · memory requirement", needs_attention: "Needs attention · check connection", not_configured: "Not configured", not_tested: "Not tested", unavailable: "Not connected", model_unavailable: "Model unavailable", provider_error: "Needs attention", provider_timeout: "Needs attention", invalid_model_output: "Needs attention" };
 
-export default function AiGovernance({ embedded = false }: { embedded?: boolean }) {
+export default function AiGovernance() {
   const client = useQueryClient();
   const [section, setSection] = useState<Section>("Overview");
-  const [enabled, setEnabled] = useState(false);
+  const [draft, setDraft] = useState<Model | null>(null);
+  const [sourceEnabled, setSourceEnabled] = useState(false);
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const source = useQuery({ queryKey: ["operational-intelligence-sources"], retry: false, queryFn: async () => (await api.get<Source[]>("/intelligence/data-sources")).data });
-  const aiService = useQuery({ queryKey: ["intelligence-ai-service-status"], enabled: section === "AI Service", retry: false, refetchInterval: 30000, queryFn: async () => (await api.get<AiServiceStatus>("/intelligence/ai-service-status")).data });
-  const demoRuntime = useMutation({ mutationFn: async (requested_enabled: boolean) => (await api.put<AiServiceStatus>("/intelligence-demo/ai-runtime", { requested_enabled })).data,
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-service-status"] }); },
-    onError: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-service-status"] }); } });
-  useEffect(() => {
-    if (source.data?.[0]) { setEnabled(source.data[0].enabled); setCapabilities(source.data[0].enabled_capabilities); }
-  }, [source.data]);
-  const save = useMutation({ mutationFn: async () => {
-    const current = source.data?.[0];
-    if (!current) throw new Error("Information source is not available.");
-    return (await api.put<Source>(`/intelligence/data-sources/${current.source_id}`, { source_id: current.source_id, enabled, enabled_capabilities: capabilities })).data;
+  const model = useQuery({ queryKey: ["operational-ai-model"], retry: false, refetchInterval: 30000, queryFn: async () => (await api.get<Model>("/intelligence/ai-model")).data });
+  const demo = useQuery({ queryKey: ["synthetic-demo-ai-admin-status"], retry: false, enabled: section === "AI Model", queryFn: async () => (await api.get<Demo>("/intelligence-demo/admin-ai-status")).data });
+  useEffect(() => { if (model.data) setDraft(model.data); }, [model.data]);
+  useEffect(() => { if (source.data?.[0]) { setSourceEnabled(source.data[0].enabled); setCapabilities(source.data[0].enabled_capabilities); } }, [source.data]);
+  const currentSource = source.data?.[0];
+  const modelSave = useMutation({ mutationFn: async () => {
+    if (!draft) throw new Error("Model settings are not available.");
+    return (await api.put<Model>("/intelligence/ai-model", { enabled: draft.enabled, provider: "ollama", model: draft.model || null, service_address: draft.service_address || null, response_timeout_seconds: Number(draft.response_timeout_seconds), max_response_tokens: Number(draft.max_response_tokens) })).data;
+  }, onSuccess: async (result) => { setDraft(result); await client.invalidateQueries({ queryKey: ["operational-ai-model"] }); } });
+  const modelTest = useMutation({ mutationFn: async () => (await api.post<{ state: string; tested_at: string; message?: string }>("/intelligence/ai-model/test")).data, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-ai-model"] }); } });
+  const sourceSave = useMutation({ mutationFn: async () => {
+    if (!currentSource) throw new Error("Information settings are unavailable.");
+    return (await api.put<Source>(`/intelligence/data-sources/${currentSource.source_id}`, { source_id: currentSource.source_id, enabled: sourceEnabled, enabled_capabilities: capabilities })).data;
   }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
-  const check = useMutation({ mutationFn: async () => {
-    const current = source.data?.[0];
-    if (!current) throw new Error("Information source is not available.");
-    return (await api.post(`/intelligence/data-sources/${current.source_id}/test`)).data;
-  }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
-  const item = source.data?.[0];
-  const demoStatus = aiService.data?.demonstration_model;
-  const health = item?.health_state === "available" ? "Connected" : item?.health_state === "unavailable" ? "Needs attention" : "Not checked";
+  const sourceTest = useMutation({ mutationFn: async () => { if (!currentSource) throw new Error("Information settings are unavailable."); return api.post(`/intelligence/data-sources/${currentSource.source_id}/test`); }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
+  const demoToggle = useMutation({ mutationFn: async (requested_enabled: boolean) => api.put("/intelligence-demo/ai-runtime", { requested_enabled }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["synthetic-demo-ai-admin-status"] }); } });
+  const status = (value?: string) => stateLabel[value ?? ""] ?? "Needs attention";
 
-  return <div className={embedded ? "space-y-5" : "mx-auto max-w-6xl space-y-5"}>
-    {!embedded && <PageHeader title="EFM Intelligence Administration" description="Review AI service status, approved information access and governance." />}
+  return <div className="mx-auto max-w-6xl space-y-5">
+    <PageHeader title="AI Intelligence Administration" description="Manage the optional AI service and approved operational information." />
     <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="AI administration sections">
       {sections.map((value) => <button key={value} type="button" role="tab" aria-selected={section === value} onClick={() => setSection(value)} className={`border-b-2 px-3 py-2.5 text-sm font-medium ${section === value ? "border-brand text-brand" : "border-transparent text-ink-muted hover:text-ink"}`}>{value}</button>)}
     </div>
 
     {section === "Overview" && <div className="grid gap-4 md:grid-cols-2">
-      <Card title="Operational information"><div className="flex items-center gap-2 text-sm"><span className={`h-2.5 w-2.5 rounded-full ${item?.enabled && item.health_state === "available" ? "bg-success" : "bg-warning"}`} /><strong>{source.isLoading ? "Checking" : source.error || !item ? "Needs attention" : item.enabled ? "Enabled" : "Disabled"}</strong></div><p className="mt-2 text-sm text-ink-muted">EFM Intelligence uses the same EFM-FIR application database and respects each user’s existing access.</p><p className="mt-3 text-xs text-ink-muted">Last connection check: {health} · {stamp(item?.last_successful_check)}</p>{source.error && <div className="mt-3"><ErrorState message="Operational information status could not be loaded." onRetry={() => void source.refetch()} /></div>}</Card>
-      <Card title="AI service"><p className="text-sm"><strong>Operational questions:</strong> deterministic EFM-FIR analysis; an AI model is not required.</p><p className="mt-2 text-sm text-ink-muted">No model is configured for operational record access. The optional local model, when available, is limited to the separate fictional demonstration workspace.</p></Card>
-      <Card title="Approved information"><p className="text-sm text-ink-muted">Incident summaries, recorded financial information by currency and authorized coordination summaries are available according to user permissions.</p><p className="mt-2 text-sm"><strong>Knowledge documents:</strong> Not configured</p></Card>
-      <Card title="Current limitations"><ul className="list-disc space-y-1 pl-5 text-sm text-ink-muted"><li>Answers are limited to approved application analysis.</li><li>Document review and indexing are not implemented.</li><li>Model training is not configured.</li></ul></Card>
+      <Card title="Operational information"><p className="text-sm"><strong>{source.isLoading ? "Checking" : currentSource?.enabled ? "Enabled" : currentSource ? "Disabled" : "Needs attention"}</strong></p><p className="mt-2 text-sm text-ink-muted">EFM-FIR application database, accessed through the existing application services.</p><p className="mt-2 text-xs text-ink-muted">Last successful check: {stamp(currentSource?.last_successful_check)}</p>{source.error && <ErrorState message="Operational information status could not be loaded." onRetry={() => void source.refetch()} />}</Card>
+      <Card title="Operational AI service"><p className="text-sm"><strong>{model.isLoading ? "Checking" : status(model.data?.effective_state)}</strong></p><p className="mt-2 text-sm text-ink-muted">Optional local Ollama explanations. Deterministic operational answers remain available when the model is off.</p><p className="mt-2 text-xs text-ink-muted">Model: {model.data?.model || "Not configured"} · Last successful check: {stamp(model.data?.last_successful_test)}</p>{model.error && <ErrorState message="Operational AI status could not be loaded." onRetry={() => void model.refetch()} />}</Card>
+      <Card title="Knowledge"><p className="text-sm"><strong>Not configured</strong></p><p className="mt-2 text-sm text-ink-muted">Document approval, indexing and retrieval are not implemented. Incident evidence is not provided to AI.</p></Card>
+      <Card title="Governance"><p className="text-sm">Model training: <strong>Not configured</strong></p><p className="mt-2 text-sm text-ink-muted">Operational figures are calculated by EFM-FIR. AI can only explain a validated result and cannot query the database.</p></Card>
     </div>}
 
-    {section === "AI Service" && <div className="grid items-start gap-4 md:grid-cols-2">
-        <Card title="Operational answers"><p className="text-sm"><strong>Configured state:</strong> {item?.enabled ? "Enabled" : "Disabled"}</p><p className="mt-2 text-sm text-ink-muted">Supported questions use validated application analysis. The language model does not query operational records or calculate figures.</p><p className="mt-3 text-sm"><strong>Provider settings:</strong> Not administrator-configurable. Operational analysis does not require a model.</p></Card>
-      <Card title="Fictional demonstration model"><p className="text-sm text-ink-muted">This optional local model is separate from operational information. Its availability does not affect the employee assistant.</p>
-        {aiService.isLoading ? <p className="mt-3 text-sm">Checking demonstration availability…</p> : aiService.error ? <div className="mt-3 rounded-md border border-line bg-surface-alt p-3 text-sm text-ink-muted">Demonstration model status is unavailable.</div> : demoStatus && <>
-          <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2"><p><span className="text-ink-muted">Status</span><br /><strong>{demoStatus.effective_state === "available" ? "Connected" : demoStatus.effective_state === "blocked_memory" || demoStatus.effective_state === "runtime_state_error" ? "Needs attention" : demoStatus.effective_state === "disabled" || demoStatus.effective_state === "deployment_disabled" ? "Disabled" : "Not connected"}</strong></p><p><span className="text-ink-muted">Provider</span><br /><strong>{demoStatus.provider ?? "Not configured"}</strong></p><p><span className="text-ink-muted">Model</span><br /><strong>{demoStatus.model ?? "Not configured"}</strong></p><p><span className="text-ink-muted">Last successful health check</span><br /><strong>{stamp(demoStatus.last_successful_health_check)}</strong></p></div>
-          <p className="mt-2 text-xs text-ink-muted">{demoStatus.message}</p>
-          {demoStatus.workspace_enabled && <label className="mt-4 flex items-center gap-2 border-t border-line pt-3 text-sm"><input type="checkbox" checked={demoStatus.requested_enabled} disabled={demoRuntime.isPending || aiService.isFetching || demoStatus.effective_state === "runtime_state_error"} onChange={(event) => demoRuntime.mutate(event.target.checked)} />Request demonstration model {demoStatus.requested_enabled ? "enabled" : "disabled"}</label>}
-          {demoStatus.effective_state === "blocked_memory" && <p className="mt-2 text-sm text-warning">The server does not meet the memory requirement. The application remains available.</p>}
-          {demoRuntime.error && <div className="mt-2"><ErrorState message="The demonstration setting could not be changed." /></div>}{demoRuntime.isSuccess && <p role="status" className="mt-2 text-sm text-success">Setting updated. Availability is confirmed by the server.</p>}
-        </>}
-      </Card>
-      <Card title="Service configuration"><p className="text-sm text-ink-muted">Operational model and provider configuration is managed by the deployment. This workspace does not store or expose service credentials or addresses.</p><p className="mt-2 text-sm"><strong>Operational model health check:</strong> Not implemented</p></Card>
+    {section === "AI Model" && <div className="space-y-4">
+      {model.isLoading ? <Card><p className="text-sm text-ink-muted">Loading model settings…</p></Card> : model.error || !draft ? <Card><ErrorState message="Model settings could not be loaded." onRetry={() => void model.refetch()} /></Card> : <Card title="Operational model">
+        <p className="text-sm text-ink-muted">Only Ollama on this application server is supported. The model receives a minimized explanation of a permission-checked result; it does not calculate figures or access records.</p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className="text-sm">Model name<input className={`${inputClass} mt-1`} value={draft.model ?? ""} maxLength={200} placeholder="For example, an installed local model" onChange={(event) => setDraft({ ...draft, model: event.target.value || null })} /></label>
+          <label className="text-sm">Local service address<input className={`${inputClass} mt-1`} value={draft.service_address ?? ""} maxLength={240} placeholder="http://localhost:11434" onChange={(event) => setDraft({ ...draft, service_address: event.target.value || null })} /></label>
+          <label className="text-sm">Response timeout (seconds)<input type="number" min={1} max={90} className={`${inputClass} mt-1`} value={draft.response_timeout_seconds} onChange={(event) => setDraft({ ...draft, response_timeout_seconds: Number(event.target.value) })} /></label>
+          <label className="text-sm">Maximum response length<input type="number" min={64} max={1200} className={`${inputClass} mt-1`} value={draft.max_response_tokens} onChange={(event) => setDraft({ ...draft, max_response_tokens: Number(event.target.value) })} /></label>
+        </div>
+        <div className="mt-4 rounded-md bg-surface-alt p-3 text-sm"><p><strong>Connection:</strong> {status(draft.effective_state)}</p><p className="mt-1 text-ink-muted">Provider: Ollama · Last checked: {stamp(draft.last_tested_at)} · Last connected: {stamp(draft.last_successful_test)}</p><p className="mt-1 text-ink-muted">{draft.last_error ?? `Memory requirement: ${draft.memory_preflight === "passed" ? "met" : "not met (2 GiB available memory required)"}.`}</p><p className="mt-1 text-ink-muted">Credentials: {draft.credential_mode}</p></div>
+        <label className="mt-4 flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />Enable AI explanations</label>
+        <p className="mt-1 text-xs text-ink-muted">A successful connection check and at least 2 GiB available memory are required before enabling.</p>
+        <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={buttonPrimary} disabled={modelSave.isPending} onClick={() => modelSave.mutate()}>{modelSave.isPending ? "Saving…" : "Save changes"}</button><button type="button" className={buttonSecondary} disabled={modelTest.isPending || !draft.model || !draft.service_address} onClick={() => modelTest.mutate()}>{modelTest.isPending ? "Checking…" : <><Activity size={15} aria-hidden />Check connection</>}</button><button type="button" className={buttonSecondary} onClick={() => model.data && setDraft(model.data)}>Cancel</button></div>
+        {modelSave.error && <div className="mt-3"><ErrorState message={errorMessage(modelSave.error)} /></div>}{modelSave.isSuccess && <p role="status" className="mt-2 text-sm text-success"><CheckCircle2 size={15} className="mr-1 inline" aria-hidden />Settings saved.</p>}
+        {modelTest.error && <div className="mt-3"><ErrorState message={errorMessage(modelTest.error)} /></div>}{modelTest.data && <p role="status" className={`mt-2 text-sm ${modelTest.data.state === "connected" ? "text-success" : "text-warning"}`}>{modelTest.data.state === "connected" ? "The selected model is available." : modelTest.data.message ?? "The model could not be reached."}</p>}
+      </Card>}
+      <Card title="Fictional demonstration model"><p className="text-sm text-ink-muted">Separate from operational answers. This model only serves the clearly labeled fictional demonstration workspace.</p>{demo.isLoading ? <p className="mt-2 text-sm">Checking demonstration status…</p> : demo.error ? <p className="mt-2 text-sm text-warning">Demonstration status is unavailable.</p> : demo.data && <><p className="mt-2 text-sm"><strong>{demo.data.available ? "Available" : status(demo.data.effective_state)}</strong> · {demo.data.provider ?? "Provider not configured"} · {demo.data.model ?? "Model not configured"}</p><p className="mt-1 text-xs text-ink-muted">{demo.data.message}</p>{demo.data.workspace_enabled && <label className="mt-3 flex items-center gap-2 border-t border-line pt-3 text-sm"><input type="checkbox" checked={demo.data.requested_enabled} disabled={demoToggle.isPending} onChange={(event) => demoToggle.mutate(event.target.checked)} />Enable fictional demonstration model</label>}{demoToggle.error && <p role="alert" className="mt-2 text-sm text-danger">Demonstration setting could not be changed.</p>}</>}</Card>
     </div>}
 
-    {section === "Data Access" && (source.isLoading ? <Card><p className="text-sm text-ink-muted">Loading approved information…</p></Card> : source.error ? <Card><ErrorState message="Approved information settings could not be loaded." onRetry={() => void source.refetch()} /></Card> : !item ? <Card><EmptyState title="Information source unavailable" description="The EFM-FIR information source could not be loaded." /></Card> : <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,.65fr)]">
-      <Card title="EFM-FIR application database"><p className="text-sm text-ink-muted">This is the same information source used by EFM-FIR. No separate database or credentials are configured.</p><div className="mt-4 grid gap-2 text-sm sm:grid-cols-2"><p><span className="text-ink-muted">Last connection check</span><br /><strong>{health}</strong></p><p><span className="text-ink-muted">Operational answers</span><br /><strong>{item.enabled ? "Enabled" : "Disabled"}</strong></p><p className="sm:col-span-2"><span className="text-ink-muted">Last successful check</span><br /><strong>{stamp(item.last_successful_check)}</strong></p></div>
-        <div className="mt-4"><h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Information areas</h3><ul className="mt-1 list-disc pl-5 text-sm leading-6">{item.supported_data_domains.map((domain) => <li key={domain}>{domain}</li>)}</ul></div>
-        <label className="mt-5 flex items-center gap-2 border-t border-line pt-4 text-sm font-medium"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enable operational answers</label>
-        <div className="mt-4"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">Available analysis</h3><div className="divide-y divide-line">{item.capabilities.map((capability) => <label key={capability} className="flex items-start gap-2 py-2 text-sm"><input className="mt-1" type="checkbox" checked={capabilities.includes(capability)} onChange={(event) => setCapabilities((current) => event.target.checked ? [...current, capability] : current.filter((value) => value !== capability))} /><span>{item.capability_labels[capability] ?? capability.replace(/_/g, " ")}<span className="block text-xs text-ink-muted">Access: {item.capability_access[capability] ?? "Existing application permissions apply"}</span></span></label>)}</div></div>
-        {save.error && <div className="mt-3"><ErrorState message={errorMessage(save.error)} /></div>}{save.isSuccess && <p role="status" className="mt-3 text-sm text-success"><CheckCircle2 size={15} className="mr-1 inline" aria-hidden />Information access settings saved.</p>}
-        <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={buttonPrimary} disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save settings"}</button><button type="button" className={buttonSecondary} disabled={check.isPending} onClick={() => check.mutate()}>{check.isPending ? "Checking…" : <><Activity size={15} aria-hidden />Check connection</>}</button></div>
-        {check.error && <div className="mt-3"><ErrorState message="Connection check failed. Check that the EFM-FIR database is available." /></div>}{check.isSuccess && <p role="status" className="mt-3 text-sm text-success">Connection check succeeded.</p>}
-      </Card>
-      <Card title="Access boundaries"><p className="text-sm text-ink-muted">Information is filtered by the signed-in user’s existing permissions before calculations. Department Users receive only the coordination scope their role and active membership allow. Intelligence does not grant incident access.</p><p className="mt-3 text-sm text-ink-muted">Financial amounts remain grouped by original currency. No unrestricted record search or model-generated queries are available.</p></Card>
-    </div>)}
-
-    {section === "Knowledge" && <div className="grid gap-4 md:grid-cols-2">
-      <Card title="Approved knowledge"><BookOpen size={20} className="text-ink-muted" aria-hidden /><EmptyState title="No knowledge sources configured" description="No organizational documents are available to Intelligence. Incident evidence remains separate." /></Card>
-      <Card title="Document review and indexing"><EmptyState title="Not implemented" description="Document registration, approval and indexing are not available. No indexing success is simulated." /></Card>
-      <Card title="Retrieval access"><p className="text-sm text-ink-muted">No document retrieval is active. Any future source will require explicit review and approval and remain subject to existing access permissions.</p></Card>
+    {section === "Operational Data" && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(280px,.75fr)]">
+      {source.isLoading ? <Card><p className="text-sm text-ink-muted">Loading settings…</p></Card> : source.error || !currentSource ? <Card><ErrorState message="Operational information settings could not be loaded." onRetry={() => void source.refetch()} /></Card> : <Card title="EFM-FIR application database">
+        <p className="text-sm text-ink-muted">Uses the same database and business services as EFM-FIR. No separate database or credentials are configured.</p><p className="mt-3 text-sm"><strong>Connection check:</strong> {currentSource.health_state === "available" ? "Available" : currentSource.health_state === "unavailable" ? "Needs attention" : "Not checked"} · {stamp(currentSource.last_successful_check)}</p>
+        <label className="mt-4 flex items-center gap-2 border-t border-line pt-4 text-sm font-medium"><input type="checkbox" checked={sourceEnabled} onChange={(event) => setSourceEnabled(event.target.checked)} />Enable operational analysis</label>
+        <div className="mt-3 divide-y divide-line">{currentSource.capabilities.map((capability) => <label key={capability} className="flex items-start gap-2 py-2 text-sm"><input className="mt-1" type="checkbox" checked={capabilities.includes(capability)} onChange={(event) => setCapabilities((values) => event.target.checked ? [...values, capability] : values.filter((item) => item !== capability))} /><span>{currentSource.capability_labels[capability] ?? capability.replace(/_/g, " ")}<span className="block text-xs text-ink-muted">Requires {currentSource.capability_access[capability] ?? "your existing permission"}</span></span></label>)}</div>
+        <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={buttonPrimary} disabled={sourceSave.isPending} onClick={() => sourceSave.mutate()}>Save changes</button><button type="button" className={buttonSecondary} disabled={sourceTest.isPending} onClick={() => sourceTest.mutate()}>{sourceTest.isPending ? "Checking…" : "Check connection"}</button><button type="button" className={buttonSecondary} onClick={() => { setSourceEnabled(currentSource.enabled); setCapabilities(currentSource.enabled_capabilities); }}>Cancel</button></div>
+        {sourceSave.error && <div className="mt-3"><ErrorState message={errorMessage(sourceSave.error)} /></div>}{sourceSave.isSuccess && <p role="status" className="mt-2 text-sm text-success">Information settings saved.</p>}{sourceTest.error && <div className="mt-2"><ErrorState message="Connection check failed. The current connection details are not displayed." /></div>}{sourceTest.isSuccess && <p role="status" className="mt-2 text-sm text-success">Connection check completed.</p>}
+      </Card>}
+      <Card title="Information categories"><ul className="space-y-2 text-sm">{(currentSource?.supported_data_domains ?? []).map((domain) => <li key={domain} className="flex items-start gap-2"><CheckCircle2 size={16} className="mt-0.5 text-success" aria-hidden />{domain}</li>)}</ul><p className="mt-4 text-xs text-ink-muted">Enabling an analysis does not grant users additional access. Existing permissions and department scope are checked for every question.</p></Card>
     </div>}
 
-    {section === "Governance" && <div className="grid gap-4 md:grid-cols-2">
-      <Card title="Information use"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-muted"><li>Operational Intelligence uses approved, permission-checked EFM-FIR services.</li><li>Knowledge retrieval and document indexing are not configured.</li><li>Confidential banking information is not used for model training.</li></ul></Card>
-      <Card title="Model training"><p className="text-sm"><strong>Not configured</strong></p><p className="mt-1 text-sm text-ink-muted">No training or fine-tuning pipeline is implemented. No training action is available.</p></Card>
-      <Card title="Audit and oversight"><p className="text-sm text-ink-muted">Source configuration changes and operational Intelligence queries use the existing audit trail. Sensitive prompt contents and credentials are not shown here.</p><Link to="/audit" className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-brand underline"><ShieldCheck size={15} aria-hidden />Open Audit Trail</Link></Card>
-      <Card title="Current limitations"><p className="text-sm text-ink-muted">Answers are limited to supported analysis and the signed-in user’s existing permissions. Document retrieval and model training are unavailable.</p></Card>
-    </div>}
+    {section === "Access Controls" && <Card title="Access follows existing permissions"><p className="text-sm text-ink-muted">System capability settings control whether a type of analysis is available; they never grant a user permission.</p><ul className="mt-3 list-disc space-y-2 pl-5 text-sm"><li>Incident analysis requires incident-view or approved oversight permission.</li><li>Department Users cannot use Intelligence to access incidents or customer information.</li><li>Coordination answers remain limited by active membership and request authorization.</li><li>Operational results are filtered before calculation. The model receives only minimized aggregate results.</li><li>Reports continue to use existing audited export routes and permissions.</li></ul></Card>}
+
+    {section === "Knowledge" && <div className="grid gap-4 md:grid-cols-2"><Card title="Approved sources"><BookOpen size={20} className="text-ink-muted" aria-hidden /><EmptyState title="Not configured" description="No approved knowledge sources are available. Incident evidence remains separate." /></Card><Card title="Review and indexing"><EmptyState title="Not implemented" description="Document registration, approval, indexing and retrieval are not available. No indexing status is simulated." /></Card></div>}
+
+    {section === "Governance" && <div className="grid gap-4 md:grid-cols-2"><Card title="How Intelligence works"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-muted"><li>EFM-FIR performs permission-checked operational calculations.</li><li>The optional local model may explain a validated aggregate result; it cannot query records or determine figures.</li><li>Approved document retrieval is not configured.</li><li>Model training: Not configured.</li></ul></Card><Card title="Administrative oversight"><p className="text-sm text-ink-muted">Model settings, connection checks, source settings and user queries are recorded in the existing audit trail without model credentials or full prompt content.</p><Link to="/audit" className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-brand underline"><ShieldCheck size={15} aria-hidden />Open Audit Trail</Link></Card></div>}
   </div>;
 }

@@ -83,8 +83,8 @@ async function resolveReportFilters(definition: ReportDefinition): Promise<Repor
 }
 
 function OperationalResult({ question }: { question: string }) {
-  type Result = { answer: string; answer_kind: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean };
-  const query = useQuery({ queryKey: ["assistant-operational-question", question], queryFn: async () => (await api.post<Result>("/intelligence/query", { question }, { timeout: 15000 })).data, retry: false });
+  type Result = { answer: string; answer_kind: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean; ai_status?: string; ai_explanation?: string | null; ai_status_message?: string };
+  const query = useQuery({ queryKey: ["assistant-operational-question", question], queryFn: async () => (await api.post<Result>("/intelligence/query", { question }, { timeout: 100000 })).data, retry: false });
   const [copied, setCopied] = useState(false);
   if (query.isLoading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized EFM-FIR results…</span>;
   if (query.error) {
@@ -137,8 +137,10 @@ function OperationalResult({ question }: { question: string }) {
   const copy = async () => { try { await navigator.clipboard.writeText([response.answer, ...rows, `Source: ${response.source}`, `Period: ${period}`].join("\n")); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } };
   return <>
     <p>{response.answer}</p>
+    {response.ai_used && response.ai_explanation && <p className="mt-2 rounded-md bg-surface-alt px-3 py-2 text-sm">{response.ai_explanation}</p>}
     {tableRows.length > 0 && <div className="mt-3 max-w-full overflow-x-auto rounded border border-line"><table className="min-w-full text-left text-xs"><thead className="bg-surface-alt text-ink-muted"><tr>{tableHeaders.map((header) => <th key={header} scope="col" className="px-3 py-2 font-semibold">{header}</th>)}</tr></thead><tbody>{tableRows.map((row, index) => <tr key={`${row[0]}-${index}`} className="border-t border-line">{row.map((cell, cellIndex) => <td key={`${cellIndex}-${cell}`} className="whitespace-nowrap px-3 py-2">{cell}</td>)}</tr>)}</tbody></table></div>}
-    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">{response.answer_kind === "unsupported" ? "Operational request · unsupported by current approved capabilities" : "Operational EFM-FIR data · deterministic calculation · no model used"}</p>
+    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">{response.answer_kind === "unsupported" ? "Operational request · unsupported by current approved capabilities" : `Operational EFM-FIR data · deterministic calculation · ${response.ai_used ? "AI explanation used" : "AI explanation not used"}`}</p>
+    {!response.ai_used && response.ai_status_message && <p className="mt-1 text-xs text-ink-muted">{response.ai_status_message}</p>}
     <button type="button" onClick={() => void copy()} className="ml-2 mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied ? "Copied" : "Copy summary"}</button>
     <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><p className="mt-2">Source: {response.source}</p><p>Reporting period: {period}</p><p>Generated: {new Date(response.generated_at).toLocaleString()}</p><p>{response.calculation}</p>{response.limitations.map((item) => <p key={item}>{item}</p>)}</details>
   </>;

@@ -51,6 +51,22 @@ class AiRuntimeRequest(BaseModel):
     requested_enabled: bool
 
 
+@router.get("/admin-ai-status")
+def get_admin_demo_ai_status(_: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE))):
+    """Return a minimal fictional-demo status, separate from operational AI health."""
+    result = local_ai.status(get_settings())
+    return {
+        "workspace_enabled": runtime_policy(get_settings()).enabled,
+        "requested_enabled": bool(result.get("requested_enabled")),
+        "available": bool(result.get("available")),
+        "effective_state": result.get("effective_state", "runtime_state_error"),
+        "provider": result.get("provider"),
+        "model": result.get("model"),
+        "message": result.get("message", "Demonstration status is unavailable."),
+        "last_successful_health_check": result.get("last_successful_health_check"),
+    }
+
+
 class CoordinationCreate(BaseModel):
     incident_reference: str = Field(pattern=r"^SYN-EFM-\d{3}$")
     department: str = Field(min_length=1, max_length=80)

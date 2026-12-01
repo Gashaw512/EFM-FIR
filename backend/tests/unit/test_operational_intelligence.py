@@ -24,8 +24,10 @@ def test_default_source_is_the_existing_operational_source_without_credentials()
     result = service.source_summary(ConfigSession())
     assert result["source_id"] == "efm_fir_operational"
     assert result["primary"] is True
-    assert result["connection"] == "Existing EFM-FIR SQLAlchemy session and typed application services"
+    assert result["connection"] == "Existing EFM-FIR application data source"
     assert result["credentials_exposed"] is False
+    assert result["name"] == "EFM-FIR application database"
+    assert "synthetic_demonstration" not in result
     assert result["capability_access"]["incident_count"] == "Incident view or administrator oversight"
     assert "active department membership scope" in result["capability_access"]["coordination_workload"]
     assert result["enabled"] is False
@@ -34,30 +36,29 @@ def test_default_source_is_the_existing_operational_source_without_credentials()
     assert OperationalSourceStatus.model_validate(result).capability_access == result["capability_access"]
 
 
-def test_ai_administration_status_is_system_admin_guarded_and_secret_free(monkeypatch):
+def test_operational_ai_admin_routes_require_system_admin_permission():
     from app.api import intelligence as api
 
-    route = next(route for route in api.router.routes if getattr(route, "path", "") == "/intelligence/ai-service-status")
+    for path in ("/intelligence/ai-model", "/intelligence/ai-model/test"):
+        route = next(route for route in api.router.routes if getattr(route, "path", "") == path)
+        required = []
+        for dependency in route.dependant.dependencies:
+            checker = dependency.call
+            if getattr(checker, "__name__", "") == "checker":
+                required.extend(cell.cell_contents for cell in checker.__closure__ or ())
+        assert "system.health.manage" in required
+
+
+def test_synthetic_admin_model_status_is_separate_and_guarded():
+    from app.api import intelligence_demo as api
+    route = next(route for route in api.router.routes if getattr(route, "path", "") == "/intelligence-demo/admin-ai-status")
     required = []
     for dependency in route.dependant.dependencies:
         checker = dependency.call
         if getattr(checker, "__name__", "") == "checker":
             required.extend(cell.cell_contents for cell in checker.__closure__ or ())
     assert "system.health.manage" in required
-
-    monkeypatch.setattr(api, "get_settings", lambda: SimpleNamespace(efm_demo_mode=False))
-    monkeypatch.setattr(api, "runtime_policy", lambda _settings: SimpleNamespace(enabled=False))
-    monkeypatch.setattr(api.local_ai, "status", lambda _settings: {
-        "requested_enabled": False, "available": False, "effective_state": "deployment_disabled",
-        "provider": None, "model": None, "model_version": None, "inference_preflight": "blocked",
-        "message": "Demonstration model is disabled.", "password": "must-not-leak", "base_url": "http://secret",
-    })
-    result = api.get_ai_service_status()
-    assert result["operational_model"]["status"] == "not_configured"
-    assert result["demonstration_model"]["workspace_enabled"] is False
-    assert "password" not in str(result) and "must-not-leak" not in str(result) and "base_url" not in str(result)
-    from app.schemas.operational_intelligence import IntelligenceAiServiceStatus
-    assert IntelligenceAiServiceStatus.model_validate(result).demonstration_model.model == result["demonstration_model"]["model"]
+    assert not any(getattr(route, "path", "") == "/intelligence/ai-service-status" for route in __import__("app.api.intelligence", fromlist=["router"]).router.routes)
 
 
 @pytest.mark.parametrize(("question", "expected"), [

@@ -85,15 +85,14 @@ def save_source_config(db: Session, value: dict[str, Any]) -> None:
 
 def source_summary(db: Session) -> dict[str, Any]:
     config = source_config(db)
-    settings = get_settings()
     return {
         "source_id": SOURCE_KEY,
-        "name": "EFM-FIR operational PostgreSQL",
+        "name": "EFM-FIR application database",
         "kind": "application_database",
         "primary": True,
         "active": True,
         "enabled": bool(config["enabled"]),
-        "connection": "Existing EFM-FIR SQLAlchemy session and typed application services",
+        "connection": "Existing EFM-FIR application data source",
         "credentials_exposed": False,
         "capabilities": sorted(ALLOWED_CAPABILITIES),
         "capability_labels": CAPABILITY_LABELS,
@@ -105,11 +104,6 @@ def source_summary(db: Session) -> dict[str, Any]:
         "enabled_capabilities": config["enabled_capabilities"],
         "health_state": config["last_check_state"],
         "last_successful_check": config["last_successful_check"],
-        "synthetic_demonstration": {
-            "enabled": bool(settings.efm_demo_mode),
-            "operating_profile": "isolated_demonstration" if settings.efm_demo_mode else "operational_application",
-            "control": "Deployment configuration; this page does not change EFM_DEMO_MODE.",
-        },
     }
 
 
