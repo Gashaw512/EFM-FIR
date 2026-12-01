@@ -24,7 +24,7 @@ from app.services.audit import record_audit
 LOGGER = logging.getLogger("efm.diagnostics")
 DIAGNOSTIC_SCRIPT = "/usr/local/libexec/efm-fir-diagnostics"
 RUNNER = "/usr/bin/sudo"
-RUN_TIMEOUT_SECONDS = 65
+RUN_TIMEOUT_SECONDS = 120
 MINIMUM_RUN_INTERVAL_SECONDS = 60
 RETENTION_DAYS = 90
 MAX_LOG_LINES = 200
@@ -43,46 +43,110 @@ def reset_limiter_for_tests() -> None:
         _run_lock.release()
 
 
-def _unknown_check(message: str) -> dict[str, Any]:
+def _unknown_check(message: str, *, actual: str = "not available", duration_ms: int = 0) -> dict[str, Any]:
     stamp = datetime.now(UTC).isoformat()
     return {
         "name": "Linux diagnostic runner", "component": "Application services", "status": "unknown",
-        "actual": "not available", "expected": "fixed diagnostic script completes", "severity": "warning",
-        "timestamp": stamp, "duration_ms": 0, "message": message,
+        "actual": actual, "expected": "fixed diagnostic script completes", "severity": "warning",
+        "timestamp": stamp, "duration_ms": max(0, duration_ms), "message": message,
         "recommended_action": "Ask the Linux administrator to verify the approved diagnostic script and restricted sudo rule.",
     }
 
 
-def _make_unknown_payload(message: str) -> dict[str, Any]:
+def _make_unknown_payload(message: str, *, actual: str = "not available", duration_ms: int = 0,
+                          started_at: str | None = None) -> dict[str, Any]:
     stamp = datetime.now(UTC).isoformat()
-    check = _unknown_check(message)
-    return {"started_at": stamp, "completed_at": stamp, "duration_ms": 0, "overall_status": "Unknown",
+    check = _unknown_check(message, actual=actual, duration_ms=duration_ms)
+    return {"started_at": started_at or stamp, "completed_at": stamp, "duration_ms": max(0, duration_ms), "overall_status": "Unknown",
             "passed_count": 0, "warning_count": 1, "failed_count": 0, "checks": [check], "logs": []}
+
+
+def _bounded_int(value: Any, default: int, maximum: int) -> int:
+    try:
+        return max(0, min(int(value), maximum))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_timestamp(value: Any) -> str:
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.astimezone(UTC).isoformat()
+        except ValueError:
+            pass
+    return datetime.now(UTC).isoformat()
 
 
 def _run_script() -> dict[str, Any]:
     """Invoke one fixed root-owned script with no user-controlled arguments."""
+    started_monotonic = time.monotonic()
+    started_at = datetime.now(UTC).isoformat()
     try:
-        result = subprocess.run([RUNNER, "-n", DIAGNOSTIC_SCRIPT], capture_output=True, text=True,
+        result = subprocess.run([RUNNER, "-n", "--", DIAGNOSTIC_SCRIPT], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
                                 timeout=RUN_TIMEOUT_SECONDS, check=False,
                                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     except subprocess.TimeoutExpired:
         LOGGER.warning("System diagnostic script timed out")
-        return _make_unknown_payload("The diagnostic runner exceeded its execution time limit.")
-    except (FileNotFoundError, PermissionError, OSError):
-        LOGGER.warning("System diagnostic runner unavailable or not permitted")
-        return _make_unknown_payload("The approved diagnostic runner is unavailable or not permitted.")
+        duration_ms = int((time.monotonic() - started_monotonic) * 1000)
+        return _make_unknown_payload(
+            "The fixed diagnostic exceeded its time limit. Check service response times and the approved runner.",
+            actual=f"Timed out after {RUN_TIMEOUT_SECONDS} seconds", duration_ms=duration_ms, started_at=started_at,
+        )
+    except FileNotFoundError:
+        LOGGER.warning("System diagnostic runner or fixed script is missing")
+        duration_ms = int((time.monotonic() - started_monotonic) * 1000)
+        return _make_unknown_payload("The approved diagnostic runner or script is missing.",
+                                     actual="runner or script not found", duration_ms=duration_ms, started_at=started_at)
+    except PermissionError:
+        LOGGER.warning("System diagnostic runner is not permitted")
+        duration_ms = int((time.monotonic() - started_monotonic) * 1000)
+        return _make_unknown_payload("The application account is not permitted to run the approved diagnostic.",
+                                     actual="permission denied", duration_ms=duration_ms, started_at=started_at)
+    except OSError:
+        LOGGER.warning("System diagnostic runner could not be executed")
+        duration_ms = int((time.monotonic() - started_monotonic) * 1000)
+        return _make_unknown_payload("The approved diagnostic runner could not be executed.",
+                                     actual="operating system could not execute runner", duration_ms=duration_ms,
+                                     started_at=started_at)
+    duration_ms = int((time.monotonic() - started_monotonic) * 1000)
     if result.returncode != 0:
-        LOGGER.warning("System diagnostic script exited unsuccessfully (code=%s)", result.returncode)
-        return _make_unknown_payload("The approved diagnostic script did not complete successfully.")
+        # Do not return stderr: sudo/systemd diagnostics can contain host details.
+        stderr_present = bool(result.stderr and result.stderr.strip())
+        LOGGER.warning("System diagnostic script exited unsuccessfully (code=%s stderr_present=%s)",
+                       result.returncode, stderr_present)
+        reason = (result.stderr or "").casefold()
+        if "no new privileges" in reason or "no_new_privs" in reason:
+            message = "systemd NoNewPrivileges blocks the restricted sudo privilege transition. Verify the approved service drop-in."
+            actual = "systemd NoNewPrivileges blocked sudo"
+        elif "a password is required" in reason or "not allowed to execute" in reason:
+            message = "Restricted non-interactive sudo authorization denied the fixed diagnostic command."
+            actual = "sudo authorization denied"
+        elif "no such file or directory" in reason or "command not found" in reason:
+            message = "The fixed diagnostic script or its interpreter is missing."
+            actual = "fixed script or interpreter not found"
+        elif "permission denied" in reason:
+            message = "The fixed diagnostic script is not executable by the approved runner."
+            actual = "fixed script permission denied"
+        else:
+            message = "The fixed diagnostic command returned a non-zero exit code; sensitive command output was withheld."
+            actual = f"exit status {result.returncode}"
+        return _make_unknown_payload(message, actual=actual, duration_ms=duration_ms, started_at=started_at)
     try:
-        payload = json.loads(result.stdout)
+        payload = json.loads((result.stdout or "").lstrip("\ufeff \t\r\n"))
     except (json.JSONDecodeError, TypeError):
         LOGGER.error("System diagnostic script returned invalid structured output")
-        return _make_unknown_payload("The diagnostic script returned an unreadable report.")
+        return _make_unknown_payload("The diagnostic command completed but did not return valid JSON.",
+                                     actual=f"unreadable JSON output ({len(result.stdout or '')} bytes)",
+                                     duration_ms=duration_ms, started_at=started_at)
     if not isinstance(payload, dict) or not isinstance(payload.get("checks"), list) or not isinstance(payload.get("logs"), list):
         LOGGER.error("System diagnostic script returned an invalid report shape")
-        return _make_unknown_payload("The diagnostic script returned an incomplete report.")
+        return _make_unknown_payload("The diagnostic command returned JSON with an invalid report structure.",
+                                     actual="invalid JSON report structure", duration_ms=duration_ms,
+                                     started_at=started_at)
     return payload
 
 
@@ -91,7 +155,8 @@ def _safe_payload(payload: dict[str, Any]) -> dict[str, Any]:
     for item in payload["checks"]:
         if not isinstance(item, dict):
             continue
-        state = item.get("status") if item.get("status") in {"passed", "warning", "failed", "unknown"} else "unknown"
+        raw_status = item.get("status")
+        state = raw_status if isinstance(raw_status, str) and raw_status in {"passed", "warning", "failed", "unknown"} else "unknown"
         checks.append({
             "name": str(item.get("name", "Unspecified check"))[:100],
             "component": str(item.get("component", "Other"))[:80],
@@ -99,16 +164,18 @@ def _safe_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "actual": item.get("actual"),
             "expected": str(item.get("expected", "Not specified"))[:200],
             "severity": str(item.get("severity", "warning"))[:16],
-            "timestamp": item.get("timestamp") or datetime.now(UTC).isoformat(),
-            "duration_ms": max(0, min(int(item.get("duration_ms", 0)), 120_000)),
+            "timestamp": _safe_timestamp(item.get("timestamp")),
+            "duration_ms": _bounded_int(item.get("duration_ms", 0), 0, 120_000),
             "message": str(item.get("message", ""))[:500],
             "recommended_action": str(item["recommended_action"])[:300] if item.get("recommended_action") else None,
         })
     logs = []
     for item in payload["logs"]:
-        if not isinstance(item, dict) or item.get("source") not in ALLOWED_LOG_SOURCES or item.get("level") not in ALLOWED_LOG_LEVELS:
+        if (not isinstance(item, dict) or not isinstance(item.get("source"), str)
+                or not isinstance(item.get("level"), str)
+                or item.get("source") not in ALLOWED_LOG_SOURCES or item.get("level") not in ALLOWED_LOG_LEVELS):
             continue
-        logs.append({"source": item["source"], "timestamp": item.get("timestamp") or datetime.now(UTC).isoformat(),
+        logs.append({"source": item["source"], "timestamp": _safe_timestamp(item.get("timestamp")),
                      "level": item["level"], "message": str(item.get("message", ""))[:500]})
     passed = sum(c["status"] == "passed" for c in checks)
     warnings = sum(c["status"] in {"warning", "unknown"} for c in checks)
@@ -117,9 +184,9 @@ def _safe_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if not checks or (not passed and not failed):
         overall = "Unknown"
     return {
-        "started_at": payload.get("started_at") or datetime.now(UTC).isoformat(),
-        "completed_at": payload.get("completed_at") or datetime.now(UTC).isoformat(),
-        "duration_ms": max(0, min(int(payload.get("duration_ms", 0)), RUN_TIMEOUT_SECONDS * 1000)),
+        "started_at": _safe_timestamp(payload.get("started_at")),
+        "completed_at": _safe_timestamp(payload.get("completed_at")),
+        "duration_ms": _bounded_int(payload.get("duration_ms", 0), 0, RUN_TIMEOUT_SECONDS * 1000),
         "overall_status": overall, "passed_count": passed, "warning_count": warnings,
         "failed_count": failed, "checks": checks, "logs": logs,
     }
@@ -134,7 +201,7 @@ def _safe_db_transport() -> tuple[str, str]:
             return "Unix socket", "Configured PostgreSQL connection uses a Unix socket."
         host = url.host or "unknown host"
         port = url.port or 5432
-        if host.casefold() in {"localhost", "127.0.0.1", "::1"}:
+        if host.casefold().rstrip(".") in {"localhost", "127.0.0.1", "::1"}:
             return "Local TCP", f"Configured PostgreSQL TCP endpoint: {host}:{port}."
         return "Remote TCP", f"Configured PostgreSQL host: {host}:{port}; listener is outside this server."
     except Exception:
@@ -147,20 +214,26 @@ def _append_db_transport(payload: dict[str, Any]) -> None:
     checks = payload["checks"]
     ready = next((c for c in checks if c.get("name") == "Backend database readiness"), None)
     is_ready = bool(ready and ready.get("status") == "passed")
-    state = "passed" if is_ready else "failed" if ready and ready.get("status") == "failed" else "unknown"
+    readiness_failed = bool(ready and ready.get("status") == "failed")
+    state = "passed" if is_ready else "failed" if readiness_failed else "unknown"
     checks.append({"name": "PostgreSQL connection method", "component": "Network and database",
         "status": state, "actual": transport, "expected": "uses the configured PostgreSQL transport",
-        "severity": "info" if is_ready else "critical", "timestamp": stamp, "duration_ms": 0,
-        "message": message if is_ready else "The backend database readiness check did not pass.",
-        "recommended_action": None if is_ready else "Review the PostgreSQL service and runtime connection configuration."})
+        "severity": "info" if is_ready else "critical" if readiness_failed else "warning",
+        "timestamp": stamp, "duration_ms": 0,
+        "message": message if is_ready else "The backend database readiness check failed."
+                   if readiness_failed else "No database readiness result was returned by the diagnostic runner.",
+        "recommended_action": None if is_ready else "Review the PostgreSQL service and runtime connection configuration."
+        if readiness_failed else "Rerun diagnostics after the fixed runner completes."})
     listener = next((item for item in checks if item.get("name") == "PostgreSQL TCP listener"), None)
-    if listener and transport in {"Unix socket", "Remote TCP"}:
+    if listener and transport != "Unknown":
         listener.update(status="passed" if is_ready else state, actual=transport,
                         expected="uses the configured PostgreSQL transport",
-                        severity="info" if is_ready else "critical",
-                        message=(f"{transport} is configured; a local TCP listener is not required."
-                                 if is_ready else "PostgreSQL readiness did not pass."),
-                        recommended_action=None if is_ready else "Review PostgreSQL service and connection configuration.")
+                        severity="info" if is_ready else "critical" if readiness_failed else "warning",
+                        message=(f"Database readiness confirms the configured {transport} connection."
+                                 if is_ready else "PostgreSQL readiness failed."
+                                 if readiness_failed else "No database readiness result was returned by the diagnostic runner."),
+                        recommended_action=None if is_ready else "Review PostgreSQL service and connection configuration."
+                        if readiness_failed else "Rerun diagnostics after the fixed runner completes.")
     passed = sum(c.get("status") == "passed" for c in checks)
     warnings = sum(c.get("status") in {"warning", "unknown"} for c in checks)
     failed = sum(c.get("status") == "failed" for c in checks)
@@ -200,11 +273,15 @@ def run_health_check(db: Session, actor_id: uuid.UUID, actor_name: str) -> Syste
         now_mono = time.monotonic()
         latest_completed = db.scalar(select(func.max(SystemHealthRun.completed_at)))
         if latest_completed and datetime.now(UTC) - latest_completed < timedelta(seconds=MINIMUM_RUN_INTERVAL_SECONDS):
+            retry_after = max(1, int(MINIMUM_RUN_INTERVAL_SECONDS - (datetime.now(UTC) - latest_completed).total_seconds()))
             db.rollback()
-            raise HTTPException(429, "Please wait before starting another full system check")
+            raise HTTPException(429, f"A system check completed recently. Try again in {retry_after} seconds.",
+                                headers={"Retry-After": str(retry_after)})
         if now_mono - _last_started < MINIMUM_RUN_INTERVAL_SECONDS:
+            retry_after = max(1, int(MINIMUM_RUN_INTERVAL_SECONDS - (now_mono - _last_started)))
             db.rollback()
-            raise HTTPException(429, "Please wait before starting another full system check")
+            raise HTTPException(429, f"A system check was started recently. Try again in {retry_after} seconds.",
+                                headers={"Retry-After": str(retry_after)})
         _last_started = now_mono
         payload = _safe_payload(_run_script())
         _append_db_transport(payload)
