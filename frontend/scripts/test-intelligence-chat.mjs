@@ -7,6 +7,7 @@ import ts from "typescript";
 const sourcePath = fileURLToPath(new URL("../src/lib/intelligenceChat.ts", import.meta.url));
 const source = readFileSync(sourcePath, "utf8");
 const assistantSource = readFileSync(fileURLToPath(new URL("../src/components/GlobalIntelligenceAssistant.tsx", import.meta.url)), "utf8");
+const workspaceSource = readFileSync(fileURLToPath(new URL("../src/pages/EfmIntelligence.tsx", import.meta.url)), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 runInNewContext(compiled, { module, exports: module.exports, Date });
@@ -39,5 +40,10 @@ assert.deepEqual(Object.keys(requestedPeriod("Analyze incidents over the last si
 assert.equal(assistantSource.includes('"/intelligence/query"'), true);
 assert.equal(assistantSource.includes("/intelligence-demo/query"), false);
 assert.equal(assistantSource.includes("/intelligence-demo/ai-status"), false);
+assert.equal(assistantSource.includes('addEventListener("efm-intelligence:open"'), true);
+assert.equal(workspaceSource.includes('new CustomEvent("efm-intelligence:open"'), true);
+assert.equal(workspaceSource.includes('section === "Assistant" && canAssistant'), true);
+assert.equal(workspaceSource.includes('section === "Data & Access" && canManageAi'), true);
+assert.equal(workspaceSource.includes('section === "Email Delivery" && canManageAi'), true);
 
-process.stdout.write("intelligence chat helper and operational routing tests passed (25 assertions)\n");
+process.stdout.write("intelligence chat helper and operational routing tests passed (30 assertions)\n");

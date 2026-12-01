@@ -93,7 +93,7 @@ function OperationalResult({ question }: { question: string }) {
     const message = code === 403 ? "Your role cannot access this operational information."
       : code === 422 && typeof detail === "string" ? detail
         : "Operational information is temporarily unavailable.";
-    return <div role="alert" className="space-y-2"><p>{message} No synthetic data was substituted.</p><button type="button" onClick={() => void query.refetch()} className="text-xs font-medium text-brand underline">Retry</button></div>;
+    return <div role="alert" className="space-y-2"><p>{message}</p><button type="button" onClick={() => void query.refetch()} className="text-xs font-medium text-brand underline">Retry</button></div>;
   }
   if (!query.data) return <span>No operational result was returned.</span>;
   const response = query.data;
@@ -159,6 +159,17 @@ export default function GlobalIntelligenceAssistant() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    const openFromWorkspace = (event: Event) => {
+      const detail = (event as CustomEvent<{ question?: string }>).detail;
+      setOpen(true);
+      setMinimized(false);
+      if (detail?.question) setQuestion(detail.question);
+    };
+    window.addEventListener("efm-intelligence:open", openFromWorkspace);
+    return () => window.removeEventListener("efm-intelligence:open", openFromWorkspace);
+  }, []);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
