@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Bot, Check, Clipboard, Download, LoaderCircle, MessageSquareText, Minimize2, Plus, Send, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Clipboard, Download, LoaderCircle, MessageSquareText, Minimize2, Plus, Send, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -7,21 +7,10 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { isReportRequest, operationalIntent, parseReportRequest, requestedPeriod, type OperationalIntent, type ReportDefinition } from "../lib/intelligenceChat";
 
-type AssistantAnswer = {
-  answer: string;
-  conversation_id: string | null;
-  planner_status: string;
-  execution_method: string;
-  source: string;
-  citations: string[];
-  calculation: string;
-  interpretation: string;
-  generated_at: string;
-};
 type ReportFile = { name: string; url: string; generatedAt: string; filters: string[] };
 type ChatMessage = {
   id: string; role: "user" | "assistant"; text: string; details?: string[]; source?: string; generatedAt?: string;
-  method?: string; synthetic?: boolean; proposal?: ReportDefinition; file?: ReportFile;
+  proposal?: ReportDefinition; file?: ReportFile;
   operation?: { intent: OperationalIntent; period: Record<string, string>; question: string };
 };
 
@@ -94,14 +83,23 @@ async function resolveReportFilters(definition: ReportDefinition): Promise<Repor
 }
 
 function OperationalResult({ question }: { question: string }) {
-  type Result = { answer: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean };
+  type Result = { answer: string; answer_kind: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean };
   const query = useQuery({ queryKey: ["assistant-operational-question", question], queryFn: async () => (await api.post<Result>("/intelligence/query", { question }, { timeout: 15000 })).data, retry: false });
   const [copied, setCopied] = useState(false);
   if (query.isLoading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized EFM-FIR results…</span>;
-  if (query.error) return <span role="alert">Operational information is unavailable or your role cannot access it. No synthetic data was substituted. Please retry or use Reports & Analytics.</span>;
+  if (query.error) {
+    const code = (query.error as { response?: { status?: number; data?: { detail?: unknown } } }).response?.status;
+    const detail = (query.error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+    const message = code === 403 ? "Your role cannot access this operational information."
+      : code === 422 && typeof detail === "string" ? detail
+        : "Operational information is temporarily unavailable.";
+    return <div role="alert" className="space-y-2"><p>{message} No synthetic data was substituted.</p><button type="button" onClick={() => void query.refetch()} className="text-xs font-medium text-brand underline">Retry</button></div>;
+  }
   if (!query.data) return <span>No operational result was returned.</span>;
   const response = query.data;
   const rows: string[] = [];
+  const tableHeaders: string[] = [];
+  const tableRows: string[][] = [];
   const result = response.results;
   if (typeof result.count === "number") rows.push(`${String(result.metric ?? "Incidents")}: ${result.count}`);
   if (typeof result.difference === "number") rows.push(`Change: ${result.difference > 0 ? "+" : ""}${result.difference}`);
@@ -114,20 +112,33 @@ function OperationalResult({ question }: { question: string }) {
     if (Array.isArray(entries)) entries.forEach((entry) => {
       if (!entry || typeof entry !== "object") return;
       const item = entry as Record<string, unknown>;
-      rows.push(key === "financial_totals_by_currency"
-        ? `${item.currency ?? "Currency not recorded"}: exposure ${item.total_financial_exposure ?? "n/a"}; loss ${item.financial_loss ?? "n/a"}; recovered ${item.amount_recovered ?? "n/a"}; outstanding ${item.outstanding_loss ?? "n/a"}`
-        : key === "monthly_amounts_by_currency"
-          ? `${item.month} · ${item.currency ?? "Currency not recorded"}: ${String(result.measure ?? "amount").replace(/_/g, " ")} ${item.financial_loss ?? item.amount_recovered ?? "n/a"}`
-        : key === "by_department" ? `${item.department}: ${item.request_count} requests; ${item.overdue_count} overdue`
-          : `${item.label}: ${item.count}`);
+      if (key === "financial_totals_by_currency") {
+        const values = [String(item.currency ?? "Not recorded"), String(item.total_financial_exposure ?? "Not available"), String(item.financial_loss ?? "Not available"), String(item.amount_recovered ?? "Not available"), String(item.outstanding_loss ?? "Not available")];
+        if (!tableHeaders.length) tableHeaders.push("Currency", "Amount involved", "Financial loss", "Recovered", "Outstanding loss");
+        tableRows.push(values); rows.push(`${values[0]}: amount involved ${values[1]}; financial loss ${values[2]}; recovered ${values[3]}; outstanding loss ${values[4]}`);
+      } else if (key === "monthly_amounts_by_currency") {
+        const measure = String(result.measure ?? "amount").replace(/_/g, " ");
+        const value = String(item.financial_loss ?? item.amount_recovered ?? "Not available");
+        const values = [String(item.month ?? "Not recorded"), String(item.currency ?? "Not recorded"), value];
+        if (!tableHeaders.length) tableHeaders.push("Month", "Currency", measure);
+        tableRows.push(values); rows.push(`${values[0]} · ${values[1]}: ${measure} ${value}`);
+      } else if (key === "by_department") {
+        const values = [String(item.department ?? "Not recorded"), String(item.request_count ?? 0), String(item.overdue_count ?? 0)];
+        if (!tableHeaders.length) tableHeaders.push("Department", "Requests", "Overdue");
+        tableRows.push(values); rows.push(`${values[0]}: ${values[1]} requests; ${values[2]} overdue`);
+      } else {
+        const values = [String(item.label ?? "Not recorded"), String(item.count ?? 0)];
+        if (!tableHeaders.length) tableHeaders.push("Category", "Incidents");
+        tableRows.push(values); rows.push(`${values[0]}: ${values[1]}`);
+      }
     });
   }
   const period = response.reporting_period.from || response.reporting_period.to ? `${response.reporting_period.from ?? "Beginning not specified"} to ${response.reporting_period.to ?? "End not specified"}` : "All available records";
   const copy = async () => { try { await navigator.clipboard.writeText([response.answer, ...rows, `Source: ${response.source}`, `Period: ${period}`].join("\n")); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } };
   return <>
     <p>{response.answer}</p>
-    {rows.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{rows.map((row) => <li key={row}>{row}</li>)}</ul>}
-    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">Operational database · deterministic calculation · no model used</p>
+    {tableRows.length > 0 && <div className="mt-3 max-w-full overflow-x-auto rounded border border-line"><table className="min-w-full text-left text-xs"><thead className="bg-surface-alt text-ink-muted"><tr>{tableHeaders.map((header) => <th key={header} scope="col" className="px-3 py-2 font-semibold">{header}</th>)}</tr></thead><tbody>{tableRows.map((row, index) => <tr key={`${row[0]}-${index}`} className="border-t border-line">{row.map((cell, cellIndex) => <td key={`${cellIndex}-${cell}`} className="whitespace-nowrap px-3 py-2">{cell}</td>)}</tr>)}</tbody></table></div>}
+    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">{response.answer_kind === "unsupported" ? "Operational request · unsupported by current approved capabilities" : "Operational EFM-FIR data · deterministic calculation · no model used"}</p>
     <button type="button" onClick={() => void copy()} className="ml-2 mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied ? "Copied" : "Copy summary"}</button>
     <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><p className="mt-2">Source: {response.source}</p><p>Reporting period: {period}</p><p>Generated: {new Date(response.generated_at).toLocaleString()}</p><p>{response.calculation}</p>{response.limitations.map((item) => <p key={item}>{item}</p>)}</details>
   </>;
@@ -145,7 +156,6 @@ export default function GlobalIntelligenceAssistant() {
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [question, setQuestion] = useState("");
-  const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -155,14 +165,6 @@ export default function GlobalIntelligenceAssistant() {
   const previousOpen = useRef(false);
   const createdUrls = useRef(new Set<string>());
 
-  const status = useQuery({
-    queryKey: ["global-intelligence-assistant-status"],
-    enabled: permitted && incidentAccess,
-    retry: false,
-    queryFn: async () => (await api.get<{ runtime?: { enabled?: boolean }; available?: boolean; requested_enabled?: boolean; model?: string; status?: string }>("/intelligence-demo/ai-status")).data,
-  });
-  const syntheticAvailable = incidentAccess && status.data?.runtime?.enabled === true;
-  const localModelAvailable = status.data?.available === true;
   const reportSuggestionsAllowed = reportAccess;
   const suggestions = useMemo(() => {
     if (section === "Coordination" && coordinationAccess) return ["Summarize outstanding departmental requests", "Generate the departmental coordination report"];
@@ -182,17 +184,6 @@ export default function GlobalIntelligenceAssistant() {
     if (previousOpen.current && !open) launcherRef.current?.focus();
     previousOpen.current = open;
   }, [open]);
-
-  const ask = useMutation({
-    mutationFn: async (text: string) => (await api.post<AssistantAnswer>("/intelligence-demo/query", { question: text, conversation_id: conversationId }, { timeout: 185000 })).data,
-    onSuccess: (answer) => {
-      setConversationId(answer.conversation_id);
-      setMessages((current) => [...current, { id: id(), role: "assistant", text: answer.answer, details: [
-        `Source: ${answer.source}`, `References: ${answer.citations.join(", ") || "No record-level references returned"}`,
-        answer.calculation, answer.interpretation, `Generated: ${new Date(answer.generated_at).toLocaleString()}`,
-      ], source: answer.source, generatedAt: answer.generated_at, method: answer.execution_method, synthetic: true }]);
-    },
-  });
 
   if (!permitted) return null;
 
@@ -217,7 +208,7 @@ export default function GlobalIntelligenceAssistant() {
 
   const submit = async (raw: string) => {
     const text = raw.trim();
-    if (!text || busy || ask.isPending) return;
+    if (!text || busy) return;
     setQuestion("");
     setMessages((current) => [...current, { id: id(), role: "user", text }]);
     setBusy(true);
@@ -243,24 +234,22 @@ export default function GlobalIntelligenceAssistant() {
         setMessages((current) => [...current, { id: id(), role: "assistant", text: "", operation: { intent, period, question: text } }]);
         return;
       }
-      if (!incidentAccess) { addAssistant("I can help with authorized reports and coordination summaries. This question is outside those available functions."); return; }
-      if (!syntheticAvailable) {
-        addAssistant(status.isLoading ? "Checking the synthetic assistant status. Please retry in a moment." : "Synthetic conversational analysis is unavailable in this environment. Authorized reports and dashboard summaries remain available.");
+      if (incidentAccess) {
+        setMessages((current) => [...current, { id: id(), role: "assistant", text: "", operation: {
+          intent: intent ?? "unsupported", period: requestedPeriod(text), question: text,
+        } }]);
         return;
       }
-      try { await ask.mutateAsync(text); }
-      catch { setQuestion(text); }
+      addAssistant(coordinationAccess
+        ? "I can answer authorized departmental coordination questions or prepare reports available to your role."
+        : "I can prepare reports available to your role. This request is outside those functions.");
     } finally { setBusy(false); }
   };
 
   const clear = async () => {
-    if (busy || ask.isPending) return;
-    if (conversationId) {
-      try { await api.delete(`/intelligence-demo/conversations/${conversationId}`); }
-      catch { addAssistant("The conversation could not be cleared on the server. Please retry; the current messages were kept."); return; }
-    }
+    if (busy) return;
     createdUrls.current.forEach(URL.revokeObjectURL); createdUrls.current.clear();
-    setConversationId(null); setMessages([]); ask.reset();
+    setMessages([]);
   };
   const copy = async (message: ChatMessage) => {
     try { await navigator.clipboard.writeText(message.text); setCopied(message.id); window.setTimeout(() => setCopied(null), 1500); }
@@ -291,32 +280,28 @@ export default function GlobalIntelligenceAssistant() {
       {!minimized && <>
         <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite" aria-relevant="additions text">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-            <span className="inline-flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${syntheticAvailable ? "bg-success" : status.isLoading ? "bg-amber-500" : "bg-slate-400"}`} />
-              {status.isLoading && incidentAccess ? "Checking assistant status" : !incidentAccess ? "Operational assistance" : !syntheticAvailable ? "Synthetic analysis unavailable" : localModelAvailable ? "Synthetic demo · local model available" : status.data?.requested_enabled ? "AI enabled but unavailable · deterministic fallback" : "AI disabled · deterministic fallback"}</span>
-            {incidentAccess && <span className="rounded bg-amber-50 px-2 py-1 text-amber-900">Demo data only</span>}
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-brand" />Permission-checked operational assistance</span>
           </div>
           {!messages.length && <div className="rounded-lg border border-line bg-surface-alt p-3">
-            <p className="text-sm text-ink">Ask about authorized EFM-FIR information or request a report. Synthetic assistant answers use demonstration data only.</p>
+            <p className="text-sm text-ink">Ask an operational question within your access, or request an available report. Answers use authorized EFM-FIR services; no demonstration data is substituted.</p>
             <div className="mt-3 flex flex-wrap gap-2">{suggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => { setQuestion(suggestion); inputRef.current?.focus(); }} className="rounded-full border border-line bg-white px-3 py-1.5 text-left text-xs text-ink hover:border-brand focus-visible:outline focus-visible:ring-2 focus-visible:ring-brand">{suggestion}</button>)}</div>
           </div>}
           {messages.map((message) => <article key={message.id} className={`space-y-2 ${message.role === "user" ? "ml-8" : "mr-3"}`}>
             <div className={`rounded-lg px-3 py-2 text-sm ${message.role === "user" ? "bg-ink-strong text-white" : "border border-line bg-white text-ink"}`}>
               {message.text && <p className="whitespace-pre-wrap">{message.text}</p>}
               {message.operation && <OperationalResult question={message.operation.question} />}
-              {message.role === "assistant" && message.synthetic && <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800"><Bot size={13} aria-hidden />Synthetic demonstration · {message.method?.replace(/_/g, " ") || "deterministic result"}</p>}
               {message.proposal && <button type="button" disabled={busy || !exportAccess || !message.proposal.requiredPermissions.every(can)} onClick={() => void downloadReport(message.id, message.proposal!)} className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:cursor-not-allowed disabled:opacity-50"><Download size={15} aria-hidden />Generate report</button>}
               {message.file && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3"><div className="text-sm font-medium text-ink-strong">{message.file.name}</div><div className="mt-1 text-xs text-ink-muted">CSV · Generated {new Date(message.file.generatedAt).toLocaleString()} · {message.file.filters.join("; ")}</div><a href={message.file.url} download={message.file.name} onClick={() => { const url = message.file!.url; window.setTimeout(() => { URL.revokeObjectURL(url); createdUrls.current.delete(url); setMessages((current) => current.map((item) => item.id === message.id ? { ...item, file: undefined, text: `${item.text} Download started.` } : item)); }, 1000); }} className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md border border-line bg-white px-3 text-sm font-medium text-ink hover:bg-surface-alt"><Download size={15} aria-hidden />Download CSV</a></div>}
               {message.details?.length ? <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><ul className="mt-2 space-y-1">{message.details.map((detail) => <li key={detail}>{detail}</li>)}</ul></details> : null}
             </div>
             {message.role === "assistant" && !message.operation && message.text && <button type="button" aria-label="Copy answer" onClick={() => void copy(message)} className="inline-flex items-center gap-1 px-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied === message.id ? <><Check size={13} aria-hidden />Copied</> : "Copy"}</button>}
           </article>)}
-          {(busy || ask.isPending) && <p className="flex items-center gap-2 text-sm text-ink-muted" role="status"><LoaderCircle size={16} className="animate-spin" aria-hidden />Working on your request…</p>}
-          {ask.error && <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">The synthetic assistant request failed. Your question is still available in the input; retry when ready.</div>}
+          {busy && <p className="flex items-center gap-2 text-sm text-ink-muted" role="status"><LoaderCircle size={16} className="animate-spin" aria-hidden />Preparing your request…</p>}
         </div>
         <form className="shrink-0 border-t border-line p-3" onSubmit={onSubmit}>
           <label htmlFor="global-intelligence-question" className="sr-only">Ask EFM Intelligence</label>
           <textarea ref={inputRef} id="global-intelligence-question" rows={2} maxLength={500} value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={keyDown} placeholder="Ask a question or request a report…" className="w-full resize-y rounded-md border border-line px-3 py-2 text-sm focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand" />
-          <div className="mt-2 flex items-center justify-between gap-2"><button type="button" disabled={busy || ask.isPending || !messages.length} onClick={() => void clear()} className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-ink-muted underline disabled:opacity-50"><Plus size={14} aria-hidden />New conversation</button><span className="text-[11px] text-ink-muted">Enter to send · Shift+Enter for a new line</span><button type="submit" disabled={busy || ask.isPending || !question.trim()} className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:opacity-50"><Send size={15} aria-hidden />Ask</button></div>
+          <div className="mt-2 flex items-center justify-between gap-2"><button type="button" disabled={busy || !messages.length} onClick={() => void clear()} className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-ink-muted underline disabled:opacity-50"><Plus size={14} aria-hidden />New conversation</button><span className="text-[11px] text-ink-muted">Enter to send · Shift+Enter for a new line</span><button type="submit" disabled={busy || !question.trim()} className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:opacity-50"><Send size={15} aria-hidden />Ask</button></div>
         </form>
       </>}
     </section>}

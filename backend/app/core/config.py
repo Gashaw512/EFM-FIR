@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     evidence_storage_path: Path = Field(default_factory=lambda: Path.home() / ".local" / "share" / "efm-fir" / "evidence")
     evidence_max_upload_bytes: int = Field(default=10_485_760, ge=1_048_576, le=52_428_800)
     evidence_scanner_path: str = ""
+
+    # Outbound mail secrets are injected by deployment configuration only.
+    # Non-secret SMTP host/sender settings are stored in SystemSetting.
+    smtp_password: SecretStr | None = None
+    smtp_oauth_access_token: SecretStr | None = None
+    smtp_timeout_seconds: int = Field(default=8, ge=2, le=30)
 
     @field_validator("business_timezone")
     @classmethod

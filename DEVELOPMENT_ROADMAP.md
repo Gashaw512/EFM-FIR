@@ -83,3 +83,7 @@ The latest source and verification status is recorded in [Increment 15 implement
 ## Increment 16 verification note
 
 The Department User selector contract now returns the active flag required by the client. Department administration exposes current primary/supporting Fraud Types and links to the same ownership editor/history used in the Fraud Incident Types section. The database model and migrations are unchanged. Source, unit tests, Python compilation, and frontend production build were verified; no PostgreSQL, browser, UAT, or deployment verification occurred. Full-chain offline SQL rendering remains limited by schema inspection in legacy revisions 0002 and earlier.
+
+## Operational Intelligence / Email Delivery source note (2026-12-01)
+
+The current source adds permission-checked deterministic operational questions through existing dashboard and coordination services, plus System Administrator configuration and explicit tests for an outbound TLS SMTP transport. It adds no new database, schema, roles, automatic notification policy, external model, or dependency. The implementation has focused database-independent tests; actual operational database access, browser role journey, mail-server connectivity, Microsoft 365 authentication approval, and production readiness remain unverified. See [Phase Status](PHASE_STATUS.md) and [Email Delivery Configuration](docs/EMAIL_DELIVERY_CONFIGURATION.md).

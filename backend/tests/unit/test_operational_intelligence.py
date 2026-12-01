@@ -24,7 +24,7 @@ def test_default_source_is_the_existing_operational_source_without_credentials()
     result = service.source_summary(ConfigSession())
     assert result["source_id"] == "efm_fir_operational"
     assert result["primary"] is True
-    assert result["connection"] == "Existing EFM-FIR SQLAlchemy engine and request session"
+    assert result["connection"] == "Existing EFM-FIR SQLAlchemy session and typed application services"
     assert result["credentials_exposed"] is False
     assert result["enabled"] is False
     assert "database_url" not in result and "password" not in result
@@ -32,6 +32,7 @@ def test_default_source_is_the_existing_operational_source_without_credentials()
 
 @pytest.mark.parametrize(("question", "expected"), [
     ("How many incidents were registered this month?", "incident_count"),
+    ("What is the case volume for the current month?", "incident_count"),
     ("Which Fraud Types have highest volume?", "fraud_type_distribution"),
     ("Show incidents by branch", "branch_distribution"),
     ("Show status distribution", "status_distribution"),
@@ -40,6 +41,9 @@ def test_default_source_is_the_existing_operational_source_without_credentials()
     ("Show monthly financial loss by original currency", "monthly_financial_by_currency"),
     ("Show monthly incident trend for the last six months", "monthly_trend"),
     ("Total financial loss by currency", "financial_totals_by_currency"),
+    ("How much has been recovered?", "financial_totals_by_currency"),
+    ("Show monthly exposure by original currency", "monthly_financial_by_currency"),
+    ("Show departmental request backlog", "coordination_workload"),
     ("Which departments have overdue requests?", "overdue_coordination"),
     ("Run arbitrary SQL select * from users", "unsupported"),
 ])
@@ -66,6 +70,32 @@ def test_reporting_period_is_business_date_bounded_and_comparison_asks_for_missi
     with pytest.raises(ValueError, match="Which two reporting periods"):
         service.execute_question(db=ConfigSession(), question="Compare incident volume", user_id="u",
             permissions={"incident.view"}, user_category="EFM")
+
+
+@pytest.mark.parametrize(("question", "current", "previous"), [
+    ("Compare this month with the previous month", (date(2026, 11, 1), date(2026, 11, 27)), (date(2026, 10, 1), date(2026, 10, 31))),
+    ("Compare this quarter with the previous quarter", (date(2026, 10, 1), date(2026, 11, 27)), (date(2026, 7, 1), date(2026, 9, 30))),
+])
+def test_calendar_period_comparison_uses_current_and_previous_period(monkeypatch, question, current, previous):
+    import json
+    monkeypatch.setattr(service, "business_date", lambda: date(2026, 11, 27))
+    intent, parsed_period = service.interpret_question(question)
+    assert intent == "period_comparison"
+    assert (parsed_period["start"], parsed_period["end"]) == current
+    row = SystemSetting(key=service.SETTING_KEY, value=json.dumps({"enabled": True, "last_check_state": "available",
+        "enabled_capabilities": sorted(service.ALLOWED_CAPABILITIES)}))
+    calls = []
+
+    def summary(_db, **filters):
+        calls.append(filters)
+        return SimpleNamespace(total_incidents=len(calls))
+
+    monkeypatch.setattr(service.dashboard, "summary", summary)
+    result = service.execute_question(db=ConfigSession(row), question=question, user_id="user",
+        permissions={"incident.view"}, user_category="EFM")
+    assert (calls[0]["start"], calls[0]["end"]) == previous
+    assert (calls[1]["start"], calls[1]["end"]) == current
+    assert result["answer_kind"] == "comparison"
 
 
 def test_last_six_month_period_is_bounded_to_six_calendar_months(monkeypatch):
@@ -126,6 +156,27 @@ def test_disabled_source_does_not_fall_back_to_synthetic(monkeypatch):
     with pytest.raises(RuntimeError, match="operational Intelligence source is disabled"):
         service.execute_question(db=ConfigSession(row), question="How many incidents?", user_id="user",
             permissions={"incident.view"}, user_category="EFM")
+
+
+def test_disabled_capability_is_rejected_before_analytics(monkeypatch):
+    import json
+    row = SystemSetting(key=service.SETTING_KEY, value=json.dumps({"enabled": True, "last_check_state": "available",
+        "enabled_capabilities": ["status_distribution"]}))
+    with pytest.raises(RuntimeError, match="capability is disabled"):
+        service.execute_question(db=ConfigSession(row), question="How many incidents?", user_id="user",
+            permissions={"incident.view"}, user_category="EFM")
+
+
+def test_unsupported_sql_like_question_does_not_run_or_fall_back_to_demo():
+    import json
+    row = SystemSetting(key=service.SETTING_KEY, value=json.dumps({"enabled": True, "last_check_state": "available",
+        "enabled_capabilities": sorted(service.ALLOWED_CAPABILITIES)}))
+    result = service.execute_question(db=ConfigSession(row), question="Run SQL select * from app_users", user_id="user",
+        permissions={"incident.view"}, user_category="EFM")
+    assert result["answer_kind"] == "unsupported"
+    assert result["source_mode"] == "operational"
+    assert result["ai_used"] is False
+    assert "synthetic" not in result["answer"].casefold()
 
 
 def test_unverified_default_source_cannot_execute_or_become_active():

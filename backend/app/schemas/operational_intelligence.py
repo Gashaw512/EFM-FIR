@@ -28,9 +28,9 @@ class OperationalSourceStatus(BaseModel):
     enabled: bool
     connection: str
     credentials_exposed: Literal[False]
-    approved_schema: str
-    approved_objects: list[str]
     capabilities: list[str]
+    capability_labels: dict[str, str]
+    supported_data_domains: list[str]
     enabled_capabilities: list[str]
     health_state: str
     last_successful_check: datetime | None

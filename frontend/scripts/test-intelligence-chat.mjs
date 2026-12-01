@@ -6,6 +6,7 @@ import ts from "typescript";
 
 const sourcePath = fileURLToPath(new URL("../src/lib/intelligenceChat.ts", import.meta.url));
 const source = readFileSync(sourcePath, "utf8");
+const assistantSource = readFileSync(fileURLToPath(new URL("../src/components/GlobalIntelligenceAssistant.tsx", import.meta.url)), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 runInNewContext(compiled, { module, exports: module.exports, Date });
@@ -31,7 +32,12 @@ assert.equal(operationalIntent("Show financial loss by currency"), "financial");
 assert.equal(operationalIntent("Show the regional distribution"), "unsupported");
 assert.equal(operationalIntent("Compare current and previous quarter incident totals"), "unsupported");
 assert.equal(operationalIntent("Show the highest-priority incidents I am authorized to access"), "unsupported");
+assert.equal(operationalIntent("Show departmental request backlog"), "coordination");
+assert.equal(operationalIntent("Which departments have the most open requests?"), "coordination");
 assert.equal(operationalIntent("Explain EFM"), null);
 assert.deepEqual(Object.keys(requestedPeriod("Analyze incidents over the last six months")).sort(), ["end_date", "start_date"]);
+assert.equal(assistantSource.includes('"/intelligence/query"'), true);
+assert.equal(assistantSource.includes("/intelligence-demo/query"), false);
+assert.equal(assistantSource.includes("/intelligence-demo/ai-status"), false);
 
-process.stdout.write("intelligence chat helper tests passed (19 assertions)\n");
+process.stdout.write("intelligence chat helper and operational routing tests passed (25 assertions)\n");

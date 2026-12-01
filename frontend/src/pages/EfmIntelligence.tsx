@@ -24,15 +24,17 @@ type AiStatus = { status: string; message: string; model: string | null; model_v
 type CoordinationRequest = { id: string; incident_reference: string; department: string; subject: string; description: string; due_date: string; priority: string; status: string; response: string | null; overdue?: boolean; history: { at: string; event: string; note?: string; previous_department?: string; new_department?: string }[] };
 type SampleReport = { summary: string; report_id: string; imported_at: string; counts: { accepted_rows: number; rejected_rows: number; alerts: number; report_rows: number }; aggregates_by_currency: { currency: string; alert_count: number; amount_under_monitoring: string }[]; rows: { row: number; reference: string; date: string; scenario: string; alert_count: number; status: string }[]; rejected_rows: { row: number; reasons: string[] }[]; cross_source_comparison: { interpretation: string; periods: { month: string; confirmed_incidents: number; monitoring_report_rows: number }[] } };
 type Report = { report_type: string; executive_summary: string; ai_summary?: string; counts: Analytics["counts"]; period: Analytics["period"]; by_category: Analytics["by_category"]; by_method: Analytics["by_method"]; by_month: Analytics["by_month"]; by_region: Analytics["by_region"]; financial_exposure_by_currency: Analytics["financial_exposure_by_currency"]; sources: Analytics["sources"]; calculation: string; recommendations: string[]; coordination_summary?: { request_count: number; overdue_count: number; by_status: Record<string, number> } };
-type OperationalSource = { source_id: string; name: string; primary: boolean; active: boolean; enabled: boolean; connection: string; credentials_exposed: false; approved_schema: string; approved_objects: string[]; capabilities: string[]; enabled_capabilities: string[]; health_state: string; last_successful_check: string | null; synthetic_demonstration: { enabled: boolean; operating_profile: string; control: string } };
+type OperationalSource = { source_id: string; name: string; primary: boolean; active: boolean; enabled: boolean; connection: string; credentials_exposed: false; capabilities: string[]; capability_labels: Record<string, string>; supported_data_domains: string[]; enabled_capabilities: string[]; health_state: string; last_successful_check: string | null; synthetic_demonstration: { enabled: boolean; operating_profile: string; control: string } };
+type EmailSettings = { sender_email: string; sender_name: string; smtp_host: string; smtp_port: number; transport_security: "starttls" | "smtps"; authentication_required: boolean; auth_method: "none" | "basic" | "oauth2"; smtp_username: string | null; enabled: boolean };
+type EmailStatus = { settings: EmailSettings | null; credential_configured: boolean; credential_source: string; connection_state: string; last_successful_test: string | null };
 
-const sections = ["Intelligence", "Synthetic analytics", "Coordination demo", "Report demo", "Data sources"] as const;
+const sections = ["Intelligence", "Synthetic analytics", "Coordination demo", "Report demo", "Data sources", "Email Delivery"] as const;
 type Section = typeof sections[number];
 const visibleSections = (canQuery: boolean, canReport: boolean, canCoordinate: boolean, canManageSources: boolean): Section[] => sections.filter((item) => {
   if (item === "Intelligence" || item === "Synthetic analytics") return canQuery;
   if (item === "Coordination demo") return canCoordinate;
   if (item === "Report demo") return canReport;
-  if (item === "Data sources") return canManageSources;
+  if (item === "Data sources" || item === "Email Delivery") return canManageSources;
   return false;
 });
 const colors = ["#00334E", "#FF6600", "#64748B", "#94A3B8", "#0F766E"];
@@ -86,6 +88,9 @@ export default function EfmIntelligence() {
   const [section, setSection] = useState<Section>(canManageAi && !canQuery && !canReport ? "Data sources" : canQuery ? "Intelligence" : "Report demo");
   const [sourceEnabledDraft, setSourceEnabledDraft] = useState(false);
   const [sourceCapabilitiesDraft, setSourceCapabilitiesDraft] = useState<string[]>([]);
+  const [emailDraft, setEmailDraft] = useState<EmailSettings>({ sender_email: "", sender_name: "EFM-FIR", smtp_host: "", smtp_port: 587,
+    transport_security: "starttls", authentication_required: true, auth_method: "basic", smtp_username: "", enabled: false });
+  const [emailTestRecipient, setEmailTestRecipient] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -110,6 +115,8 @@ export default function EfmIntelligence() {
   });
   const aiStatus = useQuery({ queryKey: ["intelligence-ai-status"], enabled: canQuery || canReport, refetchInterval: 30000, queryFn: async () => (await api.get<AiStatus>("/intelligence-demo/ai-status")).data });
   const sourceQuery = useQuery({ queryKey: ["operational-intelligence-sources"], enabled: canManageAi, retry: false, queryFn: async () => (await api.get<OperationalSource[]>("/intelligence/data-sources")).data });
+  const emailQuery = useQuery({ queryKey: ["email-delivery-status"], enabled: canManageAi, retry: false, queryFn: async () => (await api.get<EmailStatus>("/intelligence/email-delivery")).data });
+  useEffect(() => { if (emailQuery.data?.settings) setEmailDraft(emailQuery.data.settings); }, [emailQuery.data]);
   useEffect(() => {
     const source = sourceQuery.data?.[0];
     if (!source) return;
@@ -128,6 +135,13 @@ export default function EfmIntelligence() {
     if (!source) throw new Error("The operational source has not loaded.");
     return (await api.post(`/intelligence/data-sources/${source.source_id}/test`)).data;
   }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["operational-intelligence-sources"] }); } });
+  const saveEmailMutation = useMutation({ mutationFn: async () => (await api.put<EmailStatus>("/intelligence/email-delivery", emailDraft)).data,
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["email-delivery-status"] }); } });
+  const testEmailConnectionMutation = useMutation({ mutationFn: async () => (await api.post("/intelligence/email-delivery/test-connection")).data,
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["email-delivery-status"] }); } });
+  const sendTestEmailMutation = useMutation({ mutationFn: async () => (await api.post("/intelligence/email-delivery/test-email", { recipient: emailTestRecipient })).data,
+    onSuccess: async () => { setEmailTestRecipient(""); await client.invalidateQueries({ queryKey: ["email-delivery-status"] }); } });
+  const emailDraftSaved = Boolean(emailQuery.data?.settings && Object.keys(emailDraft).every((key) => emailDraft[key as keyof EmailSettings] === emailQuery.data?.settings?.[key as keyof EmailSettings]));
   const runtimeEnabled = aiStatus.data?.runtime.enabled === true;
   const aiRuntime = useMutation({ mutationFn: async (requested_enabled: boolean) => (await api.put<AiStatus>("/intelligence-demo/ai-runtime", { requested_enabled })).data,
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ["intelligence-ai-status"] }); },
@@ -214,10 +228,10 @@ export default function EfmIntelligence() {
       {sourceQuery.isLoading ? <Card><p className="text-sm text-ink-muted">Loading registered sources…</p></Card> : sourceQuery.error ? <Card><ErrorState message={errorMessage(sourceQuery.error)} onRetry={() => void sourceQuery.refetch()} /></Card> : sourceQuery.data?.map((source) => <Card key={source.source_id} title={source.name}>
         <div className="mb-4 flex flex-wrap items-center gap-2"><span className="rounded bg-surface-alt px-2 py-1 text-xs font-medium">Primary operational source</span><span className={`rounded px-2 py-1 text-xs font-medium ${source.health_state === "available" ? "bg-success/10 text-success" : source.health_state === "unavailable" ? "bg-danger/10 text-danger" : "bg-surface-alt text-ink-muted"}`}>{source.health_state.replace(/_/g, " ")}</span></div>
         <p className="text-sm text-ink-muted">{source.connection}. Secrets and connection strings are never returned here.</p>
-        <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2"><div><span className="text-ink-muted">Schema</span><p className="font-medium">{source.approved_schema}</p></div><div><span className="text-ink-muted">Last successful check</span><p className="font-medium">{stamp(source.last_successful_check)}</p></div></div>
-        <div className="mt-4"><p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Approved objects (fixed allowlist)</p><p className="mt-1 text-xs leading-5 text-ink">{source.approved_objects.join(" · ")}</p></div>
+        <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2"><div><span className="text-ink-muted">Query path</span><p className="font-medium">Existing typed application services</p></div><div><span className="text-ink-muted">Last successful check</span><p className="font-medium">{stamp(source.last_successful_check)}</p></div></div>
+        <div className="mt-4"><p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Supported business data</p><ul className="mt-1 list-disc pl-5 text-xs leading-5 text-ink">{source.supported_data_domains.map((domain) => <li key={domain}>{domain}</li>)}</ul></div>
         <div className="mt-5 border-t border-line pt-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={sourceEnabledDraft} onChange={(event) => setSourceEnabledDraft(event.target.checked)} />Enable operational Intelligence source</label>
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">{source.capabilities.map((capability) => <label key={capability} className="flex items-center gap-2 text-xs text-ink"><input type="checkbox" checked={sourceCapabilitiesDraft.includes(capability)} onChange={(event) => setSourceCapabilitiesDraft((items) => event.target.checked ? [...items, capability] : items.filter((item) => item !== capability))} />{capability.replace(/_/g, " ")}</label>)}</div>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">{source.capabilities.map((capability) => <label key={capability} className="flex items-center gap-2 text-xs text-ink"><input type="checkbox" checked={sourceCapabilitiesDraft.includes(capability)} onChange={(event) => setSourceCapabilitiesDraft((items) => event.target.checked ? [...items, capability] : items.filter((item) => item !== capability))} />{source.capability_labels[capability] ?? capability.replace(/_/g, " ")}</label>)}</div>
           {sourceConfigMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(sourceConfigMutation.error)} /></div>}
           {sourceConfigMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Operational source settings saved and audited.</p>}
           <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={buttonPrimary} disabled={sourceConfigMutation.isPending} onClick={() => sourceConfigMutation.mutate()}>{sourceConfigMutation.isPending ? "Saving…" : "Save source settings"}</button><button type="button" className={buttonSecondary} disabled={sourceTestMutation.isPending} onClick={() => sourceTestMutation.mutate()}>{sourceTestMutation.isPending ? "Testing…" : "Test database connection"}</button></div>
@@ -226,6 +240,31 @@ export default function EfmIntelligence() {
         </div>
       </Card>)}
       <Card title="Synthetic demonstration mode"><p className="text-sm">State: <strong>{sourceQuery.data?.[0]?.synthetic_demonstration.enabled ? "enabled" : "disabled"}</strong></p><p className="mt-2 text-xs text-ink-muted">{sourceQuery.data?.[0]?.synthetic_demonstration.control} This is separate from the operational source and is deployment controlled.</p></Card>
+    </div>}
+
+    {section === "Email Delivery" && canManageAi && <div className="max-w-4xl space-y-4">
+      {emailQuery.isLoading ? <Card><p className="text-sm text-ink-muted">Loading email delivery settings…</p></Card>
+        : emailQuery.error ? <Card><ErrorState message={errorMessage(emailQuery.error)} onRetry={() => void emailQuery.refetch()} /></Card>
+          : <Card title="Email Delivery">
+            <p className="mb-4 text-sm text-ink-muted">Configure an approved SMTP or Exchange relay. EFM-FIR stores non-secret settings only; credentials come from protected server environment variables.</p>
+            <div className="mb-4 flex flex-wrap gap-2 text-xs"><span className="rounded bg-surface-alt px-2 py-1">Status: {emailQuery.data?.connection_state.replace(/_/g, " ")}</span><span className="rounded bg-surface-alt px-2 py-1">Credential: {!emailDraft.authentication_required ? "not required by selected relay" : emailQuery.data?.credential_configured ? "configured on server" : "not configured"}</span><span className="rounded bg-surface-alt px-2 py-1">Last successful test: {stamp(emailQuery.data?.last_successful_test)}</span></div>
+            <form id="email-settings-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); saveEmailMutation.mutate(); }}>
+              <div><FieldLabel htmlFor="email-sender">Sender email</FieldLabel><input id="email-sender" type="email" required maxLength={254} className={inputClass} value={emailDraft.sender_email} onChange={(event) => setEmailDraft((current) => ({ ...current, sender_email: event.target.value }))} /></div>
+              <div><FieldLabel htmlFor="email-sender-name">Sender name</FieldLabel><input id="email-sender-name" required maxLength={120} className={inputClass} value={emailDraft.sender_name} onChange={(event) => setEmailDraft((current) => ({ ...current, sender_name: event.target.value }))} /></div>
+              <div><FieldLabel htmlFor="smtp-host">SMTP hostname / Exchange relay</FieldLabel><input id="smtp-host" required maxLength={253} className={inputClass} value={emailDraft.smtp_host} onChange={(event) => setEmailDraft((current) => ({ ...current, smtp_host: event.target.value }))} /></div>
+              <div><FieldLabel htmlFor="smtp-port">SMTP port</FieldLabel><input id="smtp-port" type="number" min={1} max={65535} required className={inputClass} value={emailDraft.smtp_port} onChange={(event) => setEmailDraft((current) => ({ ...current, smtp_port: Number(event.target.value) }))} /></div>
+              <div><FieldLabel htmlFor="smtp-security">Transport security</FieldLabel><select id="smtp-security" className={inputClass} value={emailDraft.transport_security} onChange={(event) => setEmailDraft((current) => ({ ...current, transport_security: event.target.value as EmailSettings["transport_security"] }))}><option value="starttls">STARTTLS</option><option value="smtps">Implicit TLS / SMTPS</option></select></div>
+              <div><FieldLabel htmlFor="smtp-auth-method">Authentication method</FieldLabel><select id="smtp-auth-method" disabled={!emailDraft.authentication_required} className={inputClass} value={emailDraft.auth_method} onChange={(event) => setEmailDraft((current) => ({ ...current, auth_method: event.target.value as EmailSettings["auth_method"] }))}><option value="basic">Username and server-provided password</option><option value="oauth2">OAuth2 access token from server environment</option><option value="none">Approved unauthenticated relay</option></select></div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={emailDraft.authentication_required} onChange={(event) => setEmailDraft((current) => ({ ...current, authentication_required: event.target.checked, auth_method: event.target.checked ? (current.auth_method === "none" ? "basic" : current.auth_method) : "none" }))} />Authentication required</label>
+              {emailDraft.authentication_required && <div><FieldLabel htmlFor="smtp-username">SMTP username / service identity</FieldLabel><input id="smtp-username" required maxLength={254} className={inputClass} value={emailDraft.smtp_username ?? ""} onChange={(event) => setEmailDraft((current) => ({ ...current, smtp_username: event.target.value }))} /></div>}
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={emailDraft.enabled} onChange={(event) => setEmailDraft((current) => ({ ...current, enabled: event.target.checked }))} />Enable outbound email for explicit administrator test actions</label>
+            </form>
+            <div className="mt-4 rounded border border-line bg-surface-alt p-3 text-xs leading-5 text-ink-muted"><p>Credential status: {emailQuery.data?.credential_configured ? "A server-side credential is configured." : "No matching server-side credential is configured."} Set <code>{emailDraft.auth_method === "oauth2" ? "SMTP_OAUTH_ACCESS_TOKEN" : "SMTP_PASSWORD"}</code> in the protected service environment and restart FastAPI. The secret is never entered or stored in this screen.</p><p className="mt-1">Microsoft 365 may require OAuth2 or an approved Exchange relay. Basic SMTP authentication is not assumed to be enabled. OAuth2 here uses a deployment-provided access token; token issuance and rotation remain with the approved identity/secret-management process.</p><p className="mt-1">TLS is always required. EFM-FIR sends no automatic notifications in this increment.</p></div>
+            {saveEmailMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(saveEmailMutation.error)} /></div>}{saveEmailMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Email settings saved. Run a connection test before relying on delivery.</p>}
+            <div className="mt-4 flex flex-wrap gap-2"><button type="submit" form="email-settings-form" className={buttonPrimary} disabled={saveEmailMutation.isPending || emailQuery.isLoading}>{saveEmailMutation.isPending ? "Saving…" : "Save settings"}</button><button type="button" className={buttonSecondary} disabled={testEmailConnectionMutation.isPending || !emailDraftSaved} onClick={() => testEmailConnectionMutation.mutate()}>{testEmailConnectionMutation.isPending ? "Testing…" : "Test connection"}</button></div>
+            {testEmailConnectionMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(testEmailConnectionMutation.error)} /></div>}{testEmailConnectionMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Secure SMTP connection and configured authentication succeeded.</p>}
+            <div className="mt-5 border-t border-line pt-4"><h3 className="text-sm font-semibold">Send a test email</h3><p className="mt-1 text-xs text-ink-muted">This sends only a short test message with no incident or customer information.</p><div className="mt-3 flex flex-wrap gap-2"><input aria-label="Test email recipient" type="email" required placeholder="recipient@example.org" className={`${inputClass} min-w-56 flex-1`} value={emailTestRecipient} onChange={(event) => setEmailTestRecipient(event.target.value)} /><button type="button" className={buttonSecondary} disabled={!emailDraft.enabled || !emailDraftSaved || !emailTestRecipient.trim() || sendTestEmailMutation.isPending} onClick={() => sendTestEmailMutation.mutate()}>{sendTestEmailMutation.isPending ? "Sending…" : "Send test email"}</button></div>{sendTestEmailMutation.isError && <div className="mt-3"><ErrorState message={errorMessage(sendTestEmailMutation.error)} /></div>}{sendTestEmailMutation.isSuccess && <p role="status" className="mt-3 text-xs text-success">Test email accepted by the configured mail server.</p>}</div>
+          </Card>}
     </div>}
 
     {runtimeEnabled && section === "Intelligence" && canQuery && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]">

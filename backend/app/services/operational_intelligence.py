@@ -30,10 +30,16 @@ ALLOWED_CAPABILITIES = {
     "financial_totals_by_currency", "monthly_financial_by_currency", "coordination_workload",
     "overdue_coordination", "period_comparison",
 }
-ALLOWED_OBJECTS = [
-    "incidents", "incident_statuses", "fraud_types", "fraud_subtypes", "branches", "financial_impacts",
-    "departments", "coordination_requests", "coordination_assignments", "coordination_responses", "coordination_events",
-]
+CAPABILITY_LABELS = {
+    "incident_count": "Incident counts", "status_distribution": "Incidents by status",
+    "fraud_type_distribution": "Incidents by Fraud Type", "fraud_subtype_distribution": "Incidents by Fraud Subtype",
+    "branch_distribution": "Incidents by branch", "channel_distribution": "Incidents by reporting channel",
+    "severity_distribution": "Incidents by severity", "monthly_trend": "Monthly incident trend",
+    "financial_totals_by_currency": "Financial totals by original currency",
+    "monthly_financial_by_currency": "Monthly loss or recovery by original currency",
+    "coordination_workload": "Authorized coordination workload", "overdue_coordination": "Overdue coordination requests",
+    "period_comparison": "Incident count period comparison",
+}
 
 
 def _default_config() -> dict[str, Any]:
@@ -79,11 +85,14 @@ def source_summary(db: Session) -> dict[str, Any]:
         "primary": True,
         "active": True,
         "enabled": bool(config["enabled"]),
-        "connection": "Existing EFM-FIR SQLAlchemy engine and request session",
+        "connection": "Existing EFM-FIR SQLAlchemy session and typed application services",
         "credentials_exposed": False,
-        "approved_schema": "public",
-        "approved_objects": ALLOWED_OBJECTS,
         "capabilities": sorted(ALLOWED_CAPABILITIES),
+        "capability_labels": CAPABILITY_LABELS,
+        "supported_data_domains": [
+            "Incident counts and statuses", "Fraud Types and Subtypes", "Branch and reporting channel",
+            "Severity and recorded financial fields by currency", "Permission-scoped coordination requests and responses",
+        ],
         "enabled_capabilities": config["enabled_capabilities"],
         "health_state": config["last_check_state"],
         "last_successful_check": config["last_successful_check"],
@@ -110,10 +119,14 @@ def interpret_question(question: str) -> tuple[str, dict[str, Any]]:
         period = {"start": start, "end": end}
     else:
         month_bounds = date(now.year, now.month, 1)
-        if re.search(r"\b(previous|last) month\b", text):
+        has_previous_month = bool(re.search(r"\b(previous|last) month\b", text))
+        has_current_month = bool(re.search(r"\b(this|current) month\b", text))
+        if has_previous_month and has_current_month:
+            period = {"start": month_bounds, "end": now}
+        elif has_previous_month:
             end = month_bounds - timedelta(days=1)
             period = {"start": date(end.year, end.month, 1), "end": end}
-        elif re.search(r"\b(this|current) month\b", text):
+        elif has_current_month:
             period = {"start": month_bounds, "end": now}
         else:
             if re.search(r"\b(this|current) quarter\b", text):
@@ -145,30 +158,30 @@ def interpret_question(question: str) -> tuple[str, dict[str, Any]]:
         if (period["end"] - period["start"]).days > MAX_PERIOD_DAYS:
             raise ValueError("Choose a reporting period of five years or less.")
 
-    if any(term in text for term in ("coordination", "departmental request", "pending request", "overdue request", "outstanding request")):
+    if any(term in text for term in ("coordination", "departmental request", "department request", "pending request", "overdue request", "outstanding request", "open request", "awaiting response", "request backlog", "departmental workload")):
         intent = "overdue_coordination" if "overdue" in text else "coordination_workload"
     elif "compare" in text or "comparison" in text or " versus " in f" {text} ":
         requested_breakdown = ("fraud type", "category", "branch", "channel", "severity", "status", "currency")
         intent = "unsupported" if any(dimension in text for dimension in requested_breakdown) else "period_comparison"
-    elif any(term in text for term in ("monthly financial", "monthly loss", "monthly recovery")):
+    elif any(term in text for term in ("monthly financial", "monthly loss", "monthly recovery", "monthly exposure", "monthly amount involved")):
         intent = "monthly_financial_by_currency"
-    elif any(term in text for term in ("financial loss", "amount recovered", "recovered amount", "financial exposure", "amount involved", "by currency")):
+    elif any(term in text for term in ("financial loss", "loss by currency", "amount recovered", "recovered amount", "recovered", "recovery", "financial exposure", "amount involved", "outstanding loss", "by currency")):
         intent = "financial_totals_by_currency"
     elif any(term in text for term in ("monthly trend", "incident trend", "trend for", "trend over", "by month")):
         intent = "monthly_trend"
-    elif any(term in text for term in ("subtype", "subtypes")):
+    elif any(term in text for term in ("subtype", "subtypes", "sub-category", "sub category")):
         intent = "fraud_subtype_distribution"
-    elif any(term in text for term in ("fraud type", "fraud types", "category", "categories")):
+    elif any(term in text for term in ("fraud type", "fraud types", "category", "categories", "fraud category")):
         intent = "fraud_type_distribution"
-    elif "branch" in text or "branches" in text:
+    elif any(term in text for term in ("branch", "branches", "by location")):
         intent = "branch_distribution"
-    elif "channel" in text:
+    elif any(term in text for term in ("channel", "reporting source")):
         intent = "channel_distribution"
     elif "severity" in text:
         intent = "severity_distribution"
     elif "status" in text or "statuses" in text:
         intent = "status_distribution"
-    elif any(term in text for term in ("how many", "count", "number of", "total incidents", "incident volume", "incidents registered")):
+    elif any(term in text for term in ("how many", "count", "number of", "total incidents", "incident volume", "case volume", "number of cases", "incidents registered", "fraud cases recorded")):
         intent = "incident_count"
     else:
         intent = "unsupported"
@@ -234,10 +247,18 @@ def execute_question(*, db: Session, question: str, user_id, permissions: set[st
         answer = f"There are {summary.overdue_request_count} overdue requests in your authorized coordination scope." if intent == "overdue_coordination" else f"Your authorized coordination scope contains {summary.open_request_count} open requests from {summary.request_count} requests in the selected period."
         kind = "coordination"
     elif intent == "period_comparison":
-        # Compare the selected period with the immediately preceding interval.
+        # Prefer named calendar periods when the question names their pair.
         start, end = period["start"], period["end"]
-        span = (end - start).days + 1
-        previous = {"start": start - timedelta(days=span), "end": start - timedelta(days=1)}
+        if "quarter" in question.casefold() and re.search(r"\b(previous|last) quarter\b", question.casefold()):
+            previous_end = start - timedelta(days=1)
+            previous_start_month = ((previous_end.month - 1) // 3) * 3 + 1
+            previous = {"start": date(previous_end.year, previous_start_month, 1), "end": previous_end}
+        elif "month" in question.casefold() and re.search(r"\b(previous|last) month\b", question.casefold()):
+            previous_end = start - timedelta(days=1)
+            previous = {"start": date(previous_end.year, previous_end.month, 1), "end": previous_end}
+        else:
+            span = (end - start).days + 1
+            previous = {"start": start - timedelta(days=span), "end": start - timedelta(days=1)}
         first, second = _summary(db, previous), _summary(db, period)
         results = {"previous_period": {"from": previous["start"].isoformat(), "to": previous["end"].isoformat(), "incident_count": first.total_incidents},
                    "selected_period": {"from": start.isoformat(), "to": end.isoformat(), "incident_count": second.total_incidents},

@@ -1,8 +1,6 @@
 """Operational Intelligence endpoints; all data access remains permission checked."""
-from datetime import datetime
 import json
 import logging
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -13,7 +11,9 @@ from app.core.permissions import SYSTEM_HEALTH_MANAGE
 from app.db.session import get_db
 from app.models import SystemSetting
 from app.schemas.operational_intelligence import OperationalQuestion, OperationalSourceStatus, OperationalSourceUpdate
+from app.schemas.email_delivery import EmailDeliveryConfigUpdate, EmailDeliveryStatus, EmailTestResult, TestEmailRequest
 from app.services.audit import record_audit
+from app.services import email_delivery
 from app.services.operational_intelligence import (
     ALLOWED_CAPABILITIES, SETTING_KEY, SOURCE_KEY, execute_question, save_source_config,
     source_config, source_summary, test_primary_source,
@@ -93,3 +93,72 @@ def test_source(source_id: str, ctx: AuthContext = Depends(require_permission(SY
         record_ref=SOURCE_KEY, details="SELECT 1 succeeded using the existing EFM-FIR database session.")
     db.commit()
     return {"state": tested["state"], "checked_at": tested["checked_at"], "source_id": SOURCE_KEY}
+
+
+@router.get("/email-delivery", response_model=EmailDeliveryStatus)
+def get_email_delivery(_: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE)), db: Session = Depends(get_db)):
+    return email_delivery.status(db)
+
+
+@router.put("/email-delivery", response_model=EmailDeliveryStatus)
+def update_email_delivery(body: EmailDeliveryConfigUpdate, ctx: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE)), db: Session = Depends(get_db)):
+    previous = email_delivery.load_config(db)
+    value = body.model_dump()
+    try:
+        email_delivery.validate_config(value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if not value["authentication_required"]:
+        value["smtp_username"] = None
+    value.update(connection_state="not_tested", last_successful_test=None)
+    email_delivery.save_config(db, value)
+    record_audit(db, user_id=ctx.user.id, action="EMAIL_DELIVERY_CONFIGURATION_CHANGED", record_type="email_delivery",
+        previous_value={key: previous.get(key) for key in value if key not in {"connection_state", "last_successful_test"}},
+        new_value={key: value[key] for key in body.model_dump()}, details="Updated non-secret TLS SMTP configuration; no credential values are stored.")
+    db.commit()
+    return email_delivery.status(db)
+
+
+@router.post("/email-delivery/test-connection", response_model=EmailTestResult)
+def test_email_connection(ctx: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE)), db: Session = Depends(get_db)):
+    config = email_delivery.load_config(db)
+    try:
+        result = email_delivery.test_connection(db)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except RuntimeError as exc:
+        config.update(connection_state="unavailable")
+        email_delivery.save_config(db, config)
+        record_audit(db, user_id=ctx.user.id, action="EMAIL_DELIVERY_CONNECTION_TEST_FAILED", record_type="email_delivery",
+            details="TLS SMTP connection/authentication check failed; secrets and server diagnostics excluded.")
+        db.commit()
+        raise HTTPException(503, str(exc)) from None
+    config.update(connection_state="available", last_successful_test=result["checked_at"].isoformat())
+    email_delivery.save_config(db, config)
+    record_audit(db, user_id=ctx.user.id, action="EMAIL_DELIVERY_CONNECTION_TEST_SUCCEEDED", record_type="email_delivery",
+        details="TLS SMTP connection/authentication check succeeded.")
+    db.commit()
+    return result
+
+
+@router.post("/email-delivery/test-email", response_model=EmailTestResult)
+def send_test_email(body: TestEmailRequest, ctx: AuthContext = Depends(require_permission(SYSTEM_HEALTH_MANAGE)), db: Session = Depends(get_db)):
+    try:
+        result = email_delivery.send_test_email(db, body.recipient)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except RuntimeError as exc:
+        config = email_delivery.load_config(db)
+        config.update(connection_state="unavailable")
+        email_delivery.save_config(db, config)
+        record_audit(db, user_id=ctx.user.id, action="EMAIL_DELIVERY_TEST_EMAIL_FAILED", record_type="email_delivery",
+            details="Explicit administrator-requested test email failed; recipient and diagnostics omitted.")
+        db.commit()
+        raise HTTPException(503, str(exc)) from None
+    config = email_delivery.load_config(db)
+    config.update(connection_state="available", last_successful_test=result["checked_at"].isoformat())
+    email_delivery.save_config(db, config)
+    record_audit(db, user_id=ctx.user.id, action="EMAIL_DELIVERY_TEST_EMAIL_SENT", record_type="email_delivery",
+        details="Explicit administrator-requested test message sent; no incident content included.")
+    db.commit()
+    return result

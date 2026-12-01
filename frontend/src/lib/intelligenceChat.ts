@@ -95,7 +95,7 @@ export function operationalIntent(question: string): OperationalIntent | null {
   const q = question.toLowerCase();
   if (/\b(compare|comparison|versus|\bvs\.?\b)\b/.test(q)) return "unsupported";
   if (/\b(region|regional)\b/.test(q)) return "unsupported";
-  if (/\b(coordination|departmental requests?|outstanding requests?)\b/.test(q)) return "coordination";
+  if (/\b(coordination|departmental requests?|outstanding requests?|pending requests?|overdue requests?|open requests?|request backlog|department workload|awaiting department response|awaiting efm review)\b/.test(q)) return "coordination";
   if (/\b(loss|recovery|recovered|exposure|amount involved|financial)\b/.test(q)) return "financial";
   if (/\b(monthly|trend|over time|by month)\b/.test(q)) return "trend";
   if (/\b(severit(?:y|ies))\b/.test(q)) return "severity";
