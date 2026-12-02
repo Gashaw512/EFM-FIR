@@ -303,22 +303,27 @@ sudo nginx -t
 
 STAGE="DATABASE REVISION CHECK"
 log "CHECK ALEMBIC HEADS AND DATABASE REVISION"
-REVISION_OUTPUT="$(sudo bash -c '
+run_alembic() {
+    sudo bash -c '
     set -Eeuo pipefail
     cd "$1"
     set -a
     source "$2"
     set +a
-    printf '%s\n' '__HEADS__'
-    "$3" heads
-    printf '%s\n' '__CURRENT__'
-    "$3" current
-    printf '%s\n' '__HISTORY__'
-    "$3" history --verbose
-' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic")"
-printf '%s\n' "$REVISION_OUTPUT" | sed -E 's/^__HEADS__$|^__CURRENT__$|^__HISTORY__$//' | sed '/^[[:space:]]*$/d'
-HEADS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__HEADS__$/ { section="heads"; next } /^__CURRENT__$/ { section="current"; next } section=="heads" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
-CURRENT_REVISIONS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__CURRENT__$/ { section="current"; next } /^__HISTORY__$/ { section="history"; next } section=="current" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
+    shift 2
+    "$@"
+    ' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic" "$@"
+}
+
+extract_revision_ids() {
+    awk '$1 ~ /^[[:alnum:]_]+$/ && (NF == 1 || $2 ~ /^\(/) { print $1 }' | sort -u
+}
+
+HEAD_OUTPUT="$(run_alembic heads)"
+CURRENT_OUTPUT="$(run_alembic current)"
+HISTORY_OUTPUT="$(run_alembic history --verbose)"
+HEADS="$(printf '%s\n' "$HEAD_OUTPUT" | extract_revision_ids)"
+CURRENT_REVISIONS="$(printf '%s\n' "$CURRENT_OUTPUT" | extract_revision_ids)"
 [[ -n "$HEADS" ]] || fail "Alembic did not report a migration head."
 [[ "$(printf '%s\n' "$HEADS" | wc -l)" -eq 1 ]] || fail "Expected exactly one Alembic head; resolve multiple heads before deployment."
 [[ -n "$CURRENT_REVISIONS" ]] || fail "The database must have exactly one current Alembic revision; no current revision was reported."
@@ -326,11 +331,9 @@ CURRENT_REVISIONS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__CURRENT__$/ { s
 
 TARGET_HEAD="$HEADS"
 CURRENT_REVISION="$CURRENT_REVISIONS"
-HISTORY_MAP="$(printf '%s\n' "$REVISION_OUTPUT" | awk '
-    /^__HISTORY__$/ { in_history=1; next }
-    !in_history { next }
-    /^Rev:/ { revision=$2; next }
-    /^Parent:/ {
+HISTORY_MAP="$(printf '%s\n' "$HISTORY_OUTPUT" | awk '
+    /^[[:space:]]*Rev:/ { revision=$2; next }
+    /^[[:space:]]*Parent:/ {
         parents=$2
         for (i=3; i<=NF; i++) parents=parents " " $i
         gsub(/,/, " ", parents)
