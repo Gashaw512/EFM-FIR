@@ -5,13 +5,13 @@ import { useLocation } from "react-router-dom";
 
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { isReportRequest, operationalIntent, parseReportRequest, requestedPeriod, type OperationalIntent, type ReportDefinition } from "../lib/intelligenceChat";
+import { isReportRequest, parseReportRequest, type ReportDefinition } from "../lib/intelligenceChat";
 
 type ReportFile = { name: string; url: string; generatedAt: string; filters: string[] };
 type ChatMessage = {
   id: string; role: "user" | "assistant"; text: string; details?: string[]; source?: string; generatedAt?: string;
   proposal?: ReportDefinition; file?: ReportFile;
-  operation?: { intent: OperationalIntent; period: Record<string, string>; question: string };
+  operation?: { question: string };
 };
 
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -82,9 +82,12 @@ async function resolveReportFilters(definition: ReportDefinition): Promise<Repor
   return { ...definition, params };
 }
 
-function OperationalResult({ question }: { question: string }) {
-  type Result = { answer: string; answer_kind: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean; ai_status?: string; ai_explanation?: string | null; ai_status_message?: string };
-  const query = useQuery({ queryKey: ["assistant-operational-question", question], queryFn: async () => (await api.post<Result>("/intelligence/query", { question }, { timeout: 100000 })).data, retry: false });
+type OperationalResponse = { answer: string; answer_kind: string; source: string; generated_at: string; reporting_period: { from: string | null; to: string | null }; results: Record<string, unknown>; calculation: string; limitations: string[]; ai_used: boolean; ai_status?: string; ai_explanation?: string | null; ai_status_message?: string; planner_status?: string; conversation_id?: string; steps?: OperationalResponse[]; label?: string };
+
+function OperationalResult({ question, conversationId, onConversationId, onPendingChange }: { question: string; conversationId: string | null; onConversationId: (value: string) => void; onPendingChange: (pending: boolean) => void }) {
+  const requestConversationId = useRef(conversationId);
+  const query = useQuery({ queryKey: ["assistant-operational-question", question, requestConversationId.current], queryFn: async () => (await api.post<OperationalResponse>("/intelligence/query", { question, conversation_id: requestConversationId.current }, { timeout: 100000 })).data, retry: false });
+  useEffect(() => { onPendingChange(query.isFetching); return () => onPendingChange(false); }, [query.isFetching, onPendingChange]);
   const [copied, setCopied] = useState(false);
   if (query.isLoading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized EFM-FIR results…</span>;
   if (query.error) {
@@ -97,6 +100,7 @@ function OperationalResult({ question }: { question: string }) {
   }
   if (!query.data) return <span>No operational result was returned.</span>;
   const response = query.data;
+  useEffect(() => { if (response.conversation_id) onConversationId(response.conversation_id); }, [response.conversation_id, onConversationId]);
   const rows: string[] = [];
   const tableHeaders: string[] = [];
   const tableRows: string[][] = [];
@@ -134,12 +138,31 @@ function OperationalResult({ question }: { question: string }) {
     });
   }
   const period = response.reporting_period.from || response.reporting_period.to ? `${response.reporting_period.from ?? "Beginning not specified"} to ${response.reporting_period.to ?? "End not specified"}` : "All available records";
+  const stepRows = (step: OperationalResponse): string[] => {
+    const data = step.results ?? {};
+    const summaries: string[] = [];
+    if (typeof data.count === "number") summaries.push(`${String(data.metric ?? "Incidents")}: ${data.count}`);
+    for (const key of ["items", "by_department", "financial_totals_by_currency", "monthly_amounts_by_currency"] as const) {
+      const values = data[key];
+      if (!Array.isArray(values)) continue;
+      for (const raw of values.slice(0, 20)) {
+        if (!raw || typeof raw !== "object") continue;
+        const row = raw as Record<string, unknown>;
+        if (key === "items") summaries.push(`${String(row.label ?? "Not recorded")}: ${String(row.count ?? 0)}`);
+        else if (key === "by_department") summaries.push(`${String(row.department ?? "Department")}: ${String(row.request_count ?? 0)} requests, ${String(row.overdue_count ?? 0)} overdue`);
+        else if (key === "financial_totals_by_currency") summaries.push(`${String(row.currency ?? "Currency")}: loss ${String(row.financial_loss ?? "not available")}, recovered ${String(row.amount_recovered ?? "not available")}`);
+        else summaries.push(`${String(row.month ?? "Month")} · ${String(row.currency ?? "Currency")}: ${String(row.financial_loss ?? row.amount_recovered ?? "not available")}`);
+      }
+    }
+    return summaries;
+  };
   const copy = async () => { try { await navigator.clipboard.writeText([response.answer, ...rows, `Source: ${response.source}`, `Period: ${period}`].join("\n")); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } };
   return <>
     <p>{response.answer}</p>
+    {response.steps?.map((step, index) => <section key={`${step.label}-${index}`} className="mt-3 rounded-md border border-line p-3"><h4 className="text-xs font-semibold text-ink">{step.label ?? `Analysis ${index + 1}`}</h4><p className="mt-1 text-sm">{step.answer}</p>{stepRows(step).length > 0 && <ul className="mt-2 list-inside list-disc space-y-1 text-xs text-ink-muted">{stepRows(step).map((line) => <li key={line}>{line}</li>)}</ul>}</section>)}
     {response.ai_used && response.ai_explanation && <p className="mt-2 rounded-md bg-surface-alt px-3 py-2 text-sm">{response.ai_explanation}</p>}
     {tableRows.length > 0 && <div className="mt-3 max-w-full overflow-x-auto rounded border border-line"><table className="min-w-full text-left text-xs"><thead className="bg-surface-alt text-ink-muted"><tr>{tableHeaders.map((header) => <th key={header} scope="col" className="px-3 py-2 font-semibold">{header}</th>)}</tr></thead><tbody>{tableRows.map((row, index) => <tr key={`${row[0]}-${index}`} className="border-t border-line">{row.map((cell, cellIndex) => <td key={`${cellIndex}-${cell}`} className="whitespace-nowrap px-3 py-2">{cell}</td>)}</tr>)}</tbody></table></div>}
-    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">{response.answer_kind === "unsupported" ? "Operational request · unsupported by current approved capabilities" : `Operational EFM-FIR data · deterministic calculation · ${response.ai_used ? "AI explanation used" : "AI explanation not used"}`}</p>
+    <p className="mt-2 inline-flex items-center rounded bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-900">{response.answer_kind === "clarification" ? "Clarification · no operational query was run" : response.answer_kind === "unsupported" ? "Operational request · unsupported by current approved capabilities" : `EFM-FIR result · figures calculated by EFM-FIR · ${response.planner_status === "model_used" ? "AI helped interpret the question" : "standard question interpretation"} · ${response.ai_used ? "AI explanation used" : "no AI explanation"}`}</p>
     {!response.ai_used && response.ai_status_message && <p className="mt-1 text-xs text-ink-muted">{response.ai_status_message}</p>}
     <button type="button" onClick={() => void copy()} className="ml-2 mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"><Clipboard size={13} aria-hidden />{copied ? "Copied" : "Copy summary"}</button>
     <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><p className="mt-2">Source: {response.source}</p><p>Reporting period: {period}</p><p>Generated: {new Date(response.generated_at).toLocaleString()}</p><p>{response.calculation}</p>{response.limitations.map((item) => <p key={item}>{item}</p>)}</details>
@@ -160,7 +183,9 @@ export default function GlobalIntelligenceAssistant() {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
+  const [operationalPending, setOperationalPending] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(null);
 
   useEffect(() => {
     const openFromWorkspace = (event: Event) => {
@@ -177,6 +202,7 @@ export default function GlobalIntelligenceAssistant() {
   const launcherRef = useRef<HTMLButtonElement>(null);
   const previousOpen = useRef(false);
   const createdUrls = useRef(new Set<string>());
+  const lastReport = useRef<ReportDefinition | null>(null);
 
   const reportSuggestionsAllowed = reportAccess;
   const suggestions = useMemo(() => {
@@ -221,36 +247,27 @@ export default function GlobalIntelligenceAssistant() {
 
   const submit = async (raw: string) => {
     const text = raw.trim();
-    if (!text || busy) return;
+    if (!text || busy || operationalPending) return;
     setQuestion("");
     setMessages((current) => [...current, { id: id(), role: "user", text }]);
     setBusy(true);
     try {
       if (isReportRequest(text)) {
-        const requested = parseReportRequest(text);
+        const requested = parseReportRequest(text) ?? (/\b(?:this|that|it|same)\b/i.test(text) ? lastReport.current : null);
         if (!requested) { addAssistant("Which report do you need? Supported reports include the incident register, category or financial summaries, historical entity relationships, and departmental coordination."); return; }
         let definition: ReportDefinition;
         try { definition = await resolveReportFilters(requested); }
         catch (error) { addAssistant(error instanceof Error ? error.message : "Please clarify the report filter using a value shown in EFM-FIR."); return; }
         const missing = definition.requiredPermissions.filter((permission) => !can(permission));
         if (missing.length) { addAssistant("Your account does not have the permissions required for that report. No export was requested."); return; }
+        lastReport.current = definition;
         const proposalId = id();
         setMessages((current) => [...current, { id: proposalId, role: "assistant", text: `I can generate: ${definition.label}.`,
           details: [`Reporting period: ${periodLabel(definition.params)}`, ...(definition.requestedFilters ?? []).map((filter) => `Filter: ${filter.kind} = ${filter.label}`), "Format: CSV", "The existing audited EFM-FIR report service will generate this file."], proposal: definition }]);
         return;
       }
-      const intent = operationalIntent(text);
-      if (intent) {
-        if (intent === "coordination" && !coordinationAccess) { addAssistant("Your account does not have access to departmental coordination summaries."); return; }
-        if (intent !== "coordination" && !incidentAccess) { addAssistant("Your account does not have incident summary access. I can still help with reports available to your role."); return; }
-        const period = requestedPeriod(text);
-        setMessages((current) => [...current, { id: id(), role: "assistant", text: "", operation: { intent, period, question: text } }]);
-        return;
-      }
-      if (incidentAccess) {
-        setMessages((current) => [...current, { id: id(), role: "assistant", text: "", operation: {
-          intent: intent ?? "unsupported", period: requestedPeriod(text), question: text,
-        } }]);
+      if (incidentAccess || coordinationAccess) {
+        setMessages((current) => [...current, { id: id(), role: "assistant", text: "", operation: { question: text } }]);
         return;
       }
       addAssistant(coordinationAccess
@@ -260,7 +277,10 @@ export default function GlobalIntelligenceAssistant() {
   };
 
   const clear = async () => {
-    if (busy) return;
+    if (busy || operationalPending) return;
+    try { await api.delete("/intelligence/conversation", { params: conversationId ? { conversation_id: conversationId } : undefined }); } catch { /* server context expires automatically */ }
+    setConversationId(null);
+    lastReport.current = null;
     createdUrls.current.forEach(URL.revokeObjectURL); createdUrls.current.clear();
     setMessages([]);
   };
@@ -302,7 +322,7 @@ export default function GlobalIntelligenceAssistant() {
           {messages.map((message) => <article key={message.id} className={`space-y-2 ${message.role === "user" ? "ml-8" : "mr-3"}`}>
             <div className={`rounded-lg px-3 py-2 text-sm ${message.role === "user" ? "bg-ink-strong text-white" : "border border-line bg-white text-ink"}`}>
               {message.text && <p className="whitespace-pre-wrap">{message.text}</p>}
-              {message.operation && <OperationalResult question={message.operation.question} />}
+              {message.operation && <OperationalResult question={message.operation.question} conversationId={conversationId} onConversationId={setConversationId} onPendingChange={setOperationalPending} />}
               {message.proposal && <button type="button" disabled={busy || !exportAccess || !message.proposal.requiredPermissions.every(can)} onClick={() => void downloadReport(message.id, message.proposal!)} className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:cursor-not-allowed disabled:opacity-50"><Download size={15} aria-hidden />Generate report</button>}
               {message.file && <div className="mt-3 rounded-md border border-line bg-surface-alt p-3"><div className="text-sm font-medium text-ink-strong">{message.file.name}</div><div className="mt-1 text-xs text-ink-muted">CSV · Generated {new Date(message.file.generatedAt).toLocaleString()} · {message.file.filters.join("; ")}</div><a href={message.file.url} download={message.file.name} onClick={() => { const url = message.file!.url; window.setTimeout(() => { URL.revokeObjectURL(url); createdUrls.current.delete(url); setMessages((current) => current.map((item) => item.id === message.id ? { ...item, file: undefined, text: `${item.text} Download started.` } : item)); }, 1000); }} className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md border border-line bg-white px-3 text-sm font-medium text-ink hover:bg-surface-alt"><Download size={15} aria-hidden />Download CSV</a></div>}
               {message.details?.length ? <details className="mt-3 border-t border-line pt-2 text-xs text-ink-muted"><summary className="cursor-pointer font-medium text-ink">Sources and method</summary><ul className="mt-2 space-y-1">{message.details.map((detail) => <li key={detail}>{detail}</li>)}</ul></details> : null}
@@ -313,8 +333,8 @@ export default function GlobalIntelligenceAssistant() {
         </div>
         <form className="shrink-0 border-t border-line p-3" onSubmit={onSubmit}>
           <label htmlFor="global-intelligence-question" className="sr-only">Ask EFM Intelligence</label>
-          <textarea ref={inputRef} id="global-intelligence-question" rows={2} maxLength={500} value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={keyDown} placeholder="Ask a question or request a report…" className="w-full resize-y rounded-md border border-line px-3 py-2 text-sm focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand" />
-          <div className="mt-2 flex items-center justify-between gap-2"><button type="button" disabled={busy || !messages.length} onClick={() => void clear()} className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-ink-muted underline disabled:opacity-50"><Plus size={14} aria-hidden />New conversation</button><span className="text-[11px] text-ink-muted">Enter to send · Shift+Enter for a new line</span><button type="submit" disabled={busy || !question.trim()} className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:opacity-50"><Send size={15} aria-hidden />Ask</button></div>
+          <textarea ref={inputRef} id="global-intelligence-question" rows={2} maxLength={500} value={question} disabled={busy || operationalPending} onChange={(event) => setQuestion(event.target.value)} onKeyDown={keyDown} placeholder="Ask a question or request a report…" className="w-full resize-y rounded-md border border-line px-3 py-2 text-sm focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:bg-surface-alt" />
+          <div className="mt-2 flex items-center justify-between gap-2"><button type="button" disabled={busy || operationalPending || !messages.length} onClick={() => void clear()} className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-ink-muted underline disabled:opacity-50"><Plus size={14} aria-hidden />New conversation</button><span className="text-[11px] text-ink-muted">Enter to send · Shift+Enter for a new line</span><button type="submit" disabled={busy || operationalPending || !question.trim()} className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md bg-brand px-3 text-sm font-semibold text-ink-strong disabled:opacity-50"><Send size={15} aria-hidden />Ask</button></div>
         </form>
       </>}
     </section>}

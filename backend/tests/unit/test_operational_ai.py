@@ -82,7 +82,10 @@ def test_disabled_operational_model_keeps_deterministic_answer(monkeypatch):
 def test_explanation_receives_only_validated_aggregate_and_rejects_model_figures(monkeypatch):
     db = Session(configured())
     monkeypatch.setattr(service, "available_memory_bytes", lambda: service.MIN_FREE_MEMORY_BYTES)
-    monkeypatch.setattr(service, "_provider_settings", lambda *_: object())
+    class Settings:
+        def model_copy(self, update):
+            return self
+    monkeypatch.setattr(service, "_provider_settings", lambda *_: Settings())
     calls = []
 
     class Provider:

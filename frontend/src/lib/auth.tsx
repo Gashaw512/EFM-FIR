@@ -59,6 +59,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await api.delete("/intelligence/conversation");
+    } catch {
+      /* Server-side context also expires automatically. */
+    }
+    try {
       await api.post("/auth/logout");
     } catch {
       /* the token is discarded locally regardless */

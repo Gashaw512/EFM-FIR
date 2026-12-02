@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 class OperationalQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    conversation_id: str | None = Field(default=None, max_length=64)
 
 
 class OperationalSourceUpdate(BaseModel):
@@ -39,6 +40,8 @@ class OperationalSourceStatus(BaseModel):
 
 class OperationalAiConfigUpdate(BaseModel):
     enabled: bool
+    understanding_enabled: bool = True
+    explanations_enabled: bool = True
     provider: Literal["ollama"] = "ollama"
     model: str | None = Field(default=None, max_length=200)
     service_address: str | None = Field(default=None, max_length=240)
@@ -48,6 +51,8 @@ class OperationalAiConfigUpdate(BaseModel):
 
 class OperationalAiStatus(BaseModel):
     enabled: bool
+    understanding_enabled: bool
+    explanations_enabled: bool
     provider: Literal["ollama"]
     model: str | None
     service_address: str | None

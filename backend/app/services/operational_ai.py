@@ -34,6 +34,8 @@ def _default_config(settings: Settings | None = None) -> dict:
     config = settings or get_settings()
     return {
         "enabled": False,
+        "understanding_enabled": True,
+        "explanations_enabled": True,
         "provider": "ollama",
         "model": None,
         "service_address": None,
@@ -58,6 +60,8 @@ def load_config(db: Session) -> dict:
         return _default_config()
     current = _default_config()
     current["enabled"] = saved.get("enabled") if type(saved.get("enabled")) is bool else False
+    current["understanding_enabled"] = saved.get("understanding_enabled") if type(saved.get("understanding_enabled")) is bool else current["enabled"]
+    current["explanations_enabled"] = saved.get("explanations_enabled") if type(saved.get("explanations_enabled")) is bool else current["enabled"]
     current["provider"] = "ollama"
     current["model"] = saved.get("model") if isinstance(saved.get("model"), str) else None
     current["service_address"] = saved.get("service_address") if isinstance(saved.get("service_address"), str) else None
@@ -107,7 +111,9 @@ def loopback_address(value: str | None) -> bool:
 
 def validate_config(config: dict) -> None:
     if type(config.get("enabled")) is not bool:
-        raise ValueError("Choose whether AI explanations should be enabled.")
+        raise ValueError("Choose whether the operational AI service should be enabled.")
+    if type(config.get("understanding_enabled")) is not bool or type(config.get("explanations_enabled")) is not bool:
+        raise ValueError("Choose whether AI-assisted understanding and explanations are enabled.")
     if config.get("provider") != "ollama":
         raise ValueError("Ollama is the only supported local model provider.")
     model = config.get("model")
@@ -145,6 +151,8 @@ def public_status(db: Session) -> dict:
         effective_state = "connected"
     return {
         "enabled": bool(config["enabled"]),
+        "understanding_enabled": bool(config["understanding_enabled"]),
+        "explanations_enabled": bool(config["explanations_enabled"]),
         "provider": "ollama",
         "model": config.get("model") if isinstance(config.get("model"), str) and _MODEL_PATTERN.fullmatch(config["model"]) else None,
         "service_address": safe_address,
@@ -182,7 +190,10 @@ def test_connection(db: Session, *, settings: Settings | None = None) -> dict:
         raise ValueError("Enter the local model name and service address before checking the connection.")
     validate_config({**config, "enabled": False})
     now = _now()
-    provider = provider_for(_provider_settings(config, settings), urlopen)
+    provider_settings = _provider_settings(config, settings).model_copy(update={
+        "ai_timeout": min(15, config["response_timeout_seconds"]),
+    })
+    provider = provider_for(provider_settings, urlopen)
     health = provider.health() if provider else None
     config["last_tested_at"] = now
     if health and health.endpoint_available and health.model_available:
@@ -206,7 +217,7 @@ def explanation(db: Session, *, question: str, operational_result: dict, setting
     if not config.get("model") or not loopback_address(config.get("service_address")):
         return {"state": "not_configured", "used": False,
                 "message": "No operational AI model is configured; deterministic analysis supplied this answer."}
-    if not config.get("enabled"):
+    if not config.get("enabled") or not config.get("explanations_enabled"):
         return status
     if operational_result.get("answer_kind") != "analytics":
         return {"state": "model_not_needed", "used": False,
@@ -218,7 +229,10 @@ def explanation(db: Session, *, question: str, operational_result: dict, setting
     if config.get("connection_state") != "connected":
         return {"state": "needs_attention", "used": False, "message": "The model has not passed a connection check. A deterministic answer was returned."}
 
-    provider = provider_for(_provider_settings(config, settings), urlopen)
+    provider_settings = _provider_settings(config, settings).model_copy(update={
+        "ai_timeout": min(15, config["response_timeout_seconds"]),
+    })
+    provider = provider_for(provider_settings, urlopen)
     if provider is None:
         return {"state": "provider_unavailable", "used": False, "message": "The configured model provider is unavailable. A deterministic answer was returned."}
     # Only the verified aggregate answer and structured aggregate facts are sent.

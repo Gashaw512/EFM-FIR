@@ -2,7 +2,7 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_auth_context, require_permission
@@ -16,9 +16,10 @@ from app.schemas.email_delivery import EmailDeliveryConfigUpdate, EmailDeliveryS
 from app.services.audit import record_audit
 from app.services import email_delivery
 from app.services import operational_ai
+from app.services import operational_agent
 from app.services.ai_providers import MIN_FREE_MEMORY_BYTES, available_memory_bytes
 from app.services.operational_intelligence import (
-    ALLOWED_CAPABILITIES, SOURCE_KEY, execute_question, save_source_config,
+    ALLOWED_CAPABILITIES, SOURCE_KEY, save_source_config,
     source_config, source_summary, test_primary_source,
 )
 
@@ -49,7 +50,7 @@ def update_operational_ai_model(body: OperationalAiConfigUpdate,
         available = available_memory_bytes()
         if available is None or available < MIN_FREE_MEMORY_BYTES:
             raise HTTPException(409, "AI explanations require at least 2 GiB of available memory. The setting was not enabled.")
-    previous = {key: current.get(key) for key in ("enabled", "provider", "model", "service_address", "response_timeout_seconds", "max_response_tokens")}
+    previous = {key: current.get(key) for key in ("enabled", "understanding_enabled", "explanations_enabled", "provider", "model", "service_address", "response_timeout_seconds", "max_response_tokens")}
     new_value = {key: updated.get(key) for key in previous}
     operational_ai.save_config(db, updated)
     record_audit(db, user_id=ctx.user.id, action="OPERATIONAL_AI_CONFIGURATION_CHANGED", record_type="intelligence_ai_model",
@@ -75,8 +76,8 @@ def test_operational_ai_model(ctx: AuthContext = Depends(require_permission(SYST
 @router.post("/query")
 def query_operational_data(body: OperationalQuestion, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     try:
-        result = execute_question(db=db, question=body.question, user_id=ctx.user.id,
-            permissions=ctx.permissions, user_category=ctx.user_category or "")
+        result = operational_agent.answer(db=db, question=body.question, user_id=str(ctx.user.id),
+            permissions=ctx.permissions, user_category=ctx.user_category or "", conversation_id=body.conversation_id)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None
     except ValueError as exc:
@@ -100,6 +101,15 @@ def query_operational_data(body: OperationalQuestion, ctx: AuthContext = Depends
         details=f"source={SOURCE_KEY}; answer_kind={result['answer_kind']}; reporting_period={json.dumps(result['reporting_period'], separators=(',', ':'))}; model_used={result['ai_used']}; ai_status={result['ai_status']}")
     db.commit()
     return result
+
+
+@router.delete("/conversation")
+def clear_operational_conversation(ctx: AuthContext = Depends(get_auth_context), conversation_id: str | None = Query(default=None, max_length=64)):
+    if conversation_id:
+        operational_agent.clear_conversation_context(str(ctx.user.id), conversation_id)
+    else:
+        operational_agent.clear_user_context(str(ctx.user.id))
+    return {"cleared": True}
 
 
 @router.get("/data-sources", response_model=list[OperationalSourceStatus])

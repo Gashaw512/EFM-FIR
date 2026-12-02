@@ -44,6 +44,8 @@ assert.equal(operationalIntent("Which departments have the most open requests?")
 assert.equal(operationalIntent("Explain EFM"), null);
 assert.deepEqual(Object.keys(requestedPeriod("Analyze incidents over the last six months")).sort(), ["end_date", "start_date"]);
 assert.equal(assistantSource.includes('"/intelligence/query"'), true);
+assert.equal(assistantSource.includes("conversation_id: requestConversationId.current"), true);
+assert.equal(assistantSource.includes("operationalIntent(text)"), false);
 assert.equal(assistantSource.includes("/intelligence-demo/query"), false);
 assert.equal(assistantSource.includes("/intelligence-demo/ai-status"), false);
 assert.equal(assistantSource.includes('addEventListener("efm-intelligence:open"'), true);
