@@ -46,6 +46,8 @@ assert.deepEqual(Object.keys(requestedPeriod("Analyze incidents over the last si
 assert.equal(assistantSource.includes('"/intelligence/query"'), true);
 assert.equal(assistantSource.includes("conversation_id: requestConversationId.current"), true);
 assert.equal(assistantSource.includes("operationalIntent(text)"), false);
+assert.equal(assistantSource.indexOf("const responseConversationId = query.data?.conversation_id") < assistantSource.indexOf("if (query.isLoading)"), true);
+assert.equal(assistantSource.slice(assistantSource.indexOf("if (query.isLoading)"), assistantSource.indexOf("export default function GlobalIntelligenceAssistant")).includes("useEffect("), false);
 assert.equal(assistantSource.includes("/intelligence-demo/query"), false);
 assert.equal(assistantSource.includes("/intelligence-demo/ai-status"), false);
 assert.equal(assistantSource.includes('addEventListener("efm-intelligence:open"'), true);

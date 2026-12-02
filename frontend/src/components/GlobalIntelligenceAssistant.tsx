@@ -89,6 +89,8 @@ function OperationalResult({ question, conversationId, onConversationId, onPendi
   const query = useQuery({ queryKey: ["assistant-operational-question", question, requestConversationId.current], queryFn: async () => (await api.post<OperationalResponse>("/intelligence/query", { question, conversation_id: requestConversationId.current }, { timeout: 100000 })).data, retry: false });
   useEffect(() => { onPendingChange(query.isFetching); return () => onPendingChange(false); }, [query.isFetching, onPendingChange]);
   const [copied, setCopied] = useState(false);
+  const responseConversationId = query.data?.conversation_id;
+  useEffect(() => { if (responseConversationId) onConversationId(responseConversationId); }, [responseConversationId, onConversationId]);
   if (query.isLoading) return <span className="inline-flex items-center gap-2 text-ink-muted"><LoaderCircle size={15} className="animate-spin" aria-hidden />Retrieving authorized EFM-FIR results…</span>;
   if (query.error) {
     const code = (query.error as { response?: { status?: number; data?: { detail?: unknown } } }).response?.status;
@@ -100,7 +102,6 @@ function OperationalResult({ question, conversationId, onConversationId, onPendi
   }
   if (!query.data) return <span>No operational result was returned.</span>;
   const response = query.data;
-  useEffect(() => { if (response.conversation_id) onConversationId(response.conversation_id); }, [response.conversation_id, onConversationId]);
   const rows: string[] = [];
   const tableHeaders: string[] = [];
   const tableRows: string[][] = [];
