@@ -85,8 +85,11 @@ def _import_incomplete_now(incident: Incident, financial: FinancialImpact | None
     return any((
         incident.date_detected is None,
         incident.fraud_type_id is None,
+        incident.fraud_subtype_id is None,
         incident.status_id is None,
+        incident.branch_id is None,
         incident.severity is None,
+        incident.control_gap_identified is None or not incident.control_gap_identified.strip(),
         not incident.brief_description or not incident.brief_description.strip(),
         financial is None or financial.currency is None,
         financial is None or financial.actual_loss is None,
@@ -615,7 +618,8 @@ def list_incidents(
         ).correlate(Incident))
         conds.extend((
             imported,
-            or_(Incident.date_detected.is_(None), Incident.fraud_type_id.is_(None), Incident.status_id.is_(None),
+            or_(Incident.date_detected.is_(None), Incident.fraud_type_id.is_(None), Incident.fraud_subtype_id.is_(None), Incident.status_id.is_(None),
+                Incident.branch_id.is_(None), Incident.control_gap_identified.is_(None), func.trim(Incident.control_gap_identified) == "",
                 Incident.severity.is_(None), Incident.brief_description.is_(None), func.trim(Incident.brief_description) == "",
                 ~complete_financial),
         ))

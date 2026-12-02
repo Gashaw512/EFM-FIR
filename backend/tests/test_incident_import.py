@@ -34,7 +34,7 @@ def _csv_row(*, incident_id="LEGACY-2020-001", net_loss="75.00", status="Closed"
 def _upload(client, path, headers, content, *, extra=None):
     payload = dict(extra) if extra is not None else {"currency_override": "ETB"}
     if path == "/api/incidents/import" and "preview_fingerprint" not in payload:
-        preview_data = {key: value for key, value in payload.items() if key in {"currency_override", "column_mapping"}}
+        preview_data = {key: value for key, value in payload.items() if key in {"currency_override", "column_mapping", "date_format", "reference_mappings"}}
         preview = client.post(
             "/api/incidents/import/preview", headers=headers, data=preview_data,
             files={"file": ("legacy.csv", content, "text/csv")},
@@ -93,8 +93,8 @@ def test_historical_import_preserves_reference_and_registrar_without_confirming_
     response = _upload(client, "/api/incidents/import", headers, _csv_row(), extra={"currency_override": "ETB", "accept_ignored_columns": "false"})
     assert response.status_code == 201, response.text
     assert response.json()["imported_count"] == 1
-    assert response.json()["complete_count"] == 1
-    assert response.json()["incomplete_count"] == 0
+    assert response.json()["complete_count"] == 0
+    assert response.json()["incomplete_count"] == 1
     assert response.json()["rejected_count"] == 0
     assert response.json()["incident_ids"] == ["LEGACY-2020-001"]
 
@@ -103,7 +103,7 @@ def test_historical_import_preserves_reference_and_registrar_without_confirming_
     assert incident.reporting_officer == "Historical Synthetic Registrar"
     assert incident.registered_by_id == actors["users"]["officer"].id
     assert incident.is_confirmed_fraud is False
-    assert db.scalar(select(func.count(IncidentStatusHistory.id)).where(IncidentStatusHistory.incident_id == incident.id)) == 1
+    assert db.scalar(select(func.count(IncidentStatusHistory.id)).where(IncidentStatusHistory.incident_id == incident.id)) == 0
     assert db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "INCIDENT_IMPORTED")) == 1
 
     detail = client.get(f"/api/incidents/{incident.id}", headers=headers)
@@ -115,20 +115,23 @@ def test_historical_import_preserves_reference_and_registrar_without_confirming_
     assert detail.json()["historical_excel_registrar"] == "Historical Synthetic Registrar"
     assert detail.json()["registered_by"] == actors["users"]["officer"].full_name
     assert detail.json()["net_loss"] == "75.00"
-    assert detail.json()["status"] == "Closed"
+    assert detail.json()["status"] is None
+    assert detail.json()["imported_source_status"] == "Closed"
 
 
-def test_import_rejects_invalid_net_loss_and_existing_incident_id(client, actors, db):
+def test_import_warns_on_source_net_loss_difference_and_rejects_existing_incident_id(client, actors, db):
     headers = actors["headers"]["officer"]
     invalid = _upload(client, "/api/incidents/import/preview", headers, _csv_row(net_loss="74.99"))
     assert invalid.status_code == 200
-    assert invalid.json()["invalid_rows"] == 1
-    assert any("Net Loss does not match" in item["message"] for item in invalid.json()["issues"])
-    blocked = _upload(client, "/api/incidents/import", headers, _csv_row(net_loss="74.99"))
+    assert invalid.json()["invalid_rows"] == 0
+    assert invalid.json()["rows"][0]["source_net_loss"] == "74.99"
+    assert invalid.json()["rows"][0]["net_loss"] == "75.00"
+    assert invalid.json()["rows"][0]["warnings"]
+    blocked = _upload(client, "/api/incidents/import", headers, _csv_row(incident_id="LEGACY-NET-MISMATCH", net_loss="74.99"))
     assert blocked.status_code == 201
-    assert blocked.json()["rejected_count"] == 1
-    assert blocked.json()["imported_count"] == 0
-    assert db.scalar(select(func.count(Incident.id))) == 0
+    assert blocked.json()["rejected_count"] == 0
+    assert blocked.json()["imported_count"] == 1
+    assert db.scalar(select(func.count(Incident.id))) == 1
 
     first = _upload(client, "/api/incidents/import", headers, _csv_row())
     assert first.status_code == 201
@@ -186,7 +189,8 @@ def test_import_resolves_unique_punctuation_variants_of_approved_references(db):
     assert analysis.preview.rejected_rows == 0
     row = analysis.importable_rows[0]
     assert row["category"].name == "Card Linkage Change"
-    assert row["status"].name == "Under Investigation"
+    assert row["status"] is None
+    assert row["source_reference_values"]["status"] == "Under-Investigation"
 
 
 @pytest.mark.parametrize(
@@ -291,14 +295,15 @@ def test_import_preview_accepts_iso_currency_format_in_amount_cells_and_checks_o
     assert "does not match" in mismatch.json()["issues"][0]["message"]
 
 
-def test_import_preview_rejects_unreconciled_source_net_loss_without_crashing(client, actors):
+def test_import_preview_warns_on_unreconciled_source_net_loss_without_crashing(client, actors):
     response = _upload(
         client, "/api/incidents/import/preview", actors["headers"]["officer"],
         _financial_csv(["Financial Loss", "Amount Recovered", "Net Loss"], ["100", "25", "74.99"]),
     )
     assert response.status_code == 200, response.text
-    assert response.json()["invalid_rows"] == 1
-    assert "Net Loss does not match" in response.json()["issues"][0]["message"]
+    assert response.json()["invalid_rows"] == 0
+    assert response.json()["warning_rows"] == 1
+    assert "differs from the calculated" in response.json()["rows"][0]["warnings"][0]
 
 
 def test_import_preview_rejects_recovery_above_loss_as_a_row_error(client, actors):
@@ -326,7 +331,7 @@ def test_import_allows_manual_mapping_and_requires_confirmation_for_unmapped_sou
     assert "Officer Notes" in body["ignored_columns"]
     assert body["rows"][0]["outcome"] == "incomplete"
     assert body["rows"][0]["source_values"]["financial_loss"] == "100"
-    assert body["result_rows"][0]["source_values"] == {}
+    assert body["result_rows"][0]["source_values"]["financial_loss"] == "100"
 
     duplicate_mapping = {**mapping, "1": "incident_ref"}
     duplicate_response = _upload(client, "/api/incidents/import/preview", actors["headers"]["officer"], content, extra={
@@ -366,7 +371,7 @@ def test_import_reports_ambiguous_duplicate_header_suggestions_for_manual_resolu
     assert all(column["mapped_field"] is None and column["confidence"] == "ambiguous" for column in refs)
 
 
-def test_partial_import_commits_valid_rows_and_returns_row_level_rejections(client, actors, db):
+def test_partial_import_commits_rows_with_uninterpretable_dates_as_incomplete(client, actors, db):
     headers = actors["headers"]["officer"]
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -380,11 +385,11 @@ def test_partial_import_commits_valid_rows_and_returns_row_level_rejections(clie
     })
     assert response.status_code == 201, response.text
     result = response.json()
-    assert (result["imported_count"], result["complete_count"], result["incomplete_count"], result["rejected_count"]) == (1, 1, 0, 1)
-    assert result["rows"][0]["outcome"] == "complete"
-    assert result["rows"][1]["outcome"] == "rejected"
-    assert any("Detection Date" in reason for reason in result["rows"][1]["reasons"])
-    assert db.scalar(select(func.count(Incident.id))) == 1
+    assert (result["imported_count"], result["complete_count"], result["incomplete_count"], result["rejected_count"]) == (2, 0, 2, 0)
+    assert result["rows"][0]["outcome"] == "incomplete"
+    assert result["rows"][1]["outcome"] == "incomplete"
+    assert any("could not be interpreted" in warning for warning in result["rows"][1]["warnings"])
+    assert db.scalar(select(func.count(Incident.id))) == 2
 
 
 def test_incomplete_row_preserves_nulls_and_can_be_completed_without_submission_bypass(client, actors, db):

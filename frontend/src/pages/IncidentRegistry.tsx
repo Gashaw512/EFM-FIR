@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileUp, Plus, Search } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { EmptyState, ErrorState, inputClass, LoadingState, Pagination, StatusBadge } from "../components/ui";
@@ -22,11 +22,25 @@ interface RegistryFilters {
   statusId: string; channel: string; branchId: string; incompleteImports: boolean; sortBy: string; sortOrder: string;
 }
 
+interface ImportRow {
+  row: number; incident_id: string | null; detection_date: string | null; fraud_category: string | null; fraud_type: string | null;
+  severity: string | null; financial_loss: string | null; amount_recovered: string | null; net_loss: string | null;
+  source_net_loss: string | null; net_loss_difference: string | null; currency: string | null; status: string | null;
+  outcome: string; classification: string; reasons: string[]; warnings: string[]; missing_fields: string[];
+  unresolved_references: string[]; source_values: Record<string, string | null>;
+  suggested_references?: Record<string, { id: string; name: string; confidence: string }>;
+}
+type ImportReferenceField = "category" | "fraud_type" | "branch" | "status";
+type ImportReferenceMappings = Partial<Record<ImportReferenceField, Record<string, string>>>;
+
 interface ImportPreview {
   total_rows: number;
   complete_rows: number;
   incomplete_rows: number;
   rejected_rows: number;
+  ready_rows: number;
+  needs_review_rows: number;
+  warning_rows: number;
   valid_rows: number;
   invalid_rows: number;
   currency_override: string | null;
@@ -34,7 +48,7 @@ interface ImportPreview {
   ignored_columns: string[];
   columns: { source_index: number; header: string; suggested_field: string | null; mapped_field: string | null; confidence: string; populated_rows: number }[];
   available_fields: { name: string; label: string; description: string }[];
-  rows: { row: number; incident_id: string | null; detection_date: string | null; fraud_category: string | null; fraud_type: string | null; severity: string | null; financial_loss: string | null; amount_recovered: string | null; net_loss: string | null; currency: string | null; status: string | null; outcome: string; reasons: string[]; missing_fields: string[]; source_values: Record<string, string | null> }[];
+  rows: ImportRow[];
   result_rows: ImportPreview["rows"];
   issues: { row: number; incident_id: string | null; message: string }[];
 }
@@ -42,6 +56,7 @@ interface ImportResult { imported_count: number; complete_count: number; incompl
 interface MappingTemplate { name: string; fields: Record<string, string> }
 
 const mappingFingerprint = (mapping: Record<number, string>) => JSON.stringify(Object.entries(mapping).sort(([a], [b]) => Number(a) - Number(b)));
+const referenceKey = (value: string) => value.trim().toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
 const importOutcomeLabel = (outcome: string) => outcome === "incomplete"
   ? "Accepted – Incomplete"
   : outcome === "rejected" ? "Rejected – Requires Correction" : "Accepted";
@@ -77,6 +92,12 @@ export default function IncidentRegistry() {
   const [page, setPage] = useState(1);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [currencyOverride, setCurrencyOverride] = useState("");
+  const [dateFormat, setDateFormat] = useState("");
+  const [referenceMappings, setReferenceMappings] = useState<ImportReferenceMappings>({});
+  const [validatedReferences, setValidatedReferences] = useState("");
+  const [validatedImportSettings, setValidatedImportSettings] = useState("");
+  const [importRowFilter, setImportRowFilter] = useState("all");
+  const [importRowPage, setImportRowPage] = useState(1);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importError, setImportError] = useState("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -109,6 +130,7 @@ export default function IncidentRegistry() {
   const statuses = useQuery({ queryKey: ["incident-statuses"], queryFn: incidentApi.statuses });
   const channels = useQuery({ queryKey: ["incident-channels"], queryFn: incidentApi.channels });
   const branches = useQuery({ queryKey: ["incident-branches"], queryFn: async () => (await api.get<{ id: string; name: string }[]>("/reference/branches")).data });
+  const importSubtypes = useQuery({ queryKey: ["incident-import-subtypes"], queryFn: async () => (await api.get<{ id: string; name: string; fraud_type_id?: string | null }[]>("/reference/fraud-subtypes")).data, enabled: can("incident.create") });
   const types = useQuery({ queryKey: ["incident-types", categoryId], queryFn: () => incidentApi.types(categoryId), enabled: !!categoryId });
   const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const params: Record<string, string | number> = { page, page_size: PAGE_SIZE, sort_by: appliedFilters.sortBy, sort_order: appliedFilters.sortOrder };
@@ -164,15 +186,29 @@ export default function IncidentRegistry() {
     setChannel(""); setBranchId(""); setIncompleteImports(incompleteOnly); setSortBy(next.sortBy); setSortOrder(next.sortOrder);
     setAppliedFilters(next); setPage(1); setSearchParams(toQueryParams(next));
   };
-  const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error;
+  const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error ?? (can("incident.create") ? importSubtypes.error : null);
 
   const importForm = () => {
     const data = new FormData();
     if (importFile) data.append("file", importFile);
     if (currencyOverride.trim()) data.append("currency_override", currencyOverride.trim());
     if (Object.keys(columnMapping).length) data.append("column_mapping", JSON.stringify(columnMapping));
+    if (dateFormat) data.append("date_format", dateFormat);
+    if (Object.keys(referenceMappings).length) data.append("reference_mappings", JSON.stringify(referenceMappings));
     return data;
   };
+  const updateReferenceMapping = (field: ImportReferenceField, sourceValue: string, targetId: string) => {
+    setReferenceMappings((current) => {
+      const entries = { ...(current[field] ?? {}) };
+      for (const key of Object.keys(entries)) if (referenceKey(key) === referenceKey(sourceValue)) delete entries[key];
+      if (targetId) entries[sourceValue] = targetId;
+      const next = { ...current };
+      if (Object.keys(entries).length) next[field] = entries; else delete next[field];
+      return next;
+    });
+    setConfirmImport(false);
+  };
+  const importSettingsFingerprint = () => JSON.stringify([currencyOverride.trim().toUpperCase(), dateFormat, referenceMappings]);
   const previewImport = async () => {
     if (!importFile) return;
     setImportBusy(true); setImportError(""); setImportResult(null); setValidatedMapping(""); setConfirmImport(false);
@@ -182,12 +218,14 @@ export default function IncidentRegistry() {
       const selected = Object.fromEntries(response.data.columns.map((column) => [column.source_index, column.mapped_field ?? ""]));
       setColumnMapping(selected);
       setValidatedMapping(mappingFingerprint(selected));
+      setValidatedReferences(JSON.stringify(referenceMappings));
+      setValidatedImportSettings(importSettingsFingerprint());
       setAcceptIgnoredColumns(false);
     } catch (error) { setImportError(errorMessage(error)); }
     finally { setImportBusy(false); }
   };
   const commitImport = async () => {
-    if (!importFile || !importPreview || importPreview.valid_rows === 0 || !confirmImport || validatedMapping !== mappingFingerprint(columnMapping)) return;
+    if (!importFile || !importPreview || importPreview.valid_rows === 0 || !confirmImport || validatedMapping !== mappingFingerprint(columnMapping) || validatedReferences !== JSON.stringify(referenceMappings) || validatedImportSettings !== importSettingsFingerprint()) return;
     setImportBusy(true); setImportError("");
     const data = importForm();
     data.append("accept_ignored_columns", String(acceptIgnoredColumns));
@@ -210,8 +248,8 @@ export default function IncidentRegistry() {
       return `"${protectedValue.replace(/"/g, '""')}"`;
     };
     const lines = [
-      ["Excel Row", "Incident Registry ID", "Outcome", "Missing Fields", "Reasons"],
-      ...rows.map((row) => [String(row.row), row.incident_id ?? "", importOutcomeLabel(row.outcome), row.missing_fields.join("; "), row.reasons.join("; ")]),
+      ["Excel Row", "Incident Registry ID", "Outcome", "Missing Fields", "Warnings", "Blocking Issues", "Source Net Loss", "Calculated Net Loss", "Difference"],
+      ...rows.map((row) => [String(row.row), row.incident_id ?? "", importOutcomeLabel(row.outcome), row.missing_fields.join("; "), row.warnings.join("; "), row.reasons.join("; "), row.source_net_loss ?? "", row.net_loss ?? "", row.net_loss_difference ?? ""]),
     ];
     const csv = `\uFEFF${lines.map((line) => line.map(safeCell).join(",")).join("\r\n")}`;
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -255,6 +293,30 @@ export default function IncidentRegistry() {
     appliedFilters.incompleteImports ? "Imported records needing completion" : "",
   ].filter(Boolean);
   const activeFilterCount = activeFilterLabels.length;
+  const importRows = importPreview?.result_rows ?? [];
+  const filteredImportRows = importRowFilter === "all" ? importRows
+    : importRowFilter === "warnings" ? importRows.filter((row) => row.warnings.length > 0)
+      : importRows.filter((row) => row.classification === importRowFilter);
+  const importRowPageCount = Math.max(1, Math.ceil(filteredImportRows.length / 50));
+  const visibleImportRows = filteredImportRows.slice((importRowPage - 1) * 50, importRowPage * 50);
+  const unresolvedImportReferences = (() => {
+    const found = new Map<string, { field: ImportReferenceField; value: string; suggestion?: { id: string; name: string; confidence: string } }>();
+    for (const row of importRows) for (const field of row.unresolved_references) {
+      const value = row.source_values[field];
+      if (value?.trim()) found.set(`${field}:${referenceKey(value)}`, { field: field as ImportReferenceField, value, suggestion: row.suggested_references?.[field] });
+    }
+    return [...found.values()];
+  })();
+  const groupedImportIssues = (() => {
+    const groups = new Map<string, { rows: number[]; ids: string[] }>();
+    for (const issue of importPreview?.issues ?? []) {
+      const group = groups.get(issue.message) ?? { rows: [], ids: [] };
+      group.rows.push(issue.row);
+      if (issue.incident_id) group.ids.push(issue.incident_id);
+      groups.set(issue.message, group);
+    }
+    return [...groups.entries()];
+  })();
 
   return (
     <div>
@@ -271,12 +333,13 @@ export default function IncidentRegistry() {
         <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold text-ink-strong"><FileUp size={17} aria-hidden /> Import historical Excel or CSV records</summary>
         <div className="space-y-4 border-t border-line p-4">
           <p className="max-w-4xl text-sm text-ink-muted">Upload earlier incidents from Excel or CSV. Original Incident IDs and registrar names are retained, and your account is recorded as the importer. Review the results before importing.</p>
-          <div className="grid gap-3 md:grid-cols-[minmax(16rem,2fr)_minmax(12rem,1fr)_auto] md:items-end">
-            <label className="text-sm font-medium text-ink">Excel or CSV file<input type="file" accept=".xlsx,.csv" className={`${inputClass} mt-1`} onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setImportPreview(null); setImportResult(null); setImportError(""); setConfirmImport(false); setAcceptIgnoredColumns(false); setColumnMapping({}); setValidatedMapping(""); }} /></label>
-            <label className="text-sm font-medium text-ink">Optional currency for blank currency cells<input value={currencyOverride} onChange={(event) => { setCurrencyOverride(event.target.value.toUpperCase()); setValidatedMapping(""); setConfirmImport(false); }} maxLength={3} pattern="[A-Za-z]{3}" placeholder="Leave blank to preserve as unknown" className={`${inputClass} mt-1`} /></label>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 md:items-end">
+            <label className="text-sm font-medium text-ink">Excel or CSV file<input type="file" accept=".xlsx,.csv" className={`${inputClass} mt-1`} onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setImportPreview(null); setImportResult(null); setImportError(""); setConfirmImport(false); setAcceptIgnoredColumns(false); setColumnMapping({}); setValidatedMapping(""); setReferenceMappings({}); setValidatedReferences(""); setValidatedImportSettings(""); }} /></label>
+            <label className="text-sm font-medium text-ink">Currency for blank cells (optional)<input value={currencyOverride} onChange={(event) => { setCurrencyOverride(event.target.value.toUpperCase()); setConfirmImport(false); }} maxLength={3} pattern="[A-Za-z]{3}" placeholder="Blank stays unknown" className={`${inputClass} mt-1`} /></label>
+            <label className="text-sm font-medium text-ink">Date format if needed<select value={dateFormat} onChange={(event) => { setDateFormat(event.target.value); setConfirmImport(false); }} className={`${inputClass} mt-1`}><option value="">Detect safe formats</option><option value="DMY">Day / month / year</option><option value="MDY">Month / day / year</option></select></label>
             <button type="button" onClick={() => void previewImport()} disabled={!importFile || importBusy} className="inline-flex items-center justify-center gap-2 rounded-md border border-line px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"><Search size={16} aria-hidden />{importBusy ? "Checking file" : "Preview import"}</button>
           </div>
-          <p className="text-xs text-ink-muted">Use a currency on each row for multi-currency files. A blank currency remains unknown unless you deliberately provide a one-currency override. Missing dates and amounts are preserved; malformed values and unsupported references are rejected.</p>
+          <p className="text-xs text-ink-muted">Use row currencies for mixed-currency files. A blank currency stays unknown unless you confirm one currency for all blank cells. Ambiguous dates are never guessed.</p>
           {importError && <ErrorState message={importError} />}
           {importResult !== null && <div role="status" className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-ink"><p className="flex items-center gap-2 font-semibold text-success"><CheckCircle2 size={17} aria-hidden />Import completed</p><p>{importResult.complete_count} complete · {importResult.incomplete_count} incomplete · {importResult.rejected_count} rejected · {importResult.imported_count} added</p>{importResult.rows.some((row) => row.outcome === "rejected") && <ul className="max-h-36 list-inside list-disc overflow-y-auto text-xs">{importResult.rows.filter((row) => row.outcome === "rejected").map((row) => <li key={row.row}>Excel row {row.row}{row.incident_id ? ` (${row.incident_id})` : ""}: {row.reasons.join("; ")}</li>)}</ul>}<div className="flex flex-wrap gap-4"><button type="button" className="underline" onClick={() => downloadImportSummary(importResult.rows)}>Download import results</button><button type="button" className="underline" onClick={() => showImportResults(false)}>View incident registry</button>{importResult.incomplete_count > 0 && <button type="button" className="underline" onClick={() => showImportResults(true)}>Review incomplete imports</button>}</div></div>}
           {importPreview && <div className="space-y-3" aria-live="polite">
@@ -288,14 +351,25 @@ export default function IncidentRegistry() {
               <div className="flex flex-wrap items-end gap-2"><label className="text-xs font-medium text-ink">Save mapping on this browser for your account<input value={mappingTemplateName} onChange={(event) => setMappingTemplateName(event.target.value)} maxLength={60} placeholder="e.g. Previous incident register" className={`${inputClass} mt-1`} /></label><button type="button" disabled={!templateStorageReady || !mappingTemplateName.trim()} className="rounded-md border border-line px-3 py-2 text-xs disabled:opacity-50" onClick={saveMappingTemplate}>Save template</button><button type="button" disabled={importBusy} className="rounded-md bg-brand px-3 py-2 text-xs font-semibold text-ink-strong disabled:opacity-50" onClick={() => void previewImport()}>{validatedMapping === mappingFingerprint(columnMapping) ? "Validate mapped data again" : "Preview mapped data"}</button><span className="text-[11px] text-ink-muted">Templates are not shared across users or devices.</span></div>
               {validatedMapping !== mappingFingerprint(columnMapping) && <p role="status" className="text-xs text-warning">The mapping has changed. Preview mapped data again before importing.</p>}
             </section>
-            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm"><span><strong>{importPreview.complete_rows}</strong> complete</span><span><strong>{importPreview.incomplete_rows}</strong> incomplete</span><span><strong className={importPreview.rejected_rows ? "text-danger" : ""}>{importPreview.rejected_rows}</strong> rejected</span><span>{importPreview.total_rows} rows scanned</span></div>
+            {unresolvedImportReferences.length > 0 && <section className="space-y-3 rounded-md border border-warning/30 bg-warning/5 p-3" aria-label="Unresolved reference values"><div><h3 className="text-sm font-semibold text-ink-strong">Review unmatched reference values</h3><p className="text-xs text-ink-muted">Choose an existing active value to apply that match to every row with the same source wording. Suggestions require your confirmation; no reference records are created.</p></div><div className="grid gap-3 md:grid-cols-2">{unresolvedImportReferences.map(({ field, value, suggestion }) => {
+              const mappedId = Object.entries(referenceMappings[field] ?? {}).find(([source]) => referenceKey(source) === referenceKey(value))?.[1] ?? "";
+              const mappedCategory = categories.data?.find((item) => item.id === mappedId || referenceKey(item.name) === referenceKey(value));
+              const options = field === "category" ? categories.data ?? []
+                : field === "fraud_type" ? (importSubtypes.data ?? []).filter((item) => mappedCategory && item.fraud_type_id === mappedCategory.id)
+                  : field === "branch" ? branches.data ?? [] : statuses.data ?? [];
+              const label = field === "category" ? "Fraud Category" : field === "fraud_type" ? "Fraud Type" : field === "branch" ? "Responsible Branch" : "Historical status";
+              return <label key={`${field}:${referenceKey(value)}`} className="text-xs font-medium text-ink">{label}: <span className="font-normal">{value}</span>{suggestion && <span className="mt-1 block font-normal text-ink-muted">Suggested match: {suggestion.name} ({suggestion.confidence})</span>}<select value={mappedId} onChange={(event) => updateReferenceMapping(field, value, event.target.value)} className={`${inputClass} mt-1`} disabled={field === "fraud_type" && !mappedCategory}><option value="">Leave unresolved for later completion</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select>{field === "fraud_type" && !mappedCategory && <span className="mt-1 block font-normal text-ink-muted">Map the source category first; fraud types are limited to that category.</span>}</label>;
+            })}</div>{validatedReferences !== JSON.stringify(referenceMappings) && <p role="status" className="text-xs text-warning">Reference selections changed. Preview the file again to validate them.</p>}</section>}
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5" aria-label="Import validation summary"><div className="rounded border border-line p-2 text-sm"><strong>{importPreview.total_rows}</strong><span className="ml-1 text-ink-muted">scanned</span></div><div className="rounded border border-success/30 p-2 text-sm"><strong>{importPreview.ready_rows}</strong><span className="ml-1 text-ink-muted">ready</span></div><div className="rounded border border-warning/30 p-2 text-sm"><strong>{importPreview.needs_review_rows}</strong><span className="ml-1 text-ink-muted">needs review</span></div><div className="rounded border border-danger/30 p-2 text-sm"><strong>{importPreview.rejected_rows}</strong><span className="ml-1 text-ink-muted">blocked</span></div><div className="rounded border border-line p-2 text-sm"><strong>{importPreview.warning_rows}</strong><span className="ml-1 text-ink-muted">with warnings</span></div></div>
+            {validatedImportSettings !== importSettingsFingerprint() && <p role="status" className="text-xs text-warning">Currency, date or reference settings changed. Preview again before importing.</p>}
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter import rows">{[["all", "All rows"], ["ready", "Ready"], ["needs_review", "Needs review"], ["blocked", "Blocked"], ["warnings", "Warnings"]].map(([value, label]) => <button key={value} type="button" onClick={() => { setImportRowFilter(value); setImportRowPage(1); }} aria-pressed={importRowFilter === value} className={`rounded-md border px-3 py-1.5 text-xs ${importRowFilter === value ? "border-brand bg-brand/10 font-semibold text-ink-strong" : "border-line text-ink-muted"}`}>{label}</button>)}</div>
             <button type="button" className="text-xs font-medium text-ink underline" onClick={() => downloadImportSummary(importPreview.result_rows, "import-preview-results")}>Download all preview row results</button>
             {importPreview.ignored_columns.length > 0 && <label className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/5 p-3 text-sm"><input type="checkbox" checked={acceptIgnoredColumns} onChange={(event) => setAcceptIgnoredColumns(event.target.checked)} className="mt-0.5 accent-brand" /><span>These populated source columns are not mapped and will be excluded from the incident records: <strong>{importPreview.ignored_columns.join(", ")}</strong>. I have reviewed and approve excluding them.</span></label>}
-            <div className="overflow-x-auto rounded-md border border-line"><table className="w-full min-w-[980px] text-left text-xs"><thead className="bg-surface-alt uppercase text-ink-muted"><tr>{["Source row", "Outcome", "Incident ID", "Detection date", "Category / type", "Severity", "Loss", "Recovered", "Net loss", "Currency", "Status"].map((title) => <th key={title} className="px-3 py-2 font-medium">{title}</th>)}</tr></thead><tbody>{importPreview.rows.map((row) => <tr key={row.row} className="border-t border-line"><td className="px-3 py-2">{row.row}</td><td className="px-3 py-2 font-medium">{row.outcome === "incomplete" ? "Incomplete" : row.outcome === "rejected" ? "Rejected" : "Complete"}{row.missing_fields.length > 0 && <span title={row.missing_fields.join(", ")} className="block max-w-48 truncate text-ink-muted">Missing: {row.missing_fields.join(", ")}</span>}</td><td className="whitespace-nowrap px-3 py-2 font-medium">{row.incident_id ?? "Assigned on import"}</td><td className="px-3 py-2">{row.detection_date ?? "Imported with no value"}</td><td className="px-3 py-2">{row.fraud_category ?? "Imported with no value"}{row.fraud_type ? ` / ${row.fraud_type}` : ""}</td><td className="px-3 py-2">{row.severity ?? "Imported with no value"}</td><td className="px-3 py-2 text-right">{row.financial_loss ?? "Imported with no value"}</td><td className="px-3 py-2 text-right">{row.amount_recovered ?? "Imported with no value"}</td><td className="px-3 py-2 text-right">{row.net_loss ?? "Not calculated"}</td><td className="px-3 py-2">{row.currency ?? "Not recorded"}</td><td className="px-3 py-2">{row.status ?? "Imported with no value"}</td></tr>)}</tbody></table></div>
-            <details className="rounded-md border border-line"><summary className="cursor-pointer px-3 py-2 text-xs font-medium text-ink">Review mapped source values</summary><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-xs"><thead className="bg-surface-alt text-ink-muted"><tr><th className="px-3 py-2">Source row</th>{importPreview.columns.filter((column) => column.mapped_field).map((column) => <th key={column.source_index} className="px-3 py-2">{importPreview.available_fields.find((field) => field.name === column.mapped_field)?.label ?? column.header}</th>)}</tr></thead><tbody>{importPreview.rows.map((row) => <tr key={row.row} className="border-t border-line"><td className="px-3 py-2">{row.row}</td>{importPreview.columns.filter((column) => column.mapped_field).map((column) => { const value = row.source_values[column.mapped_field!]; return <td key={column.source_index} title={value ?? "Imported with no value"} className="max-w-64 truncate px-3 py-2">{value ?? "Imported with no value"}</td>; })}</tr>)}</tbody></table></div></details>
-            {importPreview.total_rows > importPreview.rows.length && <p className="text-xs text-ink-muted">Showing the first {importPreview.rows.length} rows only. All {importPreview.total_rows} rows are validated.</p>}
-            {importPreview.issues.length > 0 && <div className="max-h-48 overflow-y-auto rounded-md border border-danger/30 p-3"><h3 className="text-sm font-semibold text-danger">Rows that will not be imported</h3><ul className="mt-2 space-y-1 text-xs text-ink">{importPreview.issues.map((issue, index) => <li key={`${issue.row}-${index}`}>Row {issue.row}{issue.incident_id ? ` (${issue.incident_id})` : ""}: {issue.message}</li>)}</ul>{importPreview.rejected_rows > importPreview.issues.length && <p className="mt-2 text-xs text-ink-muted">Additional issues not shown.</p>}</div>}
-            {importPreview.valid_rows > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={confirmImport} onChange={(event) => setConfirmImport(event.target.checked)} className="accent-brand" />I confirm these {importPreview.valid_rows} complete or incomplete historical records should be added. Rejected rows are excluded.</label><button type="button" onClick={() => void commitImport()} disabled={!confirmImport || importBusy || validatedMapping !== mappingFingerprint(columnMapping) || (importPreview.ignored_columns.length > 0 && !acceptIgnoredColumns)} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{importBusy ? "Importing records" : `Import ${importPreview.valid_rows} incidents`}</button></div>}
+            <div className="overflow-x-auto rounded-md border border-line"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-surface-alt uppercase text-ink-muted"><tr>{["Source row", "Incident ID", "Detection date", "Fraud Category / Type", "Severity", "Financial loss", "Currency", "Import result", "Main issue"].map((title) => <th key={title} className="px-3 py-2 font-medium">{title}</th>)}</tr></thead><tbody>{visibleImportRows.map((row) => <Fragment key={row.row}><tr className="border-t border-line align-top"><td className="px-3 py-2">{row.row}</td><td className="whitespace-nowrap px-3 py-2 font-medium">{row.incident_id ?? "Assigned on import"}</td><td className="whitespace-nowrap px-3 py-2">{row.detection_date ?? row.source_values.date_detected ?? "Not recorded"}</td><td className="max-w-56 px-3 py-2">{row.fraud_category ?? "Unresolved"}{row.fraud_type ? ` / ${row.fraud_type}` : ""}</td><td className="px-3 py-2">{row.severity ?? "Not recorded"}</td><td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{row.financial_loss ?? "Not recorded"}</td><td className="px-3 py-2">{row.currency ?? (row.financial_loss !== null ? "Currency unknown" : "Not applicable")}</td><td className="px-3 py-2 font-medium">{row.classification === "blocked" ? "Blocked" : row.classification === "needs_review" ? "Needs review" : "Ready"}</td><td className="max-w-64 truncate px-3 py-2" title={row.reasons[0] ?? row.warnings[0] ?? row.missing_fields[0] ?? "No issue"}>{row.reasons[0] ?? row.warnings[0] ?? (row.missing_fields.length ? `Missing ${row.missing_fields.length} item(s)` : "—")}</td></tr><tr className="border-t border-line/60 bg-surface/50"><td colSpan={9} className="px-3 py-2"><details><summary className="cursor-pointer text-xs font-medium text-ink-muted">Row {row.row} validation details</summary><div className="mt-2 grid gap-3 text-xs md:grid-cols-2"><div>{row.reasons.length > 0 && <div><strong className="text-danger">Blocked:</strong><ul className="list-inside list-disc">{row.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></div>}{row.warnings.length > 0 && <div className="mt-1"><strong className="text-warning">Warnings:</strong><ul className="list-inside list-disc">{row.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}{row.missing_fields.length > 0 && <p className="mt-1"><strong>Missing or unresolved:</strong> {row.missing_fields.map((field) => MISSING_FIELD_LABELS[field] ?? field.replace(/_/g, " ")).join(", ")}</p>}{row.source_net_loss && <p className="mt-1">Source Net Loss: {row.source_net_loss} · Calculated: {row.net_loss ?? "not available"}{row.net_loss_difference ? ` · Difference: ${row.net_loss_difference}` : ""}</p>}</div><div><strong>Original reference values:</strong> {(["category", "fraud_type", "branch", "status"] as const).map((field) => row.source_values[field] ? `${field.replace(/_/g, " ")}: ${row.source_values[field]}` : null).filter(Boolean).join(" · ") || "None"}<p className="mt-1">Financial amounts without a currency remain unclassified and are excluded from currency-specific totals.</p></div></div></details></td></tr></Fragment>)}</tbody></table></div>
+            <details className="rounded-md border border-line"><summary className="cursor-pointer px-3 py-2 text-xs font-medium text-ink">Review mapped source values</summary><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-xs"><thead className="bg-surface-alt text-ink-muted"><tr><th className="px-3 py-2">Source row</th>{importPreview.columns.filter((column) => column.mapped_field).map((column) => <th key={column.source_index} className="px-3 py-2">{importPreview.available_fields.find((field) => field.name === column.mapped_field)?.label ?? column.header}</th>)}</tr></thead><tbody>{importPreview.result_rows.map((row) => <tr key={row.row} className="border-t border-line"><td className="px-3 py-2">{row.row}</td>{importPreview.columns.filter((column) => column.mapped_field).map((column) => { const value = row.source_values[column.mapped_field!]; return <td key={column.source_index} title={value ?? "Imported with no value"} className="max-w-64 truncate px-3 py-2">{value ?? "Imported with no value"}</td>; })}</tr>)}</tbody></table></div></details>
+            {filteredImportRows.length > 50 && <div className="flex items-center justify-between text-xs text-ink-muted"><span>Showing {(importRowPage - 1) * 50 + 1}–{Math.min(importRowPage * 50, filteredImportRows.length)} of {filteredImportRows.length} rows</span><div className="flex gap-2"><button type="button" className="rounded border border-line px-2 py-1 disabled:opacity-40" disabled={importRowPage <= 1} onClick={() => setImportRowPage((value) => value - 1)}>Previous</button><button type="button" className="rounded border border-line px-2 py-1 disabled:opacity-40" disabled={importRowPage >= importRowPageCount} onClick={() => setImportRowPage((value) => value + 1)}>Next</button></div></div>}
+            {groupedImportIssues.length > 0 && <div className="max-h-48 overflow-y-auto rounded-md border border-danger/30 p-3"><h3 className="text-sm font-semibold text-danger">Blocked rows</h3><ul className="mt-2 space-y-1 text-xs text-ink">{groupedImportIssues.map(([message, group]) => <li key={message}>{message} <span className="text-ink-muted">({group.rows.length} row{group.rows.length === 1 ? "" : "s"}: {group.rows.slice(0, 20).join(", ")}{group.rows.length > 20 ? ", …" : ""})</span></li>)}</ul>{importPreview.rejected_rows > importPreview.issues.length && <p className="mt-2 text-xs text-ink-muted">Additional issues not shown.</p>}</div>}
+            {importPreview.valid_rows > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3"><label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={confirmImport} onChange={(event) => setConfirmImport(event.target.checked)} className="accent-brand" />Import {importPreview.valid_rows} rows; skip {importPreview.rejected_rows} blocked rows.</label><button type="button" onClick={() => void commitImport()} disabled={!confirmImport || importBusy || validatedMapping !== mappingFingerprint(columnMapping) || validatedReferences !== JSON.stringify(referenceMappings) || validatedImportSettings !== importSettingsFingerprint() || (importPreview.ignored_columns.length > 0 && !acceptIgnoredColumns)} className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50">{importBusy ? "Importing records" : `Import ${importPreview.valid_rows} incidents`}</button></div>}
           </div>}
         </div>
       </details>}
@@ -334,14 +408,14 @@ export default function IncidentRegistry() {
                 const severityStyle = item.severity === "Critical" ? "bg-danger/10 text-danger" : item.severity === "High" ? "bg-warning/10 text-warning" : item.severity === "Medium" ? "bg-info/10 text-info" : "bg-surface-alt text-ink-muted";
                 const valueOrMissing = (value: string | null, field: string, empty = "Not recorded") => value ?? (item.imported_from_excel && item.import_missing_fields.includes(field) ? "Imported with no value" : empty);
                 return <tr key={item.id} className={`border-t border-line align-top hover:bg-surface/70 ${incomplete ? "bg-warning/[0.035]" : ""}`}>
-                  <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} aria-label={`Open incident ${item.incident_ref}`} className="text-brand underline-offset-2 hover:underline">{item.incident_ref}</Link>{item.imported_from_excel && <span className="mt-1 block text-[11px] font-normal text-ink-muted">Historical import</span>}</td>
+                  <td className="whitespace-nowrap px-3 py-3 font-medium"><Link to={`/incidents/${item.id}`} aria-label={`Open incident ${item.incident_ref}`} className="text-brand underline-offset-2 hover:underline">{item.incident_ref}</Link>{item.imported_from_excel && <span className="mt-1 block text-[11px] font-normal text-ink-muted">Historical import · importer: {item.registered_by}</span>}{incomplete && <span title={missingLabels.length ? `Needs completion: ${missingLabels.join(", ")}` : "Needs completion"} className="mt-1 block w-fit rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Needs completion</span>}</td>
                   <td className="whitespace-nowrap px-3 py-3">{item.date_detected ? dateText(item.date_detected) : valueOrMissing(null, "date_detected")}</td>
                   <td className="px-3 py-3"><div className="font-medium text-ink">{valueOrMissing(item.fraud_category, "category")}</div><div className="mt-0.5 text-xs text-ink-muted">{valueOrMissing(item.fraud_type, "fraud_type")}</div></td>
                   <td className="px-3 py-3">{item.severity ? <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${severityStyle}`}>{item.severity}</span> : valueOrMissing(null, "severity")}</td>
-                  <td className="max-w-xs px-3 py-3"><p className="max-w-xs truncate" title={item.brief_description ?? undefined}>{valueOrMissing(item.brief_description, "brief_description")}</p>{incomplete && <p title={missingLabels.join(", ")} className="mt-1 max-w-xs truncate text-xs font-medium text-warning">Needs completion{missingLabels.length ? ` · ${missingLabels.join(", ")}` : ""}</p>}</td>
+                  <td className="max-w-xs px-3 py-3"><p className="max-w-xs truncate" title={item.brief_description ?? undefined}>{valueOrMissing(item.brief_description, "brief_description")}</p></td>
                   <td className="px-3 py-3">{valueOrMissing(item.responsible_branch, "branch", "Not specified")}</td>
                   <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{item.financial_loss === null ? valueOrMissing(null, "financial_loss") : <span className="font-medium">{item.currency ?? "Currency not recorded"} {moneyText(item.financial_loss)}</span>}</td>
-                  <td className="px-3 py-3">{item.status ? <StatusBadge status={item.status} /> : valueOrMissing(null, "status")}{incomplete && <span className="mt-1 block w-fit rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Incomplete import</span>}</td>
+                  <td className="px-3 py-3">{item.status ? <StatusBadge status={item.status} /> : valueOrMissing(null, "status")}{item.imported_source_status && !item.status && <span className="mt-1 block text-xs text-ink-muted">Source status: {item.imported_source_status}</span>}</td>
                   <td className="whitespace-nowrap px-3 py-3">{item.registered_by}</td>
                 </tr>;
               })}</tbody>

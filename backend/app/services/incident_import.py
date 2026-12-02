@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from difflib import SequenceMatcher
 import hashlib
 import io
 import json
@@ -15,6 +16,7 @@ from pathlib import PurePath
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.utils.datetime import from_excel
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -35,8 +37,8 @@ _EXCEL_FIELDS = {
     "status", "historical_registrar",
 }
 _SUBMISSION_FIELDS = {
-    "date_detected", "category", "severity", "brief_description", "financial_loss",
-    "amount_recovered", "currency", "status",
+    "date_detected", "category", "fraud_type", "severity", "brief_description", "financial_loss",
+    "amount_recovered", "currency", "status", "branch", "control_gap",
 }
 
 _HEADER_NAMES = {
@@ -81,10 +83,17 @@ _HEADER_NAMES = {
     "currency": "currency",
     "currencycode": "currency",
     "responsiblebranch": "branch",
+    "branchcode": "branch",
+    "responsiblebranchcode": "branch",
+    "branchid": "branch",
+    "branchnumber": "branch",
     "branchname": "branch",
     "branch": "branch",
     "efmalidclari5": "external_reference",
     "efmalertidclari5": "external_reference",
+    "efmalertid": "external_reference",
+    "efmalertid": "external_reference",
+    "efmalertidentifier": "external_reference",
     "clari5alertid": "external_reference",
 }
 
@@ -166,6 +175,20 @@ def _resolve_reference(value: str, index: tuple[dict[str, Any], dict[str, list[A
     if len(candidates) == 1:
         return candidates[0], False
     return None, len(candidates) > 1
+
+
+def _suggest_reference(value: str, items: list[Any]) -> dict[str, str] | None:
+    """Return a review-only suggestion; suggestions never resolve a reference."""
+    if not value:
+        return None
+    source = _key(value)
+    candidates = [(SequenceMatcher(None, source, _key(item.name)).ratio(), item) for item in items]
+    if not candidates:
+        return None
+    score, item = max(candidates, key=lambda candidate: candidate[0])
+    if score < 0.58:
+        return None
+    return {"id": str(item.id), "name": item.name, "confidence": f"{score:.0%}; confirm"}
 
 
 def _matrix(
@@ -296,17 +319,60 @@ def _parse_financial_amounts(
     )
 
 
-def _date(value: Any) -> date | None:
+def _date(value: Any, date_format: str | None = None) -> date | None:
     if value is None or str(value).strip() == "":
         return None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value < 1 or value > 2958465:
+            raise ValueError(f"Detection Date '{value}' is outside the supported Excel date range")
+        try:
+            parsed = from_excel(value)
+            parsed_date = parsed.date() if isinstance(parsed, datetime) else parsed
+            if isinstance(parsed_date, date):
+                return parsed_date
+            raise ValueError
+        except (OverflowError, TypeError, ValueError):
+            raise ValueError(f"Detection Date '{value}' is not a valid Excel serial date") from None
+    raw = str(value).strip()
     try:
-        return date.fromisoformat(str(value).strip())
+        if len(raw) == 10:
+            return date.fromisoformat(raw)
+        return datetime.fromisoformat(raw).date()
     except (TypeError, ValueError):
-        raise ValueError("Detection Date must be an Excel date or ISO date (YYYY-MM-DD)") from None
+        pass
+    year_first = re.fullmatch(r"(\d{4})[/.](\d{1,2})[/.](\d{1,2})", raw)
+    if year_first:
+        try:
+            return date(*map(int, year_first.groups()))
+        except ValueError:
+            raise ValueError(f"Detection Date '{raw}' is not a valid calendar date") from None
+    for date_pattern in ("%d-%b-%Y", "%d %b %Y", "%b %d, %Y", "%d %B %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(raw, date_pattern).date()
+        except ValueError:
+            continue
+    # Parse unambiguous day/month values automatically; never guess when both
+    # components could be a month. The administrator can confirm DMY or MDY.
+    match = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", raw)
+    if match:
+        first, second, year = map(int, match.groups())
+        selected = date_format.upper() if date_format else None
+        if selected not in (None, "DMY", "MDY"):
+            raise ValueError("Choose DMY or MDY for the date format")
+        if selected is None:
+            if first <= 12 and second <= 12:
+                raise ValueError(f"Detection Date '{raw}' is ambiguous; confirm day/month/year or month/day/year")
+            selected = "DMY" if first > 12 else "MDY"
+        day, month = (first, second) if selected == "DMY" else (second, first)
+        try:
+            return date(year, month, day)
+        except ValueError:
+            raise ValueError(f"Detection Date '{raw}' is not a valid calendar date") from None
+    raise ValueError(f"Detection Date '{raw}' could not be interpreted; use YYYY-MM-DD or confirm a supported date format") from None
 
 
 def _text(value: Any) -> str:
@@ -319,6 +385,8 @@ def analyze_import(
     content: bytes,
     currency_override: str | None = None,
     column_mapping: dict[int, str | None] | None = None,
+    date_format: str | None = None,
+    reference_mappings: dict[str, dict[str, str]] | None = None,
 ) -> ImportAnalysis:
     if not content:
         raise ImportFileError("The uploaded file is empty.")
@@ -392,15 +460,37 @@ def analyze_import(
     if override and not re.fullmatch(r"[A-Z]{3}", override):
         raise ImportFileError("Currency override must be a three-letter currency code.")
 
-    category_rows = list(db.scalars(select(FraudType)))
+    if date_format and date_format.upper() not in ("DMY", "MDY"):
+        raise ImportFileError("Date format must be DMY or MDY.")
+    reference_mappings = reference_mappings or {}
+    if set(reference_mappings) - {"category", "fraud_type", "branch", "status"}:
+        raise ImportFileError("The reference mapping contains an unsupported field.")
+
+    category_rows = list(db.scalars(select(FraudType).where(FraudType.is_active.is_(True))))
     categories = _reference_index(category_rows)
-    subtypes = list(db.scalars(select(FraudSubtype)))
+    subtypes = list(db.scalars(select(FraudSubtype).where(FraudSubtype.is_active.is_(True))))
     subtype_indexes = {
         category.id: _reference_index([item for item in subtypes if item.fraud_type_id == category.id])
         for category in category_rows
     }
-    statuses = _reference_index(list(db.scalars(select(IncidentStatus))))
-    branches = _reference_index(list(db.scalars(select(Branch))))
+    status_rows = list(db.scalars(select(IncidentStatus).where(IncidentStatus.is_active.is_(True))))
+    branch_rows = list(db.scalars(select(Branch).where(Branch.is_active.is_(True))))
+    statuses = _reference_index(status_rows)
+    branches = _reference_index(branch_rows)
+    branch_codes = _reference_index([type("BranchCode", (), {"name": row.code})() for row in branch_rows if row.code])
+    branch_code_by_name = {_key(row.code): row for row in branch_rows if row.code}
+    reference_objects = {
+        "category": {str(row.id): row for row in category_rows},
+        "fraud_type": {str(row.id): row for row in subtypes},
+        "branch": {str(row.id): row for row in branch_rows},
+        "status": {str(row.id): row for row in status_rows},
+    }
+    for field, mappings in reference_mappings.items():
+        if not isinstance(mappings, dict) or len(mappings) > 500:
+            raise ImportFileError("Reference mappings must be a bounded object of source values and approved reference IDs.")
+        for source_value, target_id in mappings.items():
+            if not isinstance(source_value, str) or not _text(source_value) or len(source_value) > 200 or not isinstance(target_id, str) or target_id not in reference_objects[field]:
+                raise ImportFileError(f"A {field.replace('_', ' ')} mapping is invalid or points to an inactive reference.")
     references = [_text(values.get("incident_ref")) for _, values in source_rows]
     references = [reference for reference in references if reference]
     existing = set(db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.in_(references)))) if references else set()
@@ -418,6 +508,7 @@ def analyze_import(
     for row_number, values in source_rows:
         incident_ref = _text(values.get("incident_ref"))
         row_errors: list[str] = []
+        warnings: list[str] = []
         normalized: dict[str, Any] = {"incident_ref": incident_ref or None, "source_row": row_number}
         if incident_ref and len(incident_ref) > 60:
             row_errors.append("Incident ID cannot exceed 60 characters")
@@ -426,10 +517,13 @@ def analyze_import(
         if incident_ref:
             seen_refs.add(incident_ref)
 
+        normalized["date_detected"] = None
         try:
-            normalized["date_detected"] = _date(values.get("date_detected"))
+            normalized["date_detected"] = _date(values.get("date_detected"), date_format)
         except ValueError as exc:
-            row_errors.append(str(exc))
+            # A date that cannot safely be interpreted remains unset for
+            # completion. Its original cell is retained in import provenance.
+            warnings.append(str(exc))
 
         channel = _text(values.get("channel")) or None
         if channel and len(channel) > 100:
@@ -437,23 +531,32 @@ def analyze_import(
         normalized["channel"] = channel
 
         category_name = _text(values.get("category"))
-        category, category_ambiguous = _resolve_reference(category_name, categories)
+        category_mapping = next((target for source, target in reference_mappings.get("category", {}).items()
+                                 if _key(source) == _key(category_name)), None)
+        category = reference_objects["category"].get(category_mapping) if category_mapping else None
+        category_ambiguous = False
+        if category is None:
+            category, category_ambiguous = _resolve_reference(category_name, categories)
         if category_name and not category:
-            row_errors.append("Fraud Category matches multiple references after punctuation normalization; resolve it before import"
-                              if category_ambiguous else "Fraud Category must match an existing reference value")
+            pass  # Unresolved legacy wording remains visible and can be completed later.
         normalized["category"] = category
 
         type_name = _text(values.get("fraud_type"))
-        subtype, subtype_ambiguous = _resolve_reference(type_name, subtype_indexes.get(category.id, ({}, {}))) if category else (None, False)
-        if type_name and (not category or not subtype):
-            row_errors.append("Fraud Type matches multiple references after punctuation normalization; resolve it before import"
-                              if subtype_ambiguous else "Fraud Type must match an active type under the selected Fraud Category")
+        subtype_mapping = next((target for source, target in reference_mappings.get("fraud_type", {}).items()
+                                if _key(source) == _key(type_name)), None)
+        subtype = reference_objects["fraud_type"].get(subtype_mapping) if subtype_mapping else None
+        subtype_ambiguous = False
+        if subtype is None and category:
+            subtype, subtype_ambiguous = _resolve_reference(type_name, subtype_indexes.get(category.id, ({}, {})))
+        if subtype is not None and (category is None or subtype.fraud_type_id != category.id):
+            row_errors.append("Fraud Type mapping does not belong to the selected Fraud Category")
+            subtype = None
         normalized["subtype"] = subtype
 
         severity_text = _text(values.get("severity"))
         severity = SEVERITIES.get(severity_text.casefold()) if severity_text else None
         if severity_text and not severity:
-            row_errors.append("Severity must be Low, Medium, High, or Critical")
+            pass  # Preserve an unknown historical value as incomplete metadata.
         normalized["severity"] = severity
 
         description = _text(values.get("brief_description"))
@@ -476,12 +579,20 @@ def analyze_import(
         calculated_net = loss - recovered if loss is not None and recovered is not None else None
         if loss is not None and recovered is not None and recovered > loss:
             row_errors.append("Amount Recovered cannot exceed Financial Loss")
-        if source_net is not None:
-            if calculated_net is None:
-                row_errors.append("Net Loss cannot be verified unless Financial Loss and Amount Recovered are both present")
-            elif source_net != calculated_net:
-                row_errors.append("Net Loss does not match Financial Loss minus Amount Recovered")
+        net_difference = None
+        if source_net is not None and calculated_net is None:
+            warnings.append("Source Net Loss is retained for review; EFM-FIR could not calculate net loss without both loss and recovery values")
+        elif source_net is not None and calculated_net is not None and source_net != calculated_net:
+            net_difference = source_net - calculated_net
+            warnings.append("Source Net Loss differs from the calculated loss minus recovery; the calculated value is authoritative")
         normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
+        normalized.update(source_net_loss=source_net, net_loss_difference=net_difference)
+        normalized["source_reference_values"] = {
+            "category": category_name or None, "fraud_type": type_name or None,
+            "branch": _text(values.get("branch")) or None, "status": _text(values.get("status")) or None,
+        }
+        normalized["source_detection_date"] = _text(values.get("date_detected")) or None
+        normalized["source_currency"] = _text(values.get("currency")).upper() or None
 
         currency = _text(values.get("currency")).upper() or override
         if amounts.currency_code:
@@ -494,10 +605,16 @@ def analyze_import(
         normalized["currency"] = currency
 
         branch_name = _text(values.get("branch"))
-        branch, branch_ambiguous = _resolve_reference(branch_name, branches)
-        if branch_name and not branch:
-            row_errors.append("Responsible Branch matches multiple references after punctuation normalization; resolve it before import"
-                              if branch_ambiguous else "Responsible Branch must match an existing reference value")
+        branch_mapping = next((target for source, target in reference_mappings.get("branch", {}).items()
+                               if _key(source) == _key(branch_name)), None)
+        branch = reference_objects["branch"].get(branch_mapping) if branch_mapping else None
+        branch_ambiguous = False
+        if branch is None:
+            branch, branch_ambiguous = _resolve_reference(branch_name, branches)
+        if branch is None and branch_name:
+            code_match, code_ambiguous = _resolve_reference(branch_name, branch_codes)
+            branch = branch_code_by_name.get(_key(code_match.name)) if code_match else None
+            branch_ambiguous = branch_ambiguous or code_ambiguous
         normalized["branch"] = branch
 
         external_reference = _text(values.get("external_reference")) or None
@@ -506,11 +623,26 @@ def analyze_import(
         normalized["external_reference"] = external_reference
 
         status_name = _text(values.get("status"))
-        status_row, status_ambiguous = _resolve_reference(status_name, statuses)
-        if status_name and not status_row:
-            row_errors.append("Incident Status matches multiple references after punctuation normalization; resolve it before import"
-                              if status_ambiguous else "Incident Status must match an existing reference value")
+        status_mapping = next((target for source, target in reference_mappings.get("status", {}).items()
+                               if _key(source) == _key(status_name)), None)
+        status_row = reference_objects["status"].get(status_mapping) if status_mapping else None
+        # Status mapping is always explicit: an imported label must not create
+        # a workflow transition or imply a review/approval that never occurred.
         normalized["status"] = status_row
+
+        suggested_references: dict[str, dict[str, str]] = {}
+        if category_name and category is None:
+            suggestion = _suggest_reference(category_name, category_rows)
+            if suggestion:
+                suggested_references["category"] = suggestion
+        if type_name and subtype is None and category is not None:
+            suggestion = _suggest_reference(type_name, [item for item in subtypes if item.fraud_type_id == category.id])
+            if suggestion:
+                suggested_references["fraud_type"] = suggestion
+        if branch_name and branch is None:
+            suggestion = _suggest_reference(branch_name, branch_rows)
+            if suggestion:
+                suggested_references["branch"] = suggestion
 
         if not incident_ref and not (category and category.is_active and category.code):
             row_errors.append("Incident ID is blank and no active fraud category with an approved ID code is available")
@@ -520,11 +652,19 @@ def analyze_import(
         if "currency" in source_fields_present or amounts.currency_code or loss is not None or recovered is not None:
             tracked_source_fields.add("currency")
         missing_fields = [field for field in tracked_source_fields
-                          if not (field == "currency" and amounts.currency_code)
+                          if not (field == "currency" and (currency or amounts.currency_code))
                           and (values.get(field) is None or str(values.get(field)).strip() == "")]
+        unresolved_checks = {
+            "date_detected": normalized.get("date_detected"), "category": category,
+            "fraud_type": subtype, "severity": severity, "brief_description": description or None,
+            "financial_loss": loss, "amount_recovered": recovered, "currency": currency,
+            "status": status_row, "branch": branch, "control_gap": control_gap,
+        }
+        for field, result in unresolved_checks.items():
+            if result is None and (values.get(field) is not None or field in tracked_source_fields or field in _SUBMISSION_FIELDS):
+                missing_fields.append(field)
         unresolved_fields = [field for field in _SUBMISSION_FIELDS
-                             if (field == "currency" and not currency)
-                             or (field != "currency" and (values.get(field) is None or str(values.get(field)).strip() == ""))]
+                             if unresolved_checks.get(field) is None]
         normalized["missing_fields"] = sorted(set(missing_fields))
         normalized["unresolved_fields"] = sorted(unresolved_fields)
         normalized["source_fields"] = sorted(source_fields_present | ({"currency"} if amounts.currency_code else set()))
@@ -552,6 +692,14 @@ def analyze_import(
                 net_loss=format(normalized["net_loss"], ".2f") if normalized.get("net_loss") is not None else None,
                 currency=currency, status=status_name or None, outcome=outcome, reasons=row_errors,
                 missing_fields=normalized["missing_fields"],
+                warnings=warnings, classification="blocked" if row_errors else "needs_review" if normalized["unresolved_fields"] else "ready",
+                unresolved_references=[field for field, present, resolved in (
+                    ("category", bool(category_name), category), ("fraud_type", bool(type_name), subtype),
+                    ("branch", bool(branch_name), branch), ("status", bool(status_name), status_row),
+                ) if present and resolved is None],
+                suggested_references=suggested_references,
+                source_net_loss=format(source_net, ".2f") if source_net is not None else None,
+                net_loss_difference=format(net_difference, ".2f") if net_difference is not None else None,
                 source_values={field: _text(values.get(field)) or None for field in indexes},
             )
         row_results.append(result_row)
@@ -562,6 +710,9 @@ def analyze_import(
     rejected = total - len(importable_rows)
     incomplete = sum(1 for row in importable_rows if row["unresolved_fields"])
     complete = len(importable_rows) - incomplete
+    ready_rows = sum(1 for row in row_results if row.classification == "ready")
+    needs_review_rows = sum(1 for row in row_results if row.classification == "needs_review")
+    warning_rows = sum(1 for row in row_results if row.warnings)
     reference_snapshot = [{
         "source_row": row["source_row"],
         "category_id": str(row["category"].id) if row["category"] else None,
@@ -574,17 +725,20 @@ def analyze_import(
     fingerprint_payload = {
         "content_hash": digest, "currency_override": override,
         "column_mapping": audit_mapping, "reference_snapshot": reference_snapshot,
+        "date_format": date_format.upper() if date_format else None,
+        "reference_mappings": reference_mappings,
         "row_results": [row.model_dump(mode="json") for row in row_results],
     }
     preview_fingerprint = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return ImportAnalysis(
         preview=IncidentImportPreview(
             total_rows=total, complete_rows=complete, incomplete_rows=incomplete, rejected_rows=rejected,
+            ready_rows=ready_rows, needs_review_rows=needs_review_rows, warning_rows=warning_rows,
             valid_rows=len(importable_rows), invalid_rows=rejected,
             currency_override=override, preview_fingerprint=preview_fingerprint, ignored_columns=ignored_columns, columns=columns,
             available_fields=[ImportField(name=name, label=label, description=_FIELD_DESCRIPTIONS[name]) for name, label in _FIELD_LABELS.items()],
             rows=sample_rows,
-            result_rows=[ImportRowPreview(**row.model_dump(exclude={"source_values"})) for row in row_results],
+            result_rows=row_results,
             issues=issues[:500],
         ),
         importable_rows=importable_rows,

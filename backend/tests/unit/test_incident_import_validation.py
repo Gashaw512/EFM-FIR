@@ -1,0 +1,162 @@
+import csv
+import io
+import uuid
+from datetime import date
+from unittest.mock import Mock
+
+import pytest
+
+from app.models import Branch, FraudSubtype, FraudType, Incident, IncidentStatus
+from app.services.incident_import import ImportFileError, _date, _suggest_reference, analyze_import
+
+
+def _session(*, category=None, subtype=None, status=None, branch=None):
+    db = Mock()
+    values = {
+        FraudType: [category] if category else [],
+        FraudSubtype: [subtype] if subtype else [],
+        IncidentStatus: [status] if status else [],
+        Branch: [branch] if branch else [],
+        Incident: [],
+    }
+    db.scalars.side_effect = lambda statement: values.get(statement.column_descriptions[0].get("entity"), [])
+    db.scalar.return_value = None
+    return db
+
+
+def _csv(headers, rows):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return output.getvalue().encode("utf-8")
+
+
+def _base_row(**changes):
+    values = {
+        "Incident ID": "HIST-SYN-001", "Detection Date": "2020-04-15",
+        "Fraud Category": "Legacy Digital Fraud", "Fraud Type": "Unauthorized Digital Txn",
+        "Severity": "High", "Description": "Synthetic historical import row",
+        "Financial Loss": "100.00", "Amount Recovered": "25.00", "Net Loss": "70.00",
+        "Currency": "", "Branch Code": "BR-009", "EFM Alert ID": "ALERT-SYN-09",
+        "Incident Status": "Escalated To Incident Owner", "Control Gap Identified": "",
+    }
+    values.update(changes)
+    return values
+
+
+def _content(*rows):
+    headers = list(rows[0])
+    return _csv(headers, [[row[key] for key in headers] for row in rows])
+
+
+def test_excel_serial_and_common_dates_are_supported_without_guessing():
+    assert _date(45292) == date(2024, 1, 1)
+    assert _date("2020/04/15") == date(2020, 4, 15)
+    assert _date("15-Apr-2020") == date(2020, 4, 15)
+    with pytest.raises(ValueError, match="ambiguous"):
+        _date("03/04/2020")
+    assert _date("03/04/2020", "DMY") == date(2020, 4, 3)
+    assert _date("03/04/2020", "MDY") == date(2020, 3, 4)
+
+
+def test_unknown_historical_references_currency_and_status_are_retained_as_incomplete():
+    source = _base_row()
+    analysis = analyze_import(_session(), "legacy.csv", _content(source))
+
+    assert analysis.preview.valid_rows == 1
+    assert analysis.preview.rejected_rows == 0
+    row = analysis.importable_rows[0]
+    assert row["currency"] is None
+    assert row["category"] is None
+    assert row["subtype"] is None
+    assert row["status"] is None
+    assert row["branch"] is None
+    assert row["external_reference"] == "ALERT-SYN-09"
+    assert analysis.row_results[0].source_values["category"] == "Legacy Digital Fraud"
+    assert analysis.row_results[0].source_net_loss == "70.00"
+    assert analysis.row_results[0].net_loss == "75.00"
+    assert analysis.row_results[0].net_loss_difference == "-5.00"
+    assert analysis.row_results[0].warnings
+    assert {"category", "fraud_type", "currency", "status", "branch", "control_gap"}.issubset(row["missing_fields"])
+
+
+def test_confirmed_mapping_uses_active_references_and_status_is_never_guessed():
+    category = FraudType(id=uuid.uuid4(), name="Digital Fraud", code="DIGI", is_active=True)
+    subtype = FraudSubtype(id=uuid.uuid4(), fraud_type_id=category.id, name="Unauthorized Digital Transaction", is_active=True)
+    status = IncidentStatus(id=uuid.uuid4(), name="Under Investigation", is_active=True)
+    branch = Branch(id=uuid.uuid4(), code="BR-009", name="Central Branch", is_active=True)
+    source = _base_row(**{
+        "Fraud Category": "Legacy Digital Fraud", "Fraud Type": "Unauthorized Digital Txn",
+        "Incident Status": "Escalated To Incident Owner", "Branch Code": "BR-009",
+    })
+    mappings = {
+        "category": {"Legacy Digital Fraud": str(category.id)},
+        "fraud_type": {"Unauthorized Digital Txn": str(subtype.id)},
+        "status": {"Escalated To Incident Owner": str(status.id)},
+    }
+    analysis = analyze_import(_session(category=category, subtype=subtype, status=status, branch=branch),
+                              "legacy.csv", _content(source), "ETB", reference_mappings=mappings)
+    imported = analysis.importable_rows[0]
+    assert imported["category"] is category
+    assert imported["subtype"] is subtype
+    assert imported["status"] is status
+    assert imported["branch"] is branch
+    assert imported["currency"] == "ETB"
+    assert analysis.preview.rejected_rows == 0
+
+
+def test_explicit_subtype_mapping_to_another_category_is_blocked():
+    category = FraudType(id=uuid.uuid4(), name="Digital Fraud", code="DIGI", is_active=True)
+    other_category = FraudType(id=uuid.uuid4(), name="Card Fraud", code="CARD", is_active=True)
+    subtype = FraudSubtype(id=uuid.uuid4(), fraud_type_id=other_category.id, name="Card Cloning", is_active=True)
+    source = _base_row(**{"Fraud Category": "Digital Fraud", "Fraud Type": "Card Cloning"})
+    analysis = analyze_import(_session(category=category, subtype=subtype), "legacy.csv", _content(source), "ETB",
+                              reference_mappings={"fraud_type": {"Card Cloning": str(subtype.id)}})
+    assert analysis.preview.rejected_rows == 1
+    assert any("does not belong" in error.message for error in analysis.preview.issues)
+
+
+def test_reference_suggestion_is_review_only_and_inactive_mapping_is_rejected():
+    category = FraudType(id=uuid.uuid4(), name="Unauthorized Digital Transaction", code="UDT", is_active=True)
+    suggestion = _suggest_reference("Unauthorized Digital Txn", [category])
+    assert suggestion and suggestion["id"] == str(category.id)
+    source = _base_row(**{"Fraud Category": "Unauthorized Digital Txn"})
+    analysis = analyze_import(_session(category=category), "legacy.csv", _content(source), "ETB")
+    assert analysis.importable_rows[0]["category"] is None
+    assert analysis.row_results[0].suggested_references["category"]["id"] == str(category.id)
+    with pytest.raises(ImportFileError, match="inactive reference"):
+        analyze_import(_session(), "legacy.csv", _content(source), reference_mappings={
+            "category": {"Unauthorized Digital Txn": str(category.id)},
+        })
+
+
+def test_recovery_above_loss_and_malformed_amount_remain_blocking():
+    above_loss = _base_row(**{"Amount Recovered": "101.00", "Net Loss": ""})
+    analysis = analyze_import(_session(), "legacy.csv", _content(above_loss), "ETB")
+    assert analysis.preview.rejected_rows == 1
+    malformed = _base_row(**{"Financial Loss": "1,2"})
+    analysis = analyze_import(_session(), "legacy.csv", _content(malformed), "ETB")
+    assert analysis.preview.rejected_rows == 1
+    assert any("valid number" in error.message for error in analysis.preview.issues)
+
+
+def test_invalid_date_is_incomplete_with_original_cell_preserved():
+    source = _base_row(**{"Detection Date": "03/04/2020"})
+    analysis = analyze_import(_session(), "legacy.csv", _content(source), "ETB")
+    assert analysis.preview.rejected_rows == 0
+    assert analysis.importable_rows[0]["date_detected"] is None
+    assert analysis.row_results[0].source_values["date_detected"] == "03/04/2020"
+    assert any("ambiguous" in warning for warning in analysis.row_results[0].warnings)
+
+
+def test_currency_override_only_fills_blank_currency_and_missing_recovery_is_not_zero():
+    blank = _base_row(**{"Incident ID": "HIST-SYN-ETB", "Currency": "", "Amount Recovered": ""})
+    known = _base_row(**{"Incident ID": "HIST-SYN-USD", "Currency": "USD", "Net Loss": ""})
+    analysis = analyze_import(_session(), "legacy.csv", _content(blank, known), "ETB")
+    first, second = analysis.importable_rows
+    assert first["currency"] == "ETB"
+    assert first["amount_recovered"] is None
+    assert first["net_loss"] is None
+    assert second["currency"] == "USD"
+    assert second["financial_loss"] == 100

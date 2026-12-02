@@ -139,10 +139,21 @@ async def _analyze_upload(
     file: UploadFile,
     currency_override: str | None,
     column_mapping_raw: str | None = None,
+    date_format: str | None = None,
+    reference_mappings_raw: str | None = None,
 ):
     content = await file.read(MAX_FILE_BYTES + 1)
     try:
-        return analyze_import(db, file.filename or "", content, currency_override, _parse_column_mapping(column_mapping_raw))
+        reference_mappings = None
+        if reference_mappings_raw:
+            try:
+                reference_mappings = json.loads(reference_mappings_raw)
+                if not isinstance(reference_mappings, dict):
+                    raise ValueError
+            except (ValueError, TypeError, json.JSONDecodeError):
+                raise HTTPException(422, "Reference mappings must be a valid JSON object.") from None
+        return analyze_import(db, file.filename or "", content, currency_override,
+                              _parse_column_mapping(column_mapping_raw), date_format, reference_mappings)
     except ImportFileError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -152,11 +163,13 @@ async def preview_import(
     file: UploadFile = File(...),
     currency_override: str | None = Form(default=None, max_length=3),
     column_mapping: str | None = Form(default=None, max_length=10000),
+    date_format: str | None = Form(default=None, max_length=3),
+    reference_mappings: str | None = Form(default=None, max_length=50000),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportPreview:
     _ = ctx  # Permission check is required even though preview does not create records.
-    analysis = await _analyze_upload(db, file, currency_override, column_mapping)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings)
     return analysis.preview
 
 
@@ -166,11 +179,13 @@ async def import_historical_incidents(
     currency_override: str | None = Form(default=None, max_length=3),
     accept_ignored_columns: bool = Form(default=False),
     column_mapping: str | None = Form(default=None, max_length=10000),
+    date_format: str | None = Form(default=None, max_length=3),
+    reference_mappings: str | None = Form(default=None, max_length=50000),
     preview_fingerprint: str | None = Form(default=None, min_length=64, max_length=64),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportResult:
-    analysis = await _analyze_upload(db, file, currency_override, column_mapping)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings)
     preview = analysis.preview
     if preview_fingerprint is None:
         raise HTTPException(422, "Preview this workbook and mapping before importing.")
@@ -229,7 +244,20 @@ async def import_historical_incidents(
                     "source_row": row["source_row"], "source_file_sha256": row["content_hash"],
                     "source_fields": row["source_fields"],
                     "missing_fields": row["missing_fields"],
-                    "source_status": row["status"].name if row["status"] else None,
+                    "source_status": row["source_reference_values"].get("status"),
+                    "source_reference_values": row["source_reference_values"],
+                    "source_detection_date": row["source_detection_date"],
+                    "source_currency": row["source_currency"],
+                    "currency_applied": row["currency"],
+                    "source_net_loss": format(row["source_net_loss"], ".2f") if row["source_net_loss"] is not None else None,
+                    "calculated_net_loss": format(row["net_loss"], ".2f") if row["net_loss"] is not None else None,
+                    "net_loss_difference": format(row["net_loss_difference"], ".2f") if row["net_loss_difference"] is not None else None,
+                    "reference_mapping_decisions": {
+                        "category_id": str(row["category"].id) if row["category"] else None,
+                        "fraud_type_id": str(row["subtype"].id) if row["subtype"] else None,
+                        "branch_id": str(row["branch"].id) if row["branch"] else None,
+                        "status_id": str(row["status"].id) if row["status"] else None,
+                    },
                     "outcome": row["outcome"],
                 },
             )
@@ -249,6 +277,9 @@ async def import_historical_incidents(
                 "incomplete_count": incomplete_count, "rejected_count": preview.rejected_rows,
                 "source": "historical_excel_import", "source_file_sha256": analysis.content_hash,
                 "source_column_mapping": analysis.source_column_mapping,
+                "currency_override": preview.currency_override,
+                "date_format": date_format.upper() if date_format else None,
+                "reference_mappings": json.loads(reference_mappings) if reference_mappings else {},
             },
         )
         db.commit()

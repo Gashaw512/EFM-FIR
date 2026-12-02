@@ -37,8 +37,14 @@ class ImportRowPreview(BaseModel):
     currency: str | None = None
     status: str | None = None
     outcome: str
+    classification: str = "ready"
     reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
+    unresolved_references: list[str] = Field(default_factory=list)
+    suggested_references: dict[str, dict[str, str]] = Field(default_factory=dict)
+    source_net_loss: str | None = None
+    net_loss_difference: str | None = None
     source_values: dict[str, str | None] = Field(default_factory=dict)
 
 
@@ -47,6 +53,9 @@ class IncidentImportPreview(BaseModel):
     complete_rows: int
     incomplete_rows: int
     rejected_rows: int
+    ready_rows: int = 0
+    needs_review_rows: int = 0
+    warning_rows: int = 0
     valid_rows: int
     invalid_rows: int
     currency_override: str | None
