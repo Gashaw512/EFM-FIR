@@ -134,6 +134,24 @@ def _parse_column_mapping(raw_mapping: str | None) -> dict[int, str | None] | No
         raise HTTPException(422, "Column mapping must be a valid JSON object of column indexes and EFM-FIR fields.") from None
 
 
+def _parse_row_corrections(raw_corrections: str | None) -> dict[int, dict[str, str | None]] | None:
+    if not raw_corrections:
+        return None
+    try:
+        raw = json.loads(raw_corrections)
+        if not isinstance(raw, dict) or len(raw) > 5000:
+            raise ValueError
+        parsed: dict[int, dict[str, str | None]] = {}
+        for row, corrections in raw.items():
+            row_number = int(row)
+            if str(row_number) != str(row) or not isinstance(corrections, dict):
+                raise ValueError
+            parsed[row_number] = corrections
+        return parsed
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(422, "Row corrections must be a valid JSON object keyed by source row number.") from None
+
+
 async def _analyze_upload(
     db: Session,
     file: UploadFile,
@@ -141,6 +159,7 @@ async def _analyze_upload(
     column_mapping_raw: str | None = None,
     date_format: str | None = None,
     reference_mappings_raw: str | None = None,
+    row_corrections_raw: str | None = None,
 ):
     content = await file.read(MAX_FILE_BYTES + 1)
     try:
@@ -153,7 +172,8 @@ async def _analyze_upload(
             except (ValueError, TypeError, json.JSONDecodeError):
                 raise HTTPException(422, "Reference mappings must be a valid JSON object.") from None
         return analyze_import(db, file.filename or "", content, currency_override,
-                              _parse_column_mapping(column_mapping_raw), date_format, reference_mappings)
+                              _parse_column_mapping(column_mapping_raw), date_format, reference_mappings,
+                              _parse_row_corrections(row_corrections_raw))
     except ImportFileError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -165,11 +185,12 @@ async def preview_import(
     column_mapping: str | None = Form(default=None, max_length=10000),
     date_format: str | None = Form(default=None, max_length=3),
     reference_mappings: str | None = Form(default=None, max_length=50000),
+    row_corrections: str | None = Form(default=None, max_length=100000),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportPreview:
     _ = ctx  # Permission check is required even though preview does not create records.
-    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings, row_corrections)
     return analysis.preview
 
 
@@ -181,11 +202,12 @@ async def import_historical_incidents(
     column_mapping: str | None = Form(default=None, max_length=10000),
     date_format: str | None = Form(default=None, max_length=3),
     reference_mappings: str | None = Form(default=None, max_length=50000),
+    row_corrections: str | None = Form(default=None, max_length=100000),
     preview_fingerprint: str | None = Form(default=None, min_length=64, max_length=64),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportResult:
-    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings)
+    analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings, row_corrections)
     preview = analysis.preview
     if preview_fingerprint is None:
         raise HTTPException(422, "Preview this workbook and mapping before importing.")
@@ -258,6 +280,7 @@ async def import_historical_incidents(
                         "branch_id": str(row["branch"].id) if row["branch"] else None,
                         "status_id": str(row["status"].id) if row["status"] else None,
                     },
+                    "row_corrections": row["applied_corrections"],
                     "outcome": row["outcome"],
                 },
             )
@@ -280,6 +303,7 @@ async def import_historical_incidents(
                 "currency_override": preview.currency_override,
                 "date_format": date_format.upper() if date_format else None,
                 "reference_mappings": json.loads(reference_mappings) if reference_mappings else {},
+                "corrected_row_count": sum(1 for row in analysis.importable_rows if row["applied_corrections"]),
             },
         )
         db.commit()

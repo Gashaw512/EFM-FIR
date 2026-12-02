@@ -43,6 +43,7 @@ class ImportRowPreview(BaseModel):
     missing_fields: list[str] = Field(default_factory=list)
     unresolved_references: list[str] = Field(default_factory=list)
     suggested_references: dict[str, dict[str, str]] = Field(default_factory=dict)
+    applied_corrections: dict[str, dict[str, str | None]] = Field(default_factory=dict)
     source_net_loss: str | None = None
     net_loss_difference: str | None = None
     source_values: dict[str, str | None] = Field(default_factory=dict)

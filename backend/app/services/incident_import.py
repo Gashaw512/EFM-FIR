@@ -40,6 +40,12 @@ _SUBMISSION_FIELDS = {
     "date_detected", "category", "fraud_type", "severity", "brief_description", "financial_loss",
     "amount_recovered", "currency", "status", "branch", "control_gap",
 }
+_ROW_CORRECTION_FIELDS = {
+    "incident_ref", "date_detected", "channel", "category", "fraud_type", "severity",
+    "brief_description", "financial_loss", "amount_recovered", "net_loss", "control_gap",
+    "status", "historical_registrar", "currency", "branch", "external_reference",
+}
+_CORRECTABLE_REFERENCE_FIELDS = {"category", "fraud_type", "status", "branch"}
 
 _HEADER_NAMES = {
     "incidentid": "incident_ref",
@@ -387,6 +393,7 @@ def analyze_import(
     column_mapping: dict[int, str | None] | None = None,
     date_format: str | None = None,
     reference_mappings: dict[str, dict[str, str]] | None = None,
+    row_corrections: dict[int, dict[str, str | None]] | None = None,
 ) -> ImportAnalysis:
     if not content:
         raise ImportFileError("The uploaded file is empty.")
@@ -456,6 +463,25 @@ def analyze_import(
     if not source_rows:
         raise ImportFileError("No incident rows were found below the header.")
 
+    row_corrections = row_corrections or {}
+    source_row_numbers = {row_number for row_number, _ in source_rows}
+    normalized_corrections: dict[int, dict[str, str | None]] = {}
+    if len(row_corrections) > MAX_IMPORT_ROWS:
+        raise ImportFileError("Too many row corrections were supplied.")
+    for row_number, corrections in row_corrections.items():
+        if isinstance(row_number, bool) or not isinstance(row_number, int) or row_number not in source_row_numbers:
+            raise ImportFileError("A correction refers to a row that is not in this workbook.")
+        if not isinstance(corrections, dict) or len(corrections) > len(_ROW_CORRECTION_FIELDS):
+            raise ImportFileError("Each row correction must be a bounded object of supported incident fields.")
+        current: dict[str, str | None] = {}
+        for field, value in corrections.items():
+            if field not in _ROW_CORRECTION_FIELDS or (value is not None and not isinstance(value, str)):
+                raise ImportFileError("A row correction contains an unsupported field or value.")
+            if value is not None and len(value) > 1000:
+                raise ImportFileError("A corrected value exceeds the 1,000 character limit.")
+            current[field] = value
+        normalized_corrections[row_number] = current
+
     override = (currency_override or "").strip().upper() or None
     if override and not re.fullmatch(r"[A-Z]{3}", override):
         raise ImportFileError("Currency override must be a three-letter currency code.")
@@ -485,13 +511,21 @@ def analyze_import(
         "branch": {str(row.id): row for row in branch_rows},
         "status": {str(row.id): row for row in status_rows},
     }
+    for corrections in normalized_corrections.values():
+        for field in _CORRECTABLE_REFERENCE_FIELDS:
+            value = corrections.get(field)
+            if value and value not in reference_objects[field]:
+                raise ImportFileError(f"A corrected {field.replace('_', ' ')} must select an active EFM-FIR reference.")
     for field, mappings in reference_mappings.items():
         if not isinstance(mappings, dict) or len(mappings) > 500:
             raise ImportFileError("Reference mappings must be a bounded object of source values and approved reference IDs.")
         for source_value, target_id in mappings.items():
             if not isinstance(source_value, str) or not _text(source_value) or len(source_value) > 200 or not isinstance(target_id, str) or target_id not in reference_objects[field]:
                 raise ImportFileError(f"A {field.replace('_', ' ')} mapping is invalid or points to an inactive reference.")
-    references = [_text(values.get("incident_ref")) for _, values in source_rows]
+    references = [
+        _text({**values, **{field: value or "" for field, value in normalized_corrections.get(row_number, {}).items()}}.get("incident_ref"))
+        for row_number, values in source_rows
+    ]
     references = [reference for reference in references if reference]
     existing = set(db.scalars(select(Incident.incident_ref).where(Incident.incident_ref.in_(references)))) if references else set()
 
@@ -505,7 +539,9 @@ def analyze_import(
     def issue(row_number: int, incident_ref: str, message: str) -> None:
         issues.append(ImportIssue(row=row_number, incident_id=incident_ref or None, message=message))
 
-    for row_number, values in source_rows:
+    for row_number, original_values in source_rows:
+        row_correction = normalized_corrections.get(row_number, {})
+        values = {**original_values, **{field: value or "" for field, value in row_correction.items()}}
         incident_ref = _text(values.get("incident_ref"))
         row_errors: list[str] = []
         warnings: list[str] = []
@@ -533,10 +569,14 @@ def analyze_import(
         category_name = _text(values.get("category"))
         category_mapping = next((target for source, target in reference_mappings.get("category", {}).items()
                                  if _key(source) == _key(category_name)), None)
-        category = reference_objects["category"].get(category_mapping) if category_mapping else None
+        category = (reference_objects["category"].get(row_correction.get("category"))
+                    if "category" in row_correction and row_correction.get("category")
+                    else reference_objects["category"].get(category_mapping) if category_mapping else None)
         category_ambiguous = False
-        if category is None:
+        if category is None and "category" not in row_correction:
             category, category_ambiguous = _resolve_reference(category_name, categories)
+        if category is not None and "category" in row_correction:
+            category_name = category.name
         if category_name and not category:
             pass  # Unresolved legacy wording remains visible and can be completed later.
         normalized["category"] = category
@@ -544,13 +584,17 @@ def analyze_import(
         type_name = _text(values.get("fraud_type"))
         subtype_mapping = next((target for source, target in reference_mappings.get("fraud_type", {}).items()
                                 if _key(source) == _key(type_name)), None)
-        subtype = reference_objects["fraud_type"].get(subtype_mapping) if subtype_mapping else None
+        subtype = (reference_objects["fraud_type"].get(row_correction.get("fraud_type"))
+                   if "fraud_type" in row_correction and row_correction.get("fraud_type")
+                   else reference_objects["fraud_type"].get(subtype_mapping) if subtype_mapping else None)
         subtype_ambiguous = False
-        if subtype is None and category:
+        if subtype is None and category and "fraud_type" not in row_correction:
             subtype, subtype_ambiguous = _resolve_reference(type_name, subtype_indexes.get(category.id, ({}, {})))
         if subtype is not None and (category is None or subtype.fraud_type_id != category.id):
             row_errors.append("Fraud Type mapping does not belong to the selected Fraud Category")
             subtype = None
+        if subtype is not None and "fraud_type" in row_correction:
+            type_name = subtype.name
         normalized["subtype"] = subtype
 
         severity_text = _text(values.get("severity"))
@@ -588,13 +632,25 @@ def analyze_import(
         normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
         normalized.update(source_net_loss=source_net, net_loss_difference=net_difference)
         normalized["source_reference_values"] = {
-            "category": category_name or None, "fraud_type": type_name or None,
-            "branch": _text(values.get("branch")) or None, "status": _text(values.get("status")) or None,
+            "category": _text(original_values.get("category")) or None,
+            "fraud_type": _text(original_values.get("fraud_type")) or None,
+            "branch": _text(original_values.get("branch")) or None,
+            "status": _text(original_values.get("status")) or None,
         }
-        normalized["source_detection_date"] = _text(values.get("date_detected")) or None
-        normalized["source_currency"] = _text(values.get("currency")).upper() or None
+        normalized["source_detection_date"] = _text(original_values.get("date_detected")) or None
+        normalized["source_currency"] = _text(original_values.get("currency")).upper() or None
+        normalized["applied_corrections"] = {
+            field: {"source": _text(original_values.get(field)) or None, "corrected": value or None}
+            for field, value in row_correction.items()
+            if _text(original_values.get(field)) != _text(value)
+        }
 
-        currency = _text(values.get("currency")).upper() or override
+        if "currency" in row_correction:
+            # An explicit row correction takes precedence over the file-wide
+            # default, including when the administrator deliberately clears it.
+            currency = _text(row_correction.get("currency")).upper() or None
+        else:
+            currency = _text(values.get("currency")).upper() or override
         if amounts.currency_code:
             if currency and currency != amounts.currency_code:
                 row_errors.append("Currency code in financial amount cells does not match the Currency column or import override")
@@ -607,14 +663,18 @@ def analyze_import(
         branch_name = _text(values.get("branch"))
         branch_mapping = next((target for source, target in reference_mappings.get("branch", {}).items()
                                if _key(source) == _key(branch_name)), None)
-        branch = reference_objects["branch"].get(branch_mapping) if branch_mapping else None
+        branch = (reference_objects["branch"].get(row_correction.get("branch"))
+                  if "branch" in row_correction and row_correction.get("branch")
+                  else reference_objects["branch"].get(branch_mapping) if branch_mapping else None)
         branch_ambiguous = False
-        if branch is None:
+        if branch is None and "branch" not in row_correction:
             branch, branch_ambiguous = _resolve_reference(branch_name, branches)
-        if branch is None and branch_name:
+        if branch is None and branch_name and "branch" not in row_correction:
             code_match, code_ambiguous = _resolve_reference(branch_name, branch_codes)
             branch = branch_code_by_name.get(_key(code_match.name)) if code_match else None
             branch_ambiguous = branch_ambiguous or code_ambiguous
+        if branch is not None and "branch" in row_correction:
+            branch_name = branch.name
         normalized["branch"] = branch
 
         external_reference = _text(values.get("external_reference")) or None
@@ -625,7 +685,11 @@ def analyze_import(
         status_name = _text(values.get("status"))
         status_mapping = next((target for source, target in reference_mappings.get("status", {}).items()
                                if _key(source) == _key(status_name)), None)
-        status_row = reference_objects["status"].get(status_mapping) if status_mapping else None
+        status_row = (reference_objects["status"].get(row_correction.get("status"))
+                      if "status" in row_correction and row_correction.get("status")
+                      else reference_objects["status"].get(status_mapping) if status_mapping else None)
+        if status_row is not None and "status" in row_correction:
+            status_name = status_row.name
         # Status mapping is always explicit: an imported label must not create
         # a workflow transition or imply a review/approval that never occurred.
         normalized["status"] = status_row
@@ -698,9 +762,10 @@ def analyze_import(
                     ("branch", bool(branch_name), branch), ("status", bool(status_name), status_row),
                 ) if present and resolved is None],
                 suggested_references=suggested_references,
+                applied_corrections=normalized["applied_corrections"],
                 source_net_loss=format(source_net, ".2f") if source_net is not None else None,
                 net_loss_difference=format(net_difference, ".2f") if net_difference is not None else None,
-                source_values={field: _text(values.get(field)) or None for field in indexes},
+                source_values={field: _text(original_values.get(field)) or None for field in indexes},
             )
         row_results.append(result_row)
         if len(sample_rows) < MAX_PREVIEW_ROWS:
@@ -727,6 +792,7 @@ def analyze_import(
         "column_mapping": audit_mapping, "reference_snapshot": reference_snapshot,
         "date_format": date_format.upper() if date_format else None,
         "reference_mappings": reference_mappings,
+        "row_corrections": normalized_corrections,
         "row_results": [row.model_dump(mode="json") for row in row_results],
     }
     preview_fingerprint = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

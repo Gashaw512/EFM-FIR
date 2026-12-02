@@ -58,6 +58,8 @@ def test_excel_serial_and_common_dates_are_supported_without_guessing():
         _date("03/04/2020")
     assert _date("03/04/2020", "DMY") == date(2020, 4, 3)
     assert _date("03/04/2020", "MDY") == date(2020, 3, 4)
+    with pytest.raises(ValueError):
+        _date("09-AUG-26")  # Two-digit years are not assigned a century automatically.
 
 
 def test_unknown_historical_references_currency_and_status_are_retained_as_incomplete():
@@ -160,3 +162,51 @@ def test_currency_override_only_fills_blank_currency_and_missing_recovery_is_not
     assert first["net_loss"] is None
     assert second["currency"] == "USD"
     assert second["financial_loss"] == 100
+
+
+def test_row_corrections_fix_dates_currency_and_clear_duplicate_ids_for_system_assignment():
+    category = FraudType(id=uuid.uuid4(), name="Digital Fraud", code="DIGI", is_active=True)
+    first = _base_row(**{"Incident ID": "DUPLICATE-SYN", "Fraud Category": "Digital Fraud", "Detection Date": "09-AUG-26"})
+    second = _base_row(**{"Incident ID": "DUPLICATE-SYN", "Fraud Category": "Digital Fraud", "Detection Date": "not-a-date"})
+    corrections = {3: {"incident_ref": "", "date_detected": "2026-08-09", "currency": "ETB"}}
+    analysis = analyze_import(_session(category=category), "legacy.csv", _content(first, second),
+                              row_corrections=corrections)
+    assert analysis.preview.rejected_rows == 0
+    assert len(analysis.importable_rows) == 2
+    corrected = analysis.importable_rows[1]
+    assert corrected["incident_ref"] is None
+    assert corrected["date_detected"] == date(2026, 8, 9)
+    assert corrected["currency"] == "ETB"
+    assert analysis.row_results[1].source_values["incident_ref"] == "DUPLICATE-SYN"
+    assert analysis.row_results[1].source_values["date_detected"] == "not-a-date"
+    assert analysis.row_results[1].applied_corrections["incident_ref"]["corrected"] is None
+    assert analysis.row_results[1].applied_corrections["currency"]["corrected"] == "ETB"
+    assert analysis.preview.preview_fingerprint != analyze_import(
+        _session(category=category), "legacy.csv", _content(first, second)
+    ).preview.preview_fingerprint
+
+
+def test_explicitly_cleared_row_currency_stays_unknown_even_with_file_default():
+    source = _base_row(**{"Incident ID": "HIST-SYN-CLEAR-CURRENCY", "Currency": "USD"})
+    analysis = analyze_import(
+        _session(), "legacy.csv", _content(source), currency_override="ETB",
+        row_corrections={2: {"currency": ""}},
+    )
+    assert analysis.importable_rows[0]["currency"] is None
+    assert analysis.row_results[0].applied_corrections["currency"] == {
+        "source": "USD", "corrected": None,
+    }
+
+
+def test_row_correction_references_must_be_active_and_subtype_must_match_category():
+    category = FraudType(id=uuid.uuid4(), name="Digital Fraud", code="DIGI", is_active=True)
+    other = FraudType(id=uuid.uuid4(), name="Card Fraud", code="CARD", is_active=True)
+    subtype = FraudSubtype(id=uuid.uuid4(), fraud_type_id=other.id, name="Card Cloning", is_active=True)
+    source = _base_row(**{"Fraud Category": "Digital Fraud", "Fraud Type": "Internal"})
+    analysis = analyze_import(_session(category=category, subtype=subtype), "legacy.csv", _content(source),
+                              row_corrections={2: {"fraud_type": str(subtype.id)}})
+    assert analysis.preview.rejected_rows == 1
+    assert any("does not belong" in issue.message for issue in analysis.preview.issues)
+    with pytest.raises(ImportFileError, match="active EFM-FIR reference"):
+        analyze_import(_session(category=category), "legacy.csv", _content(source),
+                       row_corrections={2: {"category": str(uuid.uuid4())}})
