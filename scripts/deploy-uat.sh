@@ -1,39 +1,28 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 027
 
-# ============================================================
-# EFM-FIR UAT DEPLOYMENT
-#
-# Architecture:
-#   FastAPI + systemd
-#   React/Vite static frontend + Nginx
-#   Host PostgreSQL
-#   No Docker
-#
-# Run:
-#   bash scripts/deploy-uat.sh
-#
-# Database migrations are disabled by default.
-# To explicitly request approved migrations:
-#   RUN_MIGRATIONS=YES DB_BACKUP_FILE=/path/to/backup.dump \
-#       bash scripts/deploy-uat.sh
-# ============================================================
+# EFM-FIR UAT deployment: FastAPI/systemd, Nginx static frontend, host PostgreSQL.
+# Run as fraud. Database changes require the explicit RUN_MIGRATIONS=YES setting.
 
 APP_DIR="/home/fraud/EFM-FIR"
 RELEASES_DIR="/opt/efm-fir/releases"
 CURRENT="/opt/efm-fir/current"
 FRONTEND="/var/www/efm-fir"
 BACKUP_DIR="/var/backups/efm-fir"
+DB_BACKUP_DIR="/var/backups/efm-fir-postgres"
 MIGRATION_ENV="/etc/efm-fir/migration.env"
 SERVICE="efm-fir"
+SERVICE_USER="efmfir"
+SERVICE_GROUP="efmfir"
+NGINX_USER="www-data"
+NGINX_GROUP="www-data"
+DATABASE_NAME="efm_fir"
 HEALTH_URL="http://127.0.0.1:8000/api/health"
 DB_HEALTH_URL="http://127.0.0.1:8000/api/health/db"
 FRONTEND_URL="http://172.16.23.22:8081"
 
 RUN_MIGRATIONS="${RUN_MIGRATIONS:-NO}"
-DB_BACKUP_FILE="${DB_BACKUP_FILE:-}"
 
 RELEASE=""
 RELEASE_ID=""
@@ -42,123 +31,148 @@ OLD_VENV=""
 BUILD_ROOT=""
 BUILD_DIST=""
 FRONTEND_BACKUP=""
+COMMIT=""
 STAGE="INITIAL VALIDATION"
 
 ACTIVATION_STARTED=0
 FRONTEND_BACKUP_CREATED=0
-FRONTEND_PUBLISHED=0
-BACKEND_SWITCHED=0
-MIGRATIONS_APPLIED=0
+FRONTEND_PUBLISH_ATTEMPTED=0
+BACKEND_SWITCH_ATTEMPTED=0
+MIGRATION_ATTEMPTED=0
+MIGRATION_APPLIED=0
 
-# ------------------------------------------------------------
-# LOGGING AND ERROR HANDLING
-# ------------------------------------------------------------
-
-log() {
-    printf '\n=== %s ===\n' "$1"
-}
-
-fail() {
-    echo "ERROR: $*" >&2
-    exit 1
-}
+log() { printf '\n=== %s ===\n' "$1"; }
 
 cleanup() {
-    if [[ -n "${BUILD_ROOT:-}" && -d "$BUILD_ROOT" ]]; then
+    if [[ -n "$BUILD_ROOT" && -d "$BUILD_ROOT" ]]; then
         rm -rf -- "$BUILD_ROOT"
     fi
 }
 
+verify_frontend_permissions() {
+    local inaccessible
+    sudo -u "$NGINX_USER" test -x /var
+    sudo -u "$NGINX_USER" test -x /var/www
+    sudo -u "$NGINX_USER" test -x "$FRONTEND"
+    sudo -u "$NGINX_USER" test -r "$FRONTEND/index.html"
+    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type d ! -executable -print -quit)"
+    if [[ -n "$inaccessible" ]]; then
+        echo "ERROR: Nginx cannot traverse every frontend directory." >&2
+        return 1
+    fi
+    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type f ! -readable -print -quit)"
+    if [[ -n "$inaccessible" ]]; then
+        echo "ERROR: Nginx cannot read every frontend file." >&2
+        return 1
+    fi
+}
+
+set_frontend_permissions() {
+    sudo chown -R "fraud:$NGINX_GROUP" "$FRONTEND"
+    sudo find "$FRONTEND" -type d -exec chmod 0750 {} +
+    sudo find "$FRONTEND" -type f -exec chmod 0640 {} +
+    verify_frontend_permissions
+}
+
+verify_frontend_http() {
+    local html asset asset_url code js_seen=0 css_seen=0
+    html="$(curl --fail --silent --show-error "$FRONTEND_URL/")" || return 1
+    [[ -n "$html" ]] || { echo "ERROR: Frontend returned an empty index.html." >&2; return 1; }
+
+    while IFS= read -r asset; do
+        [[ -n "$asset" ]] || continue
+        if [[ "$asset" == /* ]]; then
+            asset_url="${FRONTEND_URL%/}$asset"
+        else
+            asset_url="${FRONTEND_URL%/}/$asset"
+        fi
+        code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$asset_url")" || return 1
+        [[ "$code" == "200" ]] || { echo "ERROR: Frontend asset returned HTTP $code: $asset" >&2; return 1; }
+        case "$asset" in
+            *.js|*.js\?*) js_seen=1 ;;
+            *.css|*.css\?*) css_seen=1 ;;
+        esac
+    done < <(printf '%s' "$html" | grep -oE '(src|href)="[^"]+\.(js|css)(\?[^" ]*)?"' | cut -d '"' -f 2)
+
+    [[ "$js_seen" -eq 1 ]] || { echo "ERROR: No generated JavaScript asset was found in frontend index.html." >&2; return 1; }
+    [[ "$css_seen" -eq 1 ]] || { echo "ERROR: No generated CSS asset was found in frontend index.html." >&2; return 1; }
+}
+
 rollback() {
     local original_status="$1"
-
     echo
     echo "============================================================"
     echo "DEPLOYMENT FAILURE: ROLLBACK CHECK"
     echo "============================================================"
-
     set +e
 
-    if [[ "$MIGRATIONS_APPLIED" -eq 1 ]]; then
-        echo "WARNING: Database migrations were applied."
-        echo "Automatic code rollback is disabled because the"
-        echo "previous application version may not support the"
-        echo "updated database schema."
-        echo "Manual recovery is required."
-        return
-    fi
-
-    if [[ "$FRONTEND_PUBLISHED" -eq 1 &&
-          "$FRONTEND_BACKUP_CREATED" -eq 1 ]]; then
-
-        echo "Restoring previous frontend..."
-
-        if sudo rsync -a --delete \
-            "$FRONTEND_BACKUP/" "$FRONTEND/"; then
-            echo "Previous frontend restored."
-        else
-            echo "ERROR: Frontend restoration failed."
-        fi
-    fi
-
-    if [[ "$BACKEND_SWITCHED" -eq 1 && -n "$OLD" ]]; then
-
-        echo "Restoring previous backend release..."
-
-        if sudo ln -sfn "$OLD" "$CURRENT.rollback" &&
-           sudo mv -Tf "$CURRENT.rollback" "$CURRENT"; then
-
-            if sudo systemctl restart "$SERVICE"; then
-                echo "Previous backend release restored."
+    if [[ "$MIGRATION_ATTEMPTED" -eq 1 || "$MIGRATION_APPLIED" -eq 1 ]]; then
+        echo "A database migration was attempted (attempted=$MIGRATION_ATTEMPTED, applied=$MIGRATION_APPLIED)."
+        echo "Automatic application-code rollback is skipped because schema compatibility is not established."
+        echo "Inspect the database revision, active release, and preserved backup before recovery."
+    else
+        if [[ "$FRONTEND_PUBLISH_ATTEMPTED" -eq 1 ]]; then
+            if [[ "$FRONTEND_BACKUP_CREATED" -eq 1 && -d "$FRONTEND_BACKUP" ]]; then
+                echo "Restoring previous frontend..."
+                if sudo rsync -a --delete "$FRONTEND_BACKUP/" "$FRONTEND/"; then
+                    set_frontend_permissions && verify_frontend_http
+                    if [[ $? -eq 0 ]]; then echo "Previous frontend restored and verified."; else echo "ERROR: Restored frontend verification failed."; fi
+                else
+                    echo "ERROR: Frontend restoration failed."
+                fi
             else
-                echo "ERROR: Previous backend restart failed."
+                echo "ERROR: Frontend publication was attempted but no verified backup is available."
             fi
-        else
-            echo "ERROR: Backend release restoration failed."
+        fi
+
+        if [[ "$BACKEND_SWITCH_ATTEMPTED" -eq 1 && -n "$OLD" ]]; then
+            echo "Restoring previous backend release..."
+            if sudo ln -sfn "$OLD" "$CURRENT.rollback" && sudo mv -Tf "$CURRENT.rollback" "$CURRENT"; then
+                if sudo systemctl restart "$SERVICE"; then
+                    if sudo systemctl is-active --quiet "$SERVICE" && curl --fail --silent --show-error "$HEALTH_URL" >/dev/null; then
+                        echo "Previous backend release restored and healthy."
+                    else
+                        echo "ERROR: Previous backend was restored but health verification failed."
+                    fi
+                else
+                    echo "ERROR: Previous backend restart failed."
+                fi
+            else
+                echo "ERROR: Previous backend release restoration failed."
+            fi
         fi
     fi
 
-    echo
-    echo "Rollback attempt completed."
-    echo "Previous release: ${OLD:-UNKNOWN}"
-    echo "Active release:"
-
+    echo "Preserved previous release: ${OLD:-UNKNOWN}"
+    echo "Preserved frontend backup: ${FRONTEND_BACKUP:-NOT CREATED}"
+    echo "Migration attempted: $MIGRATION_ATTEMPTED; migration applied: $MIGRATION_APPLIED"
     sudo readlink -f "$CURRENT" || true
-
-    echo
-    echo "Service status:"
     sudo systemctl status "$SERVICE" --no-pager -l || true
-
     return "$original_status"
 }
 
-on_error() {
-    local status="$1"
-    local line="$2"
-    local command="$3"
-
-    trap - ERR
-
-    echo
-    echo "============================================================"
-    echo "DEPLOYMENT FAILED"
-    echo "============================================================"
-    echo "Stage: $STAGE"
-    echo "Line: $line"
-    echo "Exit code: $status"
-    echo "Command: $command"
-
-    if [[ "$ACTIVATION_STARTED" -eq 1 ]]; then
-        rollback "$status" || true
-    else
-        echo "Activation has not started."
-        echo "The active deployment has not been intentionally changed."
+fail() {
+    local status=1
+    echo "ERROR: $*" >&2
+    echo "Migration attempted: $MIGRATION_ATTEMPTED; migration applied: $MIGRATION_APPLIED" >&2
+    if [[ "$MIGRATION_ATTEMPTED" -eq 1 ]]; then
+        echo "Do not switch application versions automatically; inspect the database revision and preserved backup." >&2
     fi
+    if [[ "$ACTIVATION_STARTED" -eq 1 ]]; then
+        trap - ERR
+        rollback "$status" || true
+    fi
+    exit "$status"
+}
 
-    echo
-    echo "Failed release retained for investigation:"
-    echo "${RELEASE:-NOT CREATED}"
-
+on_error() {
+    local status="$1" line="$2" command="$3"
+    trap - ERR
+    echo >&2
+    echo "DEPLOYMENT FAILED: stage=$STAGE line=$line exit=$status command=$command" >&2
+    echo "Migration attempted: $MIGRATION_ATTEMPTED; migration applied: $MIGRATION_APPLIED" >&2
+    if [[ "$ACTIVATION_STARTED" -eq 1 ]]; then rollback "$status" || true; else echo "Activation has not started." >&2; fi
+    echo "Failed release retained for investigation: ${RELEASE:-NOT CREATED}" >&2
     exit "$status"
 }
 
@@ -166,262 +180,179 @@ trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 trap cleanup EXIT
 
 # ------------------------------------------------------------
-# INITIAL VALIDATION
+# INITIAL VALIDATION AND DEPLOYMENT LOCK
 # ------------------------------------------------------------
-
 STAGE="INITIAL VALIDATION"
-
-if [[ "$EUID" -eq 0 ]]; then
-    fail "Run as fraud, not root."
-fi
-
-[[ "$(id -un)" == "fraud" ]] ||
-    fail "Expected Linux user fraud."
-
-[[ -d "$APP_DIR" ]] ||
-    fail "Project directory not found: $APP_DIR"
-
+[[ "$EUID" -ne 0 ]] || fail "Run as fraud, not root."
+[[ "$(id -un)" == "fraud" ]] || fail "Expected Linux user fraud."
+[[ "$RUN_MIGRATIONS" == "YES" || "$RUN_MIGRATIONS" == "NO" ]] || fail "RUN_MIGRATIONS accepts only YES or NO."
+[[ -d "$APP_DIR" ]] || fail "Project directory not found: $APP_DIR"
 cd "$APP_DIR"
+command -v git >/dev/null || fail "Git is not installed."
+command -v sudo >/dev/null || fail "sudo is not installed."
+command -v flock >/dev/null || fail "flock is required for deployment locking."
 
-command -v git >/dev/null ||
-    fail "Git is not installed."
-
-command -v sudo >/dev/null ||
-    fail "sudo is not installed."
+LOCK_DIR="$HOME/.cache/efm-fir"
+install -d -m 0700 "$LOCK_DIR"
+exec 9>"$LOCK_DIR/deploy-uat.lock"
+flock -n 9 || fail "Another UAT deployment is already running."
 
 sudo -v
-
-log "VERIFY DEPLOYMENT BRANCH"
-
-BRANCH="$(git branch --show-current)"
-
-[[ "$BRANCH" == "master" ]] ||
-    fail "Expected master branch. Found: $BRANCH"
-
-log "CHECK GENERATED BUILD METADATA"
-
-if git ls-files --error-unmatch \
-    frontend/tsconfig.tsbuildinfo >/dev/null 2>&1; then
-
-    git restore -- frontend/tsconfig.tsbuildinfo
-fi
-
-log "VERIFY CLEAN WORKING TREE"
-
-git status --short
-
+[[ "$(git branch --show-current)" == "master" ]] || fail "Expected master branch."
 if [[ -n "$(git status --porcelain)" ]]; then
-    fail "Unexpected local changes. Commit or safely resolve them first."
+    git status --short
+    fail "Working tree is dirty. Resolve or preserve local changes before deployment; nothing was discarded."
 fi
 
 # ------------------------------------------------------------
-# UPDATE SOURCE
+# UPDATE APPROVED SOURCE (fast-forward only)
 # ------------------------------------------------------------
-
 STAGE="SOURCE UPDATE"
-
-log "FETCH APPROVED MASTER"
-
 git fetch origin
 git pull --ff-only origin master
-
-[[ "$(git branch --show-current)" == "master" ]] ||
-    fail "Branch changed unexpectedly."
-
-if [[ -n "$(git status --porcelain)" ]]; then
-    fail "Working tree is not clean after source update."
-fi
-
+[[ "$(git branch --show-current)" == "master" ]] || fail "Branch changed unexpectedly."
+[[ -z "$(git status --porcelain)" ]] || fail "Working tree changed during source update."
 COMMIT="$(git rev-parse HEAD)"
-
 RELEASE_ID="$(date -u +%Y%m%d-%H%M%S)-$$"
 RELEASE="$RELEASES_DIR/$RELEASE_ID"
-
 log "DEPLOYMENT SOURCE"
-
 git log -1 --oneline
-
 echo "Commit: $COMMIT"
 echo "Release: $RELEASE"
 
 # ------------------------------------------------------------
-# VERIFY SERVER CONFIGURATION
+# HOST AND CURRENT RELEASE PRECHECKS
 # ------------------------------------------------------------
-
 STAGE="SERVER CONFIGURATION"
-
-log "VERIFY SERVER DIRECTORIES"
-
-sudo test -d "$RELEASES_DIR"
-sudo test -d "$FRONTEND"
-sudo test -d "$BACKUP_DIR"
-sudo test -f "$MIGRATION_ENV"
-
-log "VERIFY SERVICE"
-
-sudo systemctl is-active --quiet "$SERVICE" ||
-    fail "Existing backend service is not active."
-
+for path in "$RELEASES_DIR" "$FRONTEND" "$BACKUP_DIR"; do sudo test -d "$path" || fail "Required directory is missing: $path"; done
+sudo test -f "$MIGRATION_ENV" || fail "Migration environment file is missing: $MIGRATION_ENV"
+sudo systemctl is-active --quiet "$SERVICE" || fail "Existing backend service is not active."
 sudo systemctl show "$SERVICE" -p User -p Group
-
-log "VERIFY NGINX"
-
 sudo nginx -t
-
-log "VERIFY REQUIRED COMMANDS"
-
-for cmd in npm node rsync curl; do
-    command -v "$cmd" >/dev/null ||
-        fail "Required command not found: $cmd"
-done
-
-# ------------------------------------------------------------
-# IDENTIFY PREVIOUS RELEASE
-# ------------------------------------------------------------
+for cmd in npm node rsync curl awk grep cut find sed pg_dump pg_restore; do command -v "$cmd" >/dev/null || fail "Required command not found: $cmd"; done
 
 STAGE="PREVIOUS RELEASE VALIDATION"
-
-log "IDENTIFY ACTIVE RELEASE"
-
 OLD="$(sudo readlink -f "$CURRENT")"
-
-[[ -n "$OLD" ]] ||
-    fail "Could not resolve current release."
-
-sudo test -f "$OLD/backend/app/main.py" ||
-    fail "Previous backend source cannot be verified."
-
-sudo test -f "$OLD/backend/requirements.txt" ||
-    fail "Previous requirements file is missing."
-
-echo "Previous release: $OLD"
+[[ -n "$OLD" ]] || fail "Could not resolve current release."
+sudo test -f "$OLD/backend/app/main.py" || fail "Previous backend source cannot be verified."
+sudo test -f "$OLD/backend/requirements.txt" || fail "Previous requirements file is missing."
+OLD_VENV="$(sudo readlink -f "$OLD/backend/.venv")"
+[[ -n "$OLD_VENV" ]] || fail "Could not resolve previous virtual environment."
+sudo test -x "$OLD_VENV/bin/uvicorn" || fail "Uvicorn executable is missing."
+sudo test -x "$OLD_VENV/bin/alembic" || fail "Alembic executable is missing."
+sudo -u "$SERVICE_USER" test -x "$OLD_VENV/bin/uvicorn" || fail "Backend service account cannot execute the shared virtual environment."
 
 # ------------------------------------------------------------
-# CREATE RELEASE
+# CREATE RELEASE FROM THE APPROVED COMMIT
 # ------------------------------------------------------------
-
 STAGE="RELEASE CREATION"
+sudo test ! -e "$RELEASE" || fail "Release directory already exists: $RELEASE"
+sudo install -d -o fraud -g "$SERVICE_GROUP" -m 0750 "$RELEASE"
+git archive "$COMMIT" | sudo tar -xf - -C "$RELEASE"
+printf '%s\n' "$COMMIT" | sudo tee "$RELEASE/DEPLOYED_COMMIT" >/dev/null
+sudo chown -R fraud:"$SERVICE_GROUP" "$RELEASE"
+sudo find "$RELEASE" -type d -exec chmod 0750 {} +
+sudo find "$RELEASE" -type f -perm /111 -exec chmod 0750 {} +
+sudo find "$RELEASE" -type f ! -perm /111 -exec chmod 0640 {} +
 
-log "CREATE RELEASE DIRECTORY"
-
-if sudo test -e "$RELEASE"; then
-    fail "Release directory already exists: $RELEASE"
-fi
-
-sudo install -d -o fraud -g fraud -m 0755 "$RELEASE"
-
-log "EXTRACT APPROVED SOURCE"
-
-git archive "$COMMIT" |
-    sudo tar -xf - -C "$RELEASE"
-
-printf '%s\n' "$COMMIT" |
-    sudo tee "$RELEASE/DEPLOYED_COMMIT" >/dev/null
-
-sudo chown -R fraud:fraud "$RELEASE"
-
-# The service account efmfir must be able to traverse and
-# read the release. fraud does not need direct access through
-# the root-owned /opt/efm-fir parent directory.
-
-sudo chmod -R a+rX "$RELEASE"
-
-log "VERIFY EXTRACTED SOURCE"
-
-for file in \
-    backend/app/main.py \
-    backend/requirements.txt \
-    frontend/package.json \
-    frontend/package-lock.json
-do
-    if ! sudo test -f "$RELEASE/$file"; then
-        fail "Required release file is missing: $file"
-    fi
-
-    echo "OK: $file"
+for file in backend/app/main.py backend/requirements.txt frontend/package.json frontend/package-lock.json; do
+    sudo test -f "$RELEASE/$file" || fail "Required release file is missing: $file"
 done
+[[ "$(sudo cat "$RELEASE/DEPLOYED_COMMIT")" == "$COMMIT" ]] || fail "Release commit verification failed."
 
-DEPLOYED_COMMIT="$(sudo cat "$RELEASE/DEPLOYED_COMMIT")"
-
-[[ "$DEPLOYED_COMMIT" == "$COMMIT" ]] ||
-    fail "Release commit verification failed."
-
-# ------------------------------------------------------------
-# BACKEND ENVIRONMENT
-# ------------------------------------------------------------
-
+# Keep the existing shared virtual environment unchanged.
 STAGE="BACKEND ENVIRONMENT"
-
-log "COMPARE PYTHON REQUIREMENTS"
-
-if ! sudo diff -u \
-    "$OLD/backend/requirements.txt" \
-    "$RELEASE/backend/requirements.txt"; then
-
+if ! sudo diff -u "$OLD/backend/requirements.txt" "$RELEASE/backend/requirements.txt"; then
     fail "Python requirements changed. Prepare and test a separate virtual environment before deployment."
 fi
-
-log "RESOLVE EXISTING VIRTUAL ENVIRONMENT"
-
-OLD_VENV="$(sudo readlink -f "$OLD/backend/.venv")"
-
-[[ -n "$OLD_VENV" ]] ||
-    fail "Could not resolve previous virtual environment."
-
-sudo test -x "$OLD_VENV/bin/uvicorn" ||
-    fail "Uvicorn executable is missing."
-
-sudo test -x "$OLD_VENV/bin/alembic" ||
-    fail "Alembic executable is missing."
-
-log "ATTACH EXISTING VIRTUAL ENVIRONMENT"
-
 sudo ln -s "$OLD_VENV" "$RELEASE/backend/.venv"
-
-sudo test -x "$RELEASE/backend/.venv/bin/uvicorn"
-sudo test -x "$RELEASE/backend/.venv/bin/alembic"
-
-log "VERIFY SERVICE ACCOUNT ACCESS"
-
-sudo -u efmfir test -x /opt/efm-fir
-sudo -u efmfir test -x "$RELEASE"
-sudo -u efmfir test -r "$RELEASE/backend/app/main.py"
-sudo -u efmfir test -r "$RELEASE/backend/.venv/bin/uvicorn"
+sudo chown -h fraud:"$SERVICE_GROUP" "$RELEASE/backend/.venv"
+sudo -u "$SERVICE_USER" test -x "$RELEASE"
+sudo -u "$SERVICE_USER" test -x "$RELEASE/backend"
+sudo -u "$SERVICE_USER" test -r "$RELEASE/backend/app/main.py"
+sudo -u "$SERVICE_USER" test -x "$RELEASE/backend/.venv/bin/uvicorn"
+sudo -u "$SERVICE_USER" test -x "$RELEASE/backend/.venv/bin/alembic"
 
 # ------------------------------------------------------------
-# DATABASE MIGRATION CHECK
+# FRONTEND BUILD, ISOLATED FROM ACTIVE DOCUMENT ROOT
 # ------------------------------------------------------------
+STAGE="FRONTEND BUILD"
+BUILD_ROOT="$(mktemp -d "$HOME/efm-fir-build.XXXXXX")"
+BUILD_DIST="$BUILD_ROOT/frontend/dist"
+mkdir -p "$BUILD_ROOT"
+git archive "$COMMIT" frontend | tar -xf - -C "$BUILD_ROOT"
+[[ -s "$BUILD_ROOT/frontend/package.json" && -s "$BUILD_ROOT/frontend/package-lock.json" ]] || fail "Frontend package files are missing from the approved commit."
+cd "$BUILD_ROOT/frontend"
+npm ci --no-audit --no-fund
+npm run build
+[[ -s "$BUILD_DIST/index.html" ]] || fail "Frontend build did not generate dist/index.html."
+mapfile -t GENERATED_ASSETS < <(find "$BUILD_DIST/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -print 2>/dev/null)
+[[ "${#GENERATED_ASSETS[@]}" -ge 2 ]] || fail "Frontend build did not generate JavaScript and CSS assets."
+grep -qE '(src|href)="[^"]+\.js"' "$BUILD_DIST/index.html" || fail "Built index.html does not reference JavaScript."
+grep -qE '(src|href)="[^"]+\.css"' "$BUILD_DIST/index.html" || fail "Built index.html does not reference CSS."
 
-STAGE="DATABASE MIGRATION VALIDATION"
+# ------------------------------------------------------------
+# PRE-ACTIVATION VALIDATION AND DATABASE REVISION CHECK
+# ------------------------------------------------------------
+STAGE="PRE-ACTIVATION VALIDATION"
+cd "$APP_DIR"
+[[ "$(sudo readlink -f "$CURRENT")" == "$OLD" ]] || fail "Active release changed during deployment."
+sudo systemctl is-active --quiet "$SERVICE" || fail "Backend service became inactive before activation."
+curl --fail --silent --show-error "$HEALTH_URL" >/dev/null || fail "Backend health check failed before activation."
+sudo nginx -t
+sudo test -d "$FRONTEND" && sudo test -w "$FRONTEND" || fail "Frontend directory is not writable by deployment."
 
-log "CHECK ALEMBIC HEADS AND CURRENT REVISION"
-
-sudo bash -c '
+STAGE="DATABASE REVISION CHECK"
+log "CHECK ALEMBIC HEADS AND DATABASE REVISION"
+REVISION_OUTPUT="$(sudo bash -c '
     set -Eeuo pipefail
     cd "$1"
     set -a
     source "$2"
     set +a
+    printf '%s\n' '__HEADS__'
     "$3" heads
+    printf '%s\n' '__CURRENT__'
     "$3" current
-' _ "$RELEASE/backend" "$MIGRATION_ENV" \
-    "$OLD_VENV/bin/alembic"
+' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic")"
+printf '%s\n' "$REVISION_OUTPUT" | sed -E 's/^__HEADS__$|^__CURRENT__$//' | sed '/^[[:space:]]*$/d'
+HEADS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__HEADS__$/ { section="heads"; next } /^__CURRENT__$/ { section="current"; next } section=="heads" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
+CURRENT_REVISIONS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__CURRENT__$/ { section="current"; next } section=="current" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
+[[ -n "$HEADS" ]] || fail "Alembic did not report a migration head."
+[[ "$(printf '%s\n' "$HEADS" | wc -l)" -eq 1 ]] || fail "Expected exactly one Alembic head; resolve multiple heads before deployment."
+DATABASE_BEHIND=0
+if [[ "$CURRENT_REVISIONS" != "$HEADS" ]]; then DATABASE_BEHIND=1; fi
+if [[ "$RUN_MIGRATIONS" == "NO" && "$DATABASE_BEHIND" -eq 1 ]]; then
+    fail "Database revision is behind the approved application's Alembic head. No activation occurred. Obtain migration approval and rerun with RUN_MIGRATIONS=YES."
+fi
 
-if [[ "$RUN_MIGRATIONS" == "YES" ]]; then
+# Create and validate a fresh protected PostgreSQL backup before any migration.
+if [[ "$RUN_MIGRATIONS" == "YES" && "$DATABASE_BEHIND" -eq 1 ]]; then
+    STAGE="DATABASE BACKUP"
+    BACKUP_NAME="efm_fir_uat_$(date -u +%Y%m%d-%H%M%S)_$$.dump"
+    DB_BACKUP_FILE="$DB_BACKUP_DIR/$BACKUP_NAME"
+    sudo install -d -o postgres -g postgres -m 0700 "$DB_BACKUP_DIR"
+    log "CREATE FRESH POSTGRESQL BACKUP"
+    sudo -u postgres pg_dump --format=custom --dbname="$DATABASE_NAME" --file="$DB_BACKUP_FILE"
+    sudo chown postgres:postgres "$DB_BACKUP_FILE"
+    sudo chmod 0600 "$DB_BACKUP_FILE"
+    sudo -u postgres pg_restore --list "$DB_BACKUP_FILE" >/dev/null || fail "Fresh PostgreSQL backup validation failed."
+    echo "Validated database backup: $DB_BACKUP_FILE"
+fi
 
-    log "VALIDATE APPROVED DATABASE BACKUP"
+# Preserve a verified copy of the current frontend before any database change.
+STAGE="FRONTEND BACKUP"
+FRONTEND_BACKUP="$BACKUP_DIR/frontend_before_$RELEASE_ID"
+sudo install -d -m 0750 -o root -g "$SERVICE_GROUP" "$BACKUP_DIR"
+sudo cp -a "$FRONTEND" "$FRONTEND_BACKUP"
+sudo test -s "$FRONTEND_BACKUP/index.html" || fail "Previous frontend backup is incomplete."
+FRONTEND_BACKUP_CREATED=1
 
-    [[ -n "$DB_BACKUP_FILE" ]] ||
-        fail "DB_BACKUP_FILE is required when migrations are enabled."
-
-    sudo test -s "$DB_BACKUP_FILE" ||
-        fail "Database backup file is missing or empty."
-
-    sudo pg_restore --list "$DB_BACKUP_FILE" >/dev/null ||
-        fail "Database backup validation failed."
-
+# Migrations run only after build and non-database pre-activation checks.
+if [[ "$RUN_MIGRATIONS" == "YES" && "$DATABASE_BEHIND" -eq 1 ]]; then
+    STAGE="DATABASE MIGRATION"
     log "APPLY APPROVED DATABASE MIGRATIONS"
-
+    MIGRATION_ATTEMPTED=1
     sudo bash -c '
         set -Eeuo pipefail
         cd "$1"
@@ -429,276 +360,81 @@ if [[ "$RUN_MIGRATIONS" == "YES" ]]; then
         source "$2"
         set +a
         "$3" upgrade head
+    ' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic"
+    MIGRATION_APPLIED=1
+    FINAL_REVISION="$(sudo bash -c '
+        set -Eeuo pipefail
+        cd "$1"
+        set -a
+        source "$2"
+        set +a
         "$3" current
-    ' _ "$RELEASE/backend" "$MIGRATION_ENV" \
-        "$OLD_VENV/bin/alembic"
-
-    MIGRATIONS_APPLIED=1
-
-else
-    log "DATABASE MIGRATIONS DISABLED"
-    echo "RUN_MIGRATIONS=$RUN_MIGRATIONS"
-    echo "No database schema changes will be applied."
+    ' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic")"
+    FINAL_REVISIONS="$(printf '%s\n' "$FINAL_REVISION" | awk '$1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
+    [[ "$FINAL_REVISIONS" == "$HEADS" ]] || fail "Database revision after migration does not match the application head."
+elif [[ "$RUN_MIGRATIONS" == "YES" ]]; then
+    echo "Database is already at the application head; no migration was needed."
 fi
-
-# ------------------------------------------------------------
-# FRONTEND BUILD
-# ------------------------------------------------------------
-
-STAGE="FRONTEND BUILD"
-
-log "CREATE TEMPORARY BUILD DIRECTORY"
-
-BUILD_ROOT="$(mktemp -d "$HOME/efm-fir-build.XXXXXX")"
-BUILD_DIST="$BUILD_ROOT/frontend/dist"
-
-log "EXTRACT FRONTEND SOURCE FROM APPROVED COMMIT"
-
-mkdir -p "$BUILD_ROOT"
-
-git archive "$COMMIT" frontend |
-    tar -xf - -C "$BUILD_ROOT"
-
-[[ -f "$BUILD_ROOT/frontend/package.json" ]] ||
-    fail "Temporary frontend package.json is missing."
-
-[[ -f "$BUILD_ROOT/frontend/package-lock.json" ]] ||
-    fail "Temporary frontend package-lock.json is missing."
-
-cd "$BUILD_ROOT/frontend"
-
-log "INSTALL FRONTEND DEPENDENCIES"
-
-npm ci --no-audit --no-fund
-
-log "BUILD FRONTEND"
-
-npm run build
-
-[[ -s "$BUILD_DIST/index.html" ]] ||
-    fail "Frontend build did not generate dist/index.html."
-
-log "VERIFY FRONTEND BUILD"
-
-ls -lah "$BUILD_DIST"
-
-# ------------------------------------------------------------
-# FINAL PRE-ACTIVATION VALIDATION
-# ------------------------------------------------------------
-
-STAGE="PRE-ACTIVATION VALIDATION"
-
-cd "$APP_DIR"
-
-log "VERIFY RELEASE SOURCE"
-
-sudo test -f "$RELEASE/backend/app/main.py"
-sudo test -f "$RELEASE/frontend/package.json"
-sudo test -x "$RELEASE/backend/.venv/bin/uvicorn"
-
-log "VERIFY SERVICE ACCOUNT CAN READ RELEASE"
-
-sudo -u efmfir test -r "$RELEASE/backend/app/main.py"
-sudo -u efmfir test -r "$RELEASE/backend/.venv/bin/uvicorn"
-
-log "VERIFY FRONTEND DESTINATION"
-
-sudo test -d "$FRONTEND"
-sudo test -w "$FRONTEND"
-
-log "VERIFY NGINX CONFIGURATION"
-
-sudo nginx -t
-
-log "VERIFY ACTIVE RELEASE HAS NOT CHANGED"
-
-ACTIVE_NOW="$(sudo readlink -f "$CURRENT")"
-
-[[ "$ACTIVE_NOW" == "$OLD" ]] ||
-    fail "Active release changed during deployment. Expected $OLD, found $ACTIVE_NOW."
-
-log "VERIFY BACKEND IS STILL HEALTHY"
-
-sudo systemctl is-active --quiet "$SERVICE"
-
-curl --fail --silent --show-error "$HEALTH_URL"
-
-echo
-
-# ------------------------------------------------------------
-# FRONTEND BACKUP
-# ------------------------------------------------------------
-
-STAGE="FRONTEND BACKUP"
-
-FRONTEND_BACKUP="$BACKUP_DIR/frontend_before_$RELEASE_ID"
-
-log "BACK UP CURRENT FRONTEND"
-
-sudo install -d -m 0750 -o root -g efmfir "$BACKUP_DIR"
-
-sudo cp -a "$FRONTEND" "$FRONTEND_BACKUP"
-
-sudo test -s "$FRONTEND_BACKUP/index.html"
-
-FRONTEND_BACKUP_CREATED=1
-
-echo "Frontend backup: $FRONTEND_BACKUP"
 
 # ------------------------------------------------------------
 # ACTIVATION
 # ------------------------------------------------------------
-
 STAGE="DEPLOYMENT ACTIVATION"
 ACTIVATION_STARTED=1
 
-log "PUBLISH NEW FRONTEND"
-
-sudo rsync -a --delete \
-    "$BUILD_DIST/" "$FRONTEND/"
-
+log "PUBLISH FRONTEND"
+FRONTEND_PUBLISH_ATTEMPTED=1
+sudo rsync -a --delete "$BUILD_DIST/" "$FRONTEND/"
+set_frontend_permissions
 sudo test -s "$FRONTEND/index.html"
 
-FRONTEND_PUBLISHED=1
-
-log "VERIFY NEW FRONTEND FILES"
-
-sudo find "$FRONTEND" -maxdepth 1 -type f -printf '%f\n'
-
-# ------------------------------------------------------------
-# BACKEND RELEASE SWITCH
-# ------------------------------------------------------------
-
 log "SWITCH BACKEND RELEASE"
-
+BACKEND_SWITCH_ATTEMPTED=1
 sudo ln -sfn "$RELEASE" "$CURRENT.next"
-
 sudo mv -Tf "$CURRENT.next" "$CURRENT"
+[[ "$(sudo readlink -f "$CURRENT")" == "$RELEASE" ]] || fail "Backend release switch verification failed."
 
-BACKEND_SWITCHED=1
-
-[[ "$(sudo readlink -f "$CURRENT")" == "$RELEASE" ]] ||
-    fail "Backend release switch verification failed."
-
-# ------------------------------------------------------------
-# RESTART SERVICE
-# ------------------------------------------------------------
-
-log "RESTART EFM-FIR BACKEND"
-
+log "RESTART BACKEND SERVICE"
 sudo systemctl restart "$SERVICE"
-
-log "WAIT FOR BACKEND SERVICE"
-
 SERVICE_OK=0
-
 for attempt in {1..15}; do
-
-    if sudo systemctl is-active --quiet "$SERVICE"; then
-        SERVICE_OK=1
-        break
-    fi
-
+    if sudo systemctl is-active --quiet "$SERVICE"; then SERVICE_OK=1; break; fi
     sleep 2
 done
-
-[[ "$SERVICE_OK" -eq 1 ]] ||
-    fail "Backend systemd service did not become active."
+[[ "$SERVICE_OK" -eq 1 ]] || fail "Backend service did not become active."
 
 # ------------------------------------------------------------
-# HEALTH CHECKS
+# POST-ACTIVATION VALIDATION
 # ------------------------------------------------------------
-
 STAGE="POST-DEPLOYMENT HEALTH CHECKS"
-
-log "VERIFY BACKEND HEALTH"
-
-HEALTH_OK=0
-
-for attempt in {1..15}; do
-
-    if curl --fail --silent "$HEALTH_URL"; then
-        HEALTH_OK=1
-        break
-    fi
-
-    sleep 3
-done
-
-[[ "$HEALTH_OK" -eq 1 ]] ||
-    fail "Backend health endpoint failed."
-
-echo
-
-log "VERIFY DATABASE HEALTH"
-
-curl --fail --silent --show-error "$DB_HEALTH_URL"
-
-echo
-
-log "VERIFY FRONTEND HTTP RESPONSE"
-
-FRONTEND_OK=0
-
-for attempt in {1..10}; do
-
-    if curl --fail --silent --show-error \
-        --output /dev/null "$FRONTEND_URL"; then
-        FRONTEND_OK=1
-        break
-    fi
-
-    sleep 2
-done
-
-[[ "$FRONTEND_OK" -eq 1 ]] ||
-    fail "Frontend HTTP health check failed."
-
-log "VERIFY NGINX"
-
+log "VERIFY NGINX AND BACKEND"
 sudo nginx -t
+sudo systemctl is-active --quiet nginx || fail "Nginx is not active."
+sudo systemctl is-active --quiet "$SERVICE" || fail "Backend service is not active."
+curl --fail --silent --show-error "$HEALTH_URL" || fail "Backend health endpoint failed."
+echo
+curl --fail --silent --show-error "$DB_HEALTH_URL" || fail "Database health endpoint failed."
+echo
 
-log "VERIFY BACKEND SERVICE"
-
-sudo systemctl is-active "$SERVICE"
+log "VERIFY FRONTEND PERMISSIONS AND PAGE ASSETS"
+verify_frontend_permissions || fail "Nginx cannot read the deployed frontend."
+verify_frontend_http || fail "Frontend page or generated assets did not return HTTP 200 at $FRONTEND_URL."
 
 log "VERIFY ACTIVE RELEASE"
-
-ACTIVE_FINAL="$(sudo readlink -f "$CURRENT")"
-
-[[ "$ACTIVE_FINAL" == "$RELEASE" ]] ||
-    fail "Active release does not match the deployed release."
-
-sudo cat "$CURRENT/DEPLOYED_COMMIT"
-
-# ------------------------------------------------------------
-# DEPLOYMENT SUCCESS
-# ------------------------------------------------------------
+[[ "$(sudo readlink -f "$CURRENT")" == "$RELEASE" ]] || fail "Active release does not match the deployed release."
+[[ "$(sudo cat "$CURRENT/DEPLOYED_COMMIT")" == "$COMMIT" ]] || fail "Active release commit does not match the approved commit."
 
 STAGE="DEPLOYMENT COMPLETE"
-
 log "DEPLOYMENT SUCCESSFUL"
-
 echo "Application: EFM-FIR UAT"
 echo "Branch: master"
 echo "Commit: $COMMIT"
 echo "Release: $RELEASE"
-echo "Previous release: $OLD"
-echo "Frontend backup: $FRONTEND_BACKUP"
-echo "Database migrations applied: $MIGRATIONS_APPLIED"
-echo "Backend service: ACTIVE"
-echo "Backend health: OK"
-echo "Database health: OK"
-echo "Frontend health: OK"
-echo "Nginx configuration: OK"
+echo "Previous release retained: $OLD"
+echo "Frontend backup retained: $FRONTEND_BACKUP"
+echo "Migration attempted: $MIGRATION_ATTEMPTED"
+echo "Migration applied: $MIGRATION_APPLIED"
+echo "Backend, database, Nginx, frontend HTML and generated assets: verified"
 
-echo
-echo "The previous release has been retained:"
-echo "$OLD"
-
-echo
-echo "Deployment completed successfully."
-
-# Disable rollback after all health checks pass.
 ACTIVATION_STARTED=0
 trap - ERR
