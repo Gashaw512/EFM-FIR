@@ -20,9 +20,9 @@ DATABASE_NAME="efm_fir"
 HEALTH_URL="http://127.0.0.1:8000/api/health"
 DB_HEALTH_URL="http://127.0.0.1:8000/api/health/db"
 FRONTEND_URL="http://172.16.23.22:8081"
-BACKEND_READY_ATTEMPTS=30
+BACKEND_READY_ATTEMPTS=20
 BACKEND_READY_INTERVAL=2
-HEALTH_REQUEST_TIMEOUT=4
+HEALTH_REQUEST_TIMEOUT=3
 DATABASE_READY_ATTEMPTS=5
 
 RUN_MIGRATIONS="${RUN_MIGRATIONS:-NO}"
@@ -55,17 +55,17 @@ cleanup() {
 
 verify_frontend_permissions() {
     local inaccessible
-    sudo -u "$NGINX_USER" test -x /var
-    sudo -u "$NGINX_USER" test -x /var/www
-    sudo -u "$NGINX_USER" test -x "$FRONTEND"
-    sudo -u "$NGINX_USER" test -x "$FRONTEND/assets"
-    sudo -u "$NGINX_USER" test -r "$FRONTEND/index.html"
-    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type d ! -executable -print -quit)"
+    sudo -u "$NGINX_USER" test -x /var || { echo "ERROR: Nginx cannot traverse /var." >&2; return 1; }
+    sudo -u "$NGINX_USER" test -x /var/www || { echo "ERROR: Nginx cannot traverse /var/www." >&2; return 1; }
+    sudo -u "$NGINX_USER" test -x "$FRONTEND" || { echo "ERROR: Nginx cannot traverse the frontend directory." >&2; return 1; }
+    sudo -u "$NGINX_USER" test -x "$FRONTEND/assets" || { echo "ERROR: Nginx cannot traverse the frontend assets directory." >&2; return 1; }
+    sudo -u "$NGINX_USER" test -r "$FRONTEND/index.html" || { echo "ERROR: Nginx cannot read frontend index.html." >&2; return 1; }
+    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type d ! -executable -print -quit)" || return 1
     if [[ -n "$inaccessible" ]]; then
         echo "ERROR: Nginx cannot traverse every frontend directory." >&2
         return 1
     fi
-    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type f ! -readable -print -quit)"
+    inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type f ! -readable -print -quit)" || return 1
     if [[ -n "$inaccessible" ]]; then
         echo "ERROR: Nginx cannot read every frontend file." >&2
         return 1
@@ -73,10 +73,10 @@ verify_frontend_permissions() {
 }
 
 set_frontend_permissions() {
-    sudo chgrp -R www-data "$FRONTEND"
-    sudo find "$FRONTEND" -type d -exec chmod 0750 {} +
-    sudo find "$FRONTEND" -type f -exec chmod 0640 {} +
-    verify_frontend_permissions
+    sudo chgrp -R www-data "$FRONTEND" || return 1
+    sudo find "$FRONTEND" -type d -exec chmod 0750 {} + || return 1
+    sudo find "$FRONTEND" -type f -exec chmod 0640 {} + || return 1
+    verify_frontend_permissions || return 1
 }
 
 # Validate the built/preserved frontend without depending on Nginx. This is used
@@ -338,7 +338,7 @@ sudo test -f "$MIGRATION_ENV" || fail "Migration environment file is missing: $M
 sudo systemctl is-active --quiet "$SERVICE" || fail "Existing backend service is not active."
 sudo systemctl show "$SERVICE" -p User -p Group
 sudo nginx -t
-for cmd in npm node rsync curl awk grep cut find sed pg_dump pg_restore; do command -v "$cmd" >/dev/null || fail "Required command not found: $cmd"; done
+for cmd in npm node rsync curl awk grep cut find sed sort xargs sha256sum pg_dump pg_restore; do command -v "$cmd" >/dev/null || fail "Required command not found: $cmd"; done
 
 STAGE="PREVIOUS RELEASE VALIDATION"
 OLD="$(sudo readlink -f "$CURRENT")"
