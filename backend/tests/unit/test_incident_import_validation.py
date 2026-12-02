@@ -2,22 +2,23 @@ import csv
 import io
 import uuid
 from datetime import date
+from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
 
 from app.models import Branch, FraudSubtype, FraudType, Incident, IncidentStatus
-from app.services.incident_import import ImportFileError, _date, _suggest_reference, analyze_import
+from app.services.incident_import import ImportFileError, _date, _decimal_and_currency, _suggest_reference, analyze_import
 
 
-def _session(*, category=None, subtype=None, status=None, branch=None):
+def _session(*, category=None, subtype=None, status=None, branch=None, existing_refs=()):
     db = Mock()
     values = {
         FraudType: [category] if category else [],
         FraudSubtype: [subtype] if subtype else [],
         IncidentStatus: [status] if status else [],
         Branch: [branch] if branch else [],
-        Incident: [],
+        Incident: list(existing_refs),
     }
     db.scalars.side_effect = lambda statement: values.get(statement.column_descriptions[0].get("entity"), [])
     db.scalar.return_value = None
@@ -141,6 +142,41 @@ def test_recovery_above_loss_and_malformed_amount_remain_blocking():
     analysis = analyze_import(_session(), "legacy.csv", _content(malformed), "ETB")
     assert analysis.preview.rejected_rows == 1
     assert any("valid number" in error.message for error in analysis.preview.issues)
+
+
+def test_excel_float_rounding_noise_is_normalized_but_extra_precision_is_rejected():
+    amount, currency = _decimal_and_currency(12464.569999999998, "Financial Loss")
+    assert amount == Decimal("12464.57")
+    assert currency is None
+    with pytest.raises(ValueError, match="2 decimal places"):
+        _decimal_and_currency(12464.575, "Financial Loss")
+
+
+def test_duplicate_source_ids_warn_and_receive_system_ids_without_losing_source_reference():
+    category = FraudType(id=uuid.uuid4(), name="Digital Fraud", code="DIGI", is_active=True)
+    first = _base_row(**{"Incident ID": "DUPLICATE-SYN", "Fraud Category": "Digital Fraud"})
+    second = _base_row(**{"Incident ID": "DUPLICATE-SYN", "Fraud Category": "Digital Fraud"})
+    analysis = analyze_import(_session(category=category), "legacy.csv", _content(first, second), "ETB")
+
+    assert analysis.preview.valid_rows == 2
+    assert analysis.preview.rejected_rows == 0
+    duplicate = analysis.importable_rows[1]
+    assert duplicate["incident_ref"] is None
+    assert duplicate["source_incident_ref"] == "DUPLICATE-SYN"
+    assert analysis.row_results[1].incident_id is None
+    assert analysis.row_results[1].classification == "needs_review"
+    assert any("will assign a new ID" in warning for warning in analysis.row_results[1].warnings)
+    assert analysis.row_results[1].source_values["incident_ref"] == "DUPLICATE-SYN"
+    assert duplicate["source_reference_values"]["incident_id"] == "DUPLICATE-SYN"
+
+    already_registered = _base_row(**{"Incident ID": "ALREADY-REGISTERED", "Fraud Category": "Digital Fraud"})
+    existing_analysis = analyze_import(
+        _session(category=category, existing_refs=("ALREADY-REGISTERED",)),
+        "legacy.csv", _content(already_registered), "ETB",
+    )
+    assert existing_analysis.preview.rejected_rows == 0
+    assert existing_analysis.importable_rows[0]["incident_ref"] is None
+    assert existing_analysis.importable_rows[0]["source_incident_ref"] == "ALREADY-REGISTERED"
 
 
 def test_invalid_date_is_incomplete_with_original_cell_preserved():

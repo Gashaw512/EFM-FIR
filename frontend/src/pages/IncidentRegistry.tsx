@@ -192,14 +192,14 @@ export default function IncidentRegistry() {
   };
   const loadError = incidents.error ?? categories.error ?? statuses.error ?? channels.error ?? branches.error ?? (can("incident.create") ? importSubtypes.error : null);
 
-  const importForm = () => {
+  const importForm = (corrections = rowCorrections) => {
     const data = new FormData();
     if (importFile) data.append("file", importFile);
     if (currencyOverride.trim()) data.append("currency_override", currencyOverride.trim());
     if (Object.keys(columnMapping).length) data.append("column_mapping", JSON.stringify(columnMapping));
     if (dateFormat) data.append("date_format", dateFormat);
     if (Object.keys(referenceMappings).length) data.append("reference_mappings", JSON.stringify(referenceMappings));
-    if (Object.keys(rowCorrections).length) data.append("row_corrections", JSON.stringify(rowCorrections));
+    if (Object.keys(corrections).length) data.append("row_corrections", JSON.stringify(corrections));
     return data;
   };
   const updateReferenceMapping = (field: ImportReferenceField, sourceValue: string, targetId: string) => {
@@ -217,18 +217,18 @@ export default function IncidentRegistry() {
     setRowCorrections((current) => ({ ...current, [row]: { ...(current[row] ?? {}), [field]: value } }));
     setConfirmImport(false);
   };
-  const importSettingsFingerprint = () => JSON.stringify([currencyOverride.trim().toUpperCase(), dateFormat, referenceMappings, rowCorrections]);
-  const previewImport = async () => {
+  const importSettingsFingerprint = (corrections = rowCorrections) => JSON.stringify([currencyOverride.trim().toUpperCase(), dateFormat, referenceMappings, corrections]);
+  const previewImport = async (corrections = rowCorrections) => {
     if (!importFile) return;
     setImportBusy(true); setImportError(""); setImportResult(null); setValidatedMapping(""); setConfirmImport(false);
     try {
-      const response = await api.post<ImportPreview>("/incidents/import/preview", importForm());
+      const response = await api.post<ImportPreview>("/incidents/import/preview", importForm(corrections));
       setImportPreview(response.data);
       const selected = Object.fromEntries(response.data.columns.map((column) => [column.source_index, column.mapped_field ?? ""]));
       setColumnMapping(selected);
       setValidatedMapping(mappingFingerprint(selected));
       setValidatedReferences(JSON.stringify(referenceMappings));
-      setValidatedImportSettings(importSettingsFingerprint());
+      setValidatedImportSettings(importSettingsFingerprint(corrections));
       setAcceptIgnoredColumns(false);
     } catch (error) { setImportError(errorMessage(error)); }
     finally { setImportBusy(false); }
@@ -339,6 +339,23 @@ export default function IncidentRegistry() {
   };
   const rowCorrectionEditor = (row: ImportRow) => {
     const corrections = rowCorrections[row.row] ?? {};
+    const fields = new Set<ImportCorrectionField>();
+    const issueText = [...row.reasons, ...row.warnings].join(" ").toLowerCase();
+    if (issueText.includes("incident id")) fields.add("incident_ref");
+    if (issueText.includes("date")) fields.add("date_detected");
+    if (issueText.includes("severity")) fields.add("severity");
+    if (issueText.includes("channel")) fields.add("channel");
+    if (issueText.includes("description")) fields.add("brief_description");
+    if (issueText.includes("registered by")) fields.add("historical_registrar");
+    if (issueText.includes("alert id")) fields.add("external_reference");
+    if (issueText.includes("financial loss")) fields.add("financial_loss");
+    if (issueText.includes("amount recovered")) fields.add("amount_recovered");
+    if (issueText.includes("net loss")) fields.add("net_loss");
+    if (issueText.includes("currency")) fields.add("currency");
+    for (const field of row.unresolved_references) {
+      if (["category", "fraud_type", "branch", "status"].includes(field)) fields.add(field as ImportCorrectionField);
+    }
+    if (fields.size === 0) return null;
     const raw = (field: ImportCorrectionField, sourceField: string) => Object.prototype.hasOwnProperty.call(corrections, field)
       ? corrections[field] ?? "" : row.source_values[sourceField] ?? "";
     const sourceDate = raw("date_detected", "date_detected");
@@ -353,23 +370,23 @@ export default function IncidentRegistry() {
     const selectField = (field: ImportReferenceField, label: string, sourceField: string, options: { id: string; name: string; code?: string | null }[], value: string, disabled = false) => <label key={field} className="text-xs font-medium text-ink">{label}<select value={value} disabled={disabled} onChange={(event) => updateRowCorrection(row.row, field, event.target.value)} className={`${inputClass} mt-1`}><option value="">Keep unresolved / clear value</option>{options.map((item) => <option key={item.id} value={item.id}>{item.name}{item.code ? ` (${item.code})` : ""}</option>)}</select><span className="mt-1 block font-normal text-ink-muted">Source: {row.source_values[sourceField] || "blank"}</span></label>;
     const categoryIdValue = rowReferenceId(row, "category", row.source_values.category, categoryOptions);
     return <details className="rounded-md border border-line bg-white"><summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-ink-strong">Correct row {row.row}{Object.keys(corrections).length ? " · edits pending" : ""}</summary><section className="border-t border-line p-3"><div className="mb-3 flex flex-wrap items-start justify-between gap-2"><p className="text-xs text-ink-muted">Changes are rechecked before import. Leave Incident ID blank to request a system-assigned ID; this requires a valid Fraud Category.</p><button type="button" className="text-xs text-ink-muted underline" onClick={() => setRowCorrections((current) => { const next = { ...current }; delete next[row.row]; return next; })}>Reset row corrections</button></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {textField("incident_ref", "Incident ID", "incident_ref", "text", 60)}
-      {textField("date_detected", "Detection date", "date_detected", "date", 10)}
-      {textField("currency", "Currency", "currency", "text", 3)}
-      {textField("severity", "Severity", "severity", "text", 20)}
-      {selectField("category", "Fraud Category", "category", categoryOptions, categoryIdValue)}
-      {selectField("fraud_type", "Fraud Type", "fraud_type", subtypeOptions, rowReferenceId(row, "fraud_type", row.source_values.fraud_type, subtypeOptions), !categoryIdValue)}
-      {selectField("branch", "Responsible Branch", "branch", branchOptions, rowReferenceId(row, "branch", row.source_values.branch, branchOptions))}
-      {selectField("status", "Historical status mapping", "status", statusOptions, rowReferenceId(row, "status", row.source_values.status, statusOptions))}
-      {textField("financial_loss", "Financial loss", "financial_loss", "text", 64)}
-      {textField("amount_recovered", "Amount recovered", "amount_recovered", "text", 64)}
-      {textField("net_loss", "Source net loss", "net_loss", "text", 64)}
-      {textField("channel", "Reporting channel", "channel", "text", 100)}
-      {textField("external_reference", "EFM Alert ID", "external_reference", "text", 100)}
-      {textField("historical_registrar", "Historical registrar", "historical_registrar", "text", 150)}
-      {textField("brief_description", "Brief description", "brief_description", "text", 500)}
-      {textField("control_gap", "Control gap", "control_gap", "text", 1000)}
-    </div>{dateValue === "" && sourceDate && <p className="mt-2 text-xs text-warning">Original date: {sourceDate}. Select a valid date above or leave it unresolved.</p>}</section></details>;
+      {fields.has("incident_ref") && textField("incident_ref", "Incident ID", "incident_ref", "text", 60)}
+      {fields.has("date_detected") && textField("date_detected", "Detection date", "date_detected", "date", 10)}
+      {fields.has("currency") && textField("currency", "Currency", "currency", "text", 3)}
+      {fields.has("severity") && textField("severity", "Severity", "severity", "text", 20)}
+      {fields.has("category") && selectField("category", "Fraud Category", "category", categoryOptions, categoryIdValue)}
+      {fields.has("fraud_type") && selectField("fraud_type", "Fraud Type", "fraud_type", subtypeOptions, rowReferenceId(row, "fraud_type", row.source_values.fraud_type, subtypeOptions), !categoryIdValue)}
+      {fields.has("branch") && selectField("branch", "Responsible Branch", "branch", branchOptions, rowReferenceId(row, "branch", row.source_values.branch, branchOptions))}
+      {fields.has("status") && selectField("status", "Historical status mapping", "status", statusOptions, rowReferenceId(row, "status", row.source_values.status, statusOptions))}
+      {fields.has("financial_loss") && textField("financial_loss", "Financial loss", "financial_loss", "text", 64)}
+      {fields.has("amount_recovered") && textField("amount_recovered", "Amount recovered", "amount_recovered", "text", 64)}
+      {fields.has("net_loss") && textField("net_loss", "Source net loss", "net_loss", "text", 64)}
+      {fields.has("channel") && textField("channel", "Reporting channel", "channel", "text", 100)}
+      {fields.has("external_reference") && textField("external_reference", "EFM Alert ID", "external_reference", "text", 100)}
+      {fields.has("historical_registrar") && textField("historical_registrar", "Historical registrar", "historical_registrar", "text", 150)}
+      {fields.has("brief_description") && textField("brief_description", "Brief description", "brief_description", "text", 500)}
+      {fields.has("control_gap") && textField("control_gap", "Control gap", "control_gap", "text", 1000)}
+    </div>{dateValue === "" && sourceDate && fields.has("date_detected") && <p className="mt-2 text-xs text-warning">Original date: {sourceDate}. Select a valid date above or leave it unresolved.</p>}<button type="button" onClick={() => void previewImport()} disabled={importBusy} className="mt-3 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-ink-strong disabled:opacity-50">{importBusy ? "Rechecking file" : "Save correction and recheck"}</button></section></details>;
   };
   const groupedImportIssues = (() => {
     const groups = new Map<string, { rows: number[]; ids: string[] }>();

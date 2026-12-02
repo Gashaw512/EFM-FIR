@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 import hashlib
 import io
 import json
+import math
 import re
 import uuid
 import zipfile
@@ -273,7 +274,17 @@ def _decimal_and_currency(value: Any, label: str) -> tuple[Decimal, str | None]:
     if not amount.is_finite() or amount < 0:
         raise ValueError(f"{label} must be zero or greater")
     try:
-        valid_precision = amount.quantize(CENT) == amount and amount <= Decimal("9999999999999999.99")
+        rounded_amount = amount.quantize(CENT)
+        valid_precision = rounded_amount == amount
+        if not valid_precision and isinstance(value, float) and math.isfinite(value):
+            # XLSX numeric cells are IEEE-754 floats. Accept only the tiny
+            # representational residue around a cent value, never meaningful
+            # extra decimal places supplied by the workbook.
+            ulp_tolerance = min(Decimal(str(math.ulp(value))) * 2, Decimal("0.00000001"))
+            valid_precision = abs(amount - rounded_amount) <= ulp_tolerance
+            if valid_precision:
+                amount = rounded_amount
+        valid_precision = valid_precision and amount <= Decimal("9999999999999999.99")
     except InvalidOperation:
         valid_precision = False
     if not valid_precision:
@@ -543,13 +554,17 @@ def analyze_import(
         row_correction = normalized_corrections.get(row_number, {})
         values = {**original_values, **{field: value or "" for field, value in row_correction.items()}}
         incident_ref = _text(values.get("incident_ref"))
+        source_incident_ref = _text(original_values.get("incident_ref")) or None
         row_errors: list[str] = []
         warnings: list[str] = []
-        normalized: dict[str, Any] = {"incident_ref": incident_ref or None, "source_row": row_number}
+        normalized: dict[str, Any] = {"incident_ref": incident_ref or None, "source_incident_ref": source_incident_ref,
+                                       "source_row": row_number}
         if incident_ref and len(incident_ref) > 60:
             row_errors.append("Incident ID cannot exceed 60 characters")
         elif incident_ref and (incident_ref in existing or incident_ref in seen_refs):
-            row_errors.append("Incident ID already exists in the registry or this workbook")
+            warnings.append("Source Incident ID is already in use; EFM-FIR will assign a new ID. The source value is retained in import history.")
+            incident_ref = ""
+            normalized["incident_ref"] = None
         if incident_ref:
             seen_refs.add(incident_ref)
 
@@ -600,7 +615,7 @@ def analyze_import(
         severity_text = _text(values.get("severity"))
         severity = SEVERITIES.get(severity_text.casefold()) if severity_text else None
         if severity_text and not severity:
-            pass  # Preserve an unknown historical value as incomplete metadata.
+            warnings.append("Source severity is not an approved EFM-FIR value; select a valid severity or leave it incomplete.")
         normalized["severity"] = severity
 
         description = _text(values.get("brief_description"))
@@ -632,6 +647,7 @@ def analyze_import(
         normalized.update(financial_loss=loss, amount_recovered=recovered, net_loss=calculated_net)
         normalized.update(source_net_loss=source_net, net_loss_difference=net_difference)
         normalized["source_reference_values"] = {
+            "incident_id": source_incident_ref,
             "category": _text(original_values.get("category")) or None,
             "fraud_type": _text(original_values.get("fraud_type")) or None,
             "branch": _text(original_values.get("branch")) or None,
@@ -756,7 +772,7 @@ def analyze_import(
                 net_loss=format(normalized["net_loss"], ".2f") if normalized.get("net_loss") is not None else None,
                 currency=currency, status=status_name or None, outcome=outcome, reasons=row_errors,
                 missing_fields=normalized["missing_fields"],
-                warnings=warnings, classification="blocked" if row_errors else "needs_review" if normalized["unresolved_fields"] else "ready",
+                warnings=warnings, classification="blocked" if row_errors else "needs_review" if normalized["unresolved_fields"] or warnings else "ready",
                 unresolved_references=[field for field, present, resolved in (
                     ("category", bool(category_name), category), ("fraud_type", bool(type_name), subtype),
                     ("branch", bool(branch_name), branch), ("status", bool(status_name), status_row),
