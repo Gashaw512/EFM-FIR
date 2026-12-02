@@ -11,7 +11,9 @@ const workspaceSource = readFileSync(fileURLToPath(new URL("../src/pages/EfmInte
 const appSource = readFileSync(fileURLToPath(new URL("../src/App.tsx", import.meta.url)), "utf8");
 const navigationSource = readFileSync(fileURLToPath(new URL("../src/components/navigation.ts", import.meta.url)), "utf8");
 const notificationsSource = readFileSync(fileURLToPath(new URL("../src/pages/Notifications.tsx", import.meta.url)), "utf8");
+const historicalSource = readFileSync(fileURLToPath(new URL("../src/pages/HistoricalIntelligence.tsx", import.meta.url)), "utf8");
 const governanceSource = readFileSync(fileURLToPath(new URL("../src/pages/AiGovernance.tsx", import.meta.url)), "utf8");
+const uiSource = readFileSync(fileURLToPath(new URL("../src/components/ui.tsx", import.meta.url)), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 runInNewContext(compiled, { module, exports: module.exports, Date });
@@ -50,6 +52,8 @@ assert.equal(workspaceSource.includes('!demonstrationOnly && canAssistant'), tru
 assert.equal(workspaceSource.includes('enabled: demonstrationOnly && (canQuery || canReport)'), true);
 assert.equal(workspaceSource.includes('enabled: demonstrationOnly && canQuery && can("incident.view")'), true);
 assert.equal(workspaceSource.includes('to="/efm-intelligence/demo"'), true);
+assert.equal(historicalSource.includes('to="/efm-intelligence">Open EFM Intelligence</Link>'), true);
+assert.equal(historicalSource.includes("Open synthetic intelligence demo"), false);
 assert.equal(workspaceSource.includes('section === "Data & Access"'), false);
 assert.equal(workspaceSource.includes('section === "Email Delivery"'), false);
 assert.equal(workspaceSource.includes("/intelligence-demo/ai-runtime"), false);
@@ -73,6 +77,9 @@ assert.equal(workspaceSource.includes('section === "Administration"'), false);
 assert.equal(workspaceSource.includes('system.health.manage'), false);
 assert.equal(notificationsSource.includes("/intelligence/email-delivery"), true);
 assert.equal(notificationsSource.includes("credential_configured"), true);
+assert.equal(notificationsSource.includes('check.data?.state === "available"'), true);
+assert.equal(notificationsSource.includes('testEmail.data?.state === "sent"'), true);
+assert.equal(notificationsSource.includes("<StatusBadge status={delivery.status} />"), true);
 assert.equal(notificationsSource.includes('api.get<DeliveryPage>("/notifications/deliveries"'), true);
 assert.equal(notificationsSource.includes("/notifications/deliveries/${deliveryId}/retry"), true);
 assert.equal(governanceSource.includes("/intelligence-demo/ai-runtime"), true);
@@ -83,5 +90,9 @@ assert.equal(governanceSource.includes("/intelligence/ai-model"), true);
 assert.equal(governanceSource.includes("/intelligence-demo/admin-ai-status"), true);
 assert.equal(governanceSource.includes("/intelligence-demo/ai-status"), false);
 assert.equal(governanceSource.includes("Document registration, approval, indexing and retrieval are not available"), true);
+assert.equal(governanceSource.includes('state: "available"; checked_at: string; source_id: string'), true);
+assert.equal(governanceSource.includes('sourceTest.data?.state === "available"'), true);
+assert.equal(governanceSource.includes('!modelDraftSaved} onClick={() => { modelTest.reset(); modelTest.mutate(); }'), true);
+assert.equal(uiSource.includes('available: "bg-success/10 text-success"'), true);
 
 process.stdout.write("intelligence chat routing, navigation consolidation and administration integration tests passed\n");
