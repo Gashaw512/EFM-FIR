@@ -146,14 +146,14 @@ def _initial_routing(ownership: dict | None, department_id, permissions: set[str
         # use the existing explicit exception authority and audit reason.
         configured_ids = {ownership.get("primary_department_id")} - {None}
     if department_id in configured_ids:
-        return "ownership", "Initial assignment to a configured Fraud Type department."
+        return "ownership", "Initial assignment to a configured Fraud Category department."
 
     # Ownership is guidance for default routing and future escalation, not a
     # prerequisite for creating a request. When no usable mapping exists, the
     # authorized requester may explicitly select any active department.
     if not configured_ids and not (ownership and ownership.get("needs_review")):
         explanation = (reason or "").strip()
-        return "manual", explanation or "No effective Fraud Type ownership mapping; recipient selected manually."
+        return "manual", explanation or "No effective Fraud Category ownership mapping; recipient selected manually."
 
     # COORDINATION_ASSIGN is the existing explicit authority to route/re-route
     # requests to departments. It does not grant any additional role access.

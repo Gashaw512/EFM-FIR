@@ -54,8 +54,9 @@ export default function RegisterIncident() {
   const [branchId, setBranchId] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
   const types = useQuery({
-    queryKey: ["incident-subtypes"],
-    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes")).data,
+    queryKey: ["incident-categories", categoryId],
+    queryFn: async () => (await api.get<RefItem[]>("/reference/fraud-subtypes", { params: { fraud_type_id: categoryId } })).data,
+    enabled: Boolean(categoryId),
   });
   const typeOwnership = useQuery({
     queryKey: ["fraud-type-ownership", categoryId],
@@ -135,8 +136,8 @@ export default function RegisterIncident() {
 
   const validateReferences = () => {
     const errors: Record<string, string> = {};
-    if (!categoryId) errors.category = "Choose a fraud incident type from the approved list.";
-    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose an active subtype or clear this optional field.";
+    if (!categoryId) errors.category = "Choose a Fraud Category from the approved list.";
+    if (selectedTypeSearch && !selectedTypeId) errors.subtype = "Choose an active Fraud Type or clear this optional field.";
     if (branchSearch && !branchId) errors.branch = "Choose a branch from the approved list or clear this optional field.";
     if (recoveryExceedsLoss) errors.recovered = "Amount recovered cannot exceed financial loss.";
     setValidationErrors(errors);
@@ -159,32 +160,32 @@ export default function RegisterIncident() {
       >
         <FormSection title="A. Incident identification">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {field("Fraud incident type", "category", <>
+            {field("Fraud Category", "category", <>
               <input id="category" list="incident-category-options" required value={categorySearch} onChange={(event) => {
                 const text = event.target.value;
                 const match = categories.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
                 setCategorySearch(text); setCategoryId(match?.id ?? ""); setSelectedTypeSearch(""); setSelectedTypeId("");
                 setValidationErrors((current) => ({ ...current, category: "", subtype: "" }));
-              }} className={inputClass} placeholder="Search approved incident types" />
+              }} className={inputClass} placeholder="Search Fraud Categories" />
               <datalist id="incident-category-options">{categories.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
               <input type="hidden" name="fraud_category_id" value={categoryId} />
             </>, true)}
-            {field("Incident Registry ID preview", "incident-id", <div id="incident-id" className={`${inputClass} flex items-center justify-between gap-2 bg-surface-alt font-semibold text-ink-strong`} aria-live="polite"><span>{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "Code not configured" : "Select an incident type")}</span><span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-muted">Preview</span></div>)}
-            {field("Fraud subtype (optional)", "fraud-type", <>
+            {field("Incident Registry ID preview", "incident-id", <div id="incident-id" className={`${inputClass} flex items-center justify-between gap-2 bg-surface-alt font-semibold text-ink-strong`} aria-live="polite"><span>{idPreview.data?.preview ?? (categoryId ? selectedIncidentType?.can_register ? "Loading preview" : "Code not configured" : "Select a Fraud Category")}</span><span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-muted">Preview</span></div>)}
+            {field("Fraud Type (optional)", "fraud-type", <>
               <input id="fraud-type" list="incident-subtype-options" value={selectedTypeSearch} disabled={types.isLoading} onChange={(event) => {
                 const text = event.target.value;
                 const match = types.data?.find((item) => item.name.toLocaleLowerCase() === text.trim().toLocaleLowerCase());
                 setSelectedTypeSearch(text); setSelectedTypeId(match?.id ?? ""); setValidationErrors((current) => ({ ...current, subtype: "" }));
-              }} className={inputClass} placeholder={types.isLoading ? "Loading subtypes" : "Search optional subtypes"} />
+              }} className={inputClass} placeholder={types.isLoading ? "Loading types" : "Search optional types"} />
               <datalist id="incident-subtype-options">{types.data?.map((item) => <option key={item.id} value={item.name} />)}</datalist>
               <input type="hidden" name="fraud_type_id" value={selectedTypeId} />
             </>)}
             {validationErrors.category && <p role="alert" className="text-xs text-danger">{validationErrors.category}</p>}
             {validationErrors.subtype && <p role="alert" className="text-xs text-danger">{validationErrors.subtype}</p>}
             {categoryId && <div className="sm:col-span-2 lg:col-span-3 rounded-md border border-line bg-surface-alt px-3 py-2 text-sm">
-              <span className="font-medium text-ink-strong">Type ownership: </span>
+              <span className="font-medium text-ink-strong">Category ownership: </span>
               {typeOwnership.isLoading ? <span className="text-ink-muted">Loading department assignment…</span> : typeOwnership.error ? <span className="text-ink-muted">Not available; incident registration can continue.</span> : typeOwnership.data?.needs_review ? <span className="text-warning">Legacy department mappings need administrator review.</span> : <span className="text-ink-muted">{typeOwnership.data?.primary_department_name ?? "No primary department configured"}{typeOwnership.data?.supporting_departments?.length ? ` · Supporting: ${typeOwnership.data.supporting_departments.map((department) => department.name).join(", ")}` : ""}</span>}
-              <span className="ml-1 text-xs text-ink-muted">This is the ownership configured for the selected Fraud Incident Type. It does not assign or change the incident.</span>
+              <span className="ml-1 text-xs text-ink-muted">Ownership guidance for the selected Fraud Category; it does not assign or change the incident.</span>
             </div>}
             {field("EFM Alert ID (Clari5) (optional)", "external-reference", <><input id="external-reference" name="external_reference" maxLength={100} className={inputClass} aria-describedby="efm-alert-help" /><p id="efm-alert-help" className="mt-1 text-[11px] text-ink-muted">Enter the alert reference generated by Clari5, if available.</p></>)}
             {field("Reporting channel", "channel", <>

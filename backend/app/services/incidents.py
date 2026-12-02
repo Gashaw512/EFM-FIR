@@ -440,12 +440,14 @@ def _detail(
 def _validate_type_pair(db: Session, category_id: uuid.UUID | None, subtype_id: uuid.UUID | None) -> None:
     category = db.get(FraudType, category_id) if category_id is not None else None
     if category_id is not None and (category is None or not category.is_active):
-        raise HTTPException(422, "Fraud category is not available")
+        raise HTTPException(422, "Fraud Category is not available")
     if subtype_id is None:
         return
     subtype = db.get(FraudSubtype, subtype_id)
     if subtype is None or not subtype.is_active:
-        raise HTTPException(422, "Fraud subtype is not available")
+        raise HTTPException(422, "Fraud Type is not available")
+    if subtype.fraud_type_id is not None and subtype.fraud_type_id != category_id:
+        raise HTTPException(422, "The selected Fraud Type belongs to a different Fraud Category")
 
 
 def _status(db: Session, name: str) -> IncidentStatus:
@@ -465,7 +467,7 @@ def _allocate_reference(db: Session, fraud_category_id: uuid.UUID) -> str:
             .returning(FraudType.code, FraudType.next_incident_sequence)
         ).one_or_none()
         if allocation is None:
-            raise HTTPException(422, "The selected fraud type has no approved Incident ID code. Ask a reference administrator to configure one.")
+            raise HTTPException(422, "The selected Fraud Category has no approved Incident ID code. Ask a reference administrator to configure one.")
         code, next_value = allocation
         candidate = f"WEG-{code}-{next_value - 1:03d}"
         # Historical imports can already occupy this namespace; never reuse them.
@@ -846,7 +848,7 @@ def submit_incident(db: Session, incident_id: uuid.UUID, actor_id: uuid.UUID) ->
     if not incident.date_detected:
         missing.append("Detection date")
     if not incident.fraud_type_id:
-        missing.append("Fraud category")
+        missing.append("Fraud Category")
     if not incident.brief_description or not incident.brief_description.strip():
         missing.append("Incident brief description")
     if not incident.severity:

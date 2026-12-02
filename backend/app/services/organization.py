@@ -282,10 +282,12 @@ def membership_history(db: Session, department_id, membership_id) -> list[dict]:
 def _validate_type_pair(db: Session, fraud_type_id, fraud_subtype_id) -> tuple[FraudType, FraudSubtype | None]:
     fraud_type = db.get(FraudType, fraud_type_id)
     if fraud_type is None or not fraud_type.is_active:
-        raise HTTPException(422, "Select an active existing fraud category.")
+        raise HTTPException(422, "Select an active existing Fraud Category.")
     subtype = db.get(FraudSubtype, fraud_subtype_id) if fraud_subtype_id else None
-    if fraud_subtype_id and (subtype is None or not subtype.is_active or subtype.fraud_type_id != fraud_type_id):
-        raise HTTPException(422, "The selected subtype does not belong to the selected fraud category.")
+    if fraud_subtype_id and (subtype is None or not subtype.is_active):
+        raise HTTPException(422, "Select an active existing Fraud Type.")
+    if fraud_subtype_id and subtype.fraud_type_id is not None and subtype.fraud_type_id != fraud_type_id:
+        raise HTTPException(422, "The selected Fraud Type belongs to a different Fraud Category.")
     return fraud_type, subtype
 
 

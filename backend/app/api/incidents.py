@@ -1,12 +1,15 @@
 import uuid
 import json
 import hmac
+import hashlib
+import re
 from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_auth_context, require_any_permission, require_permission
@@ -27,7 +30,7 @@ from app.core.permissions import (
     VICTIM_VIEW,
 )
 from app.db.session import get_db
-from app.models import FinancialImpact, Incident, IncidentStatusHistory
+from app.models import FinancialImpact, Incident, IncidentImportDraft, IncidentStatusHistory
 from app.schemas.incident_import import IncidentImportPreview, IncidentImportResult
 from app.schemas.incident import (
     IncidentConfirmationChange,
@@ -47,6 +50,97 @@ from app.core.config import get_settings
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 _READ = require_any_permission(INCIDENT_VIEW, INCIDENT_OVERSIGHT_VIEW)
+
+
+def _import_draft_record(row: IncidentImportDraft) -> dict:
+    return {"id": str(row.id), "filename": row.filename, "content_sha256": row.content_sha256,
+            "state": row.state, "created_at": row.created_at, "updated_at": row.updated_at}
+
+
+def _import_reference(db: Session, row: dict) -> tuple[str, bool]:
+    requested = row["incident_ref"]
+    if requested and db.scalar(select(Incident.id).where(Incident.incident_ref == requested)) is not None:
+        return svc._allocate_reference(db, row["category"].id), True
+    return requested or svc._allocate_reference(db, row["category"].id), False
+
+
+@router.get("/import/drafts")
+def list_import_drafts(ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db)):
+    rows = db.scalars(select(IncidentImportDraft).where(IncidentImportDraft.owner_id == ctx.user.id)
+                      .order_by(IncidentImportDraft.updated_at.desc()).limit(20)).all()
+    return [_import_draft_record(row) for row in rows]
+
+
+@router.post("/import/drafts", status_code=status.HTTP_201_CREATED)
+async def save_import_draft(
+    file: UploadFile | None = File(default=None),
+    draft_id: uuid.UUID | None = Form(default=None),
+    state: str = Form(default="{}", max_length=100000),
+    ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db),
+):
+    try:
+        draft_state = json.loads(state)
+        if not isinstance(draft_state, dict):
+            raise ValueError
+    except (TypeError, ValueError, json.JSONDecodeError):
+        raise HTTPException(422, "Import draft settings are invalid.") from None
+    row = db.get(IncidentImportDraft, draft_id) if draft_id else None
+    if draft_id and (row is None or row.owner_id != ctx.user.id):
+        raise HTTPException(404, "Import draft not found.")
+    if file is not None:
+        filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if not filename or len(filename) > 255 or not filename.lower().endswith((".csv", ".xlsx")):
+            raise HTTPException(422, "Choose an .xlsx or .csv file to save this draft.")
+        content = await file.read(MAX_FILE_BYTES + 1)
+        if len(content) > MAX_FILE_BYTES:
+            raise HTTPException(413, "The workbook exceeds the 10 MB import limit.")
+        if not content:
+            raise HTTPException(422, "The selected workbook is empty.")
+        digest = hashlib.sha256(content).hexdigest()
+        if row is None:
+            count = db.scalar(select(func.count()).select_from(IncidentImportDraft).where(IncidentImportDraft.owner_id == ctx.user.id)) or 0
+            if count >= 20:
+                raise HTTPException(409, "You have 20 saved import drafts. Delete one before saving another.")
+            row = IncidentImportDraft(owner_id=ctx.user.id, filename=filename, content_sha256=digest, content=content, state=draft_state)
+            db.add(row)
+        else:
+            row.filename, row.content_sha256, row.content = filename, digest, content
+            row.state = draft_state
+    elif row is not None:
+        row.state = draft_state
+    else:
+        raise HTTPException(422, "Choose a workbook before saving an import draft.")
+    db.commit()
+    db.refresh(row)
+    return _import_draft_record(row)
+
+
+@router.get("/import/drafts/{draft_id}")
+def get_import_draft(draft_id: uuid.UUID, ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db)):
+    row = db.get(IncidentImportDraft, draft_id)
+    if row is None or row.owner_id != ctx.user.id:
+        raise HTTPException(404, "Import draft not found.")
+    return _import_draft_record(row)
+
+
+@router.get("/import/drafts/{draft_id}/file")
+def get_import_draft_file(draft_id: uuid.UUID, ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db)):
+    row = db.get(IncidentImportDraft, draft_id)
+    if row is None or row.owner_id != ctx.user.id:
+        raise HTTPException(404, "Import draft not found.")
+    media_type = "text/csv" if row.filename.lower().endswith(".csv") else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", row.filename) or "incident-import.xlsx"
+    return Response(row.content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{safe_name}"', "Cache-Control": "no-store"})
+
+
+@router.delete("/import/drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_import_draft(draft_id: uuid.UUID, ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)), db: Session = Depends(get_db)):
+    row = db.get(IncidentImportDraft, draft_id)
+    if row is None or row.owner_id != ctx.user.id:
+        raise HTTPException(404, "Import draft not found.")
+    db.delete(row)
+    db.commit()
 
 
 def _evidence_incident(db: Session, incident_id: uuid.UUID) -> Incident:
@@ -203,10 +297,14 @@ async def import_historical_incidents(
     date_format: str | None = Form(default=None, max_length=3),
     reference_mappings: str | None = Form(default=None, max_length=50000),
     row_corrections: str | None = Form(default=None, max_length=100000),
+    draft_id: uuid.UUID | None = Form(default=None),
     preview_fingerprint: str | None = Form(default=None, min_length=64, max_length=64),
     ctx: AuthContext = Depends(require_permission(INCIDENT_CREATE)),
     db: Session = Depends(get_db),
 ) -> IncidentImportResult:
+    draft = db.get(IncidentImportDraft, draft_id) if draft_id else None
+    if draft_id and (draft is None or draft.owner_id != ctx.user.id):
+        raise HTTPException(404, "Import draft not found.")
     analysis = await _analyze_upload(db, file, currency_override, column_mapping, date_format, reference_mappings, row_corrections)
     preview = analysis.preview
     if preview_fingerprint is None:
@@ -223,7 +321,8 @@ async def import_historical_incidents(
     preview_by_row = {item.row: item for item in analysis.row_results}
     try:
         for row in analysis.importable_rows:
-            incident_ref = row["incident_ref"] or svc._allocate_reference(db, row["category"].id)
+            source_incident_ref = row["source_incident_ref"]
+            incident_ref, collision_assigned = _import_reference(db, row)
             workflow_status = row["status"] if row["outcome"] == "complete" else None
             incident = Incident(
                 incident_ref=incident_ref,
@@ -245,8 +344,20 @@ async def import_historical_incidents(
                 last_updated_by_id=ctx.user.id,
                 is_confirmed_fraud=False,
             )
-            db.add(incident)
-            db.flush()
+            try:
+                with db.begin_nested():
+                    db.add(incident)
+                    db.flush()
+            except IntegrityError as exc:
+                constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", "") or ""
+                if not row["incident_ref"] or (constraint and "incident_ref" not in constraint):
+                    raise
+                incident_ref = svc._allocate_reference(db, row["category"].id)
+                collision_assigned = True
+                incident.incident_ref = incident_ref
+                with db.begin_nested():
+                    db.add(incident)
+                    db.flush()
             if any(row[key] is not None for key in ("currency", "financial_loss", "amount_recovered")):
                 db.add(FinancialImpact(
                     incident_id=incident.id, currency=row["currency"],
@@ -263,6 +374,8 @@ async def import_historical_incidents(
                 record_type="incident", record_ref=incident.incident_ref,
                 new_value={
                     "source": "historical_excel_import", "batch_id": str(import_id),
+                    "source_incident_id": source_incident_ref,
+                    "system_id_assigned_due_to_collision": collision_assigned,
                     "source_row": row["source_row"], "source_file_sha256": row["content_hash"],
                     "source_fields": row["source_fields"],
                     "missing_fields": row["missing_fields"],
@@ -287,6 +400,8 @@ async def import_historical_incidents(
             imported_ids.append(incident.incident_ref)
             result_row = preview_by_row[row["source_row"]]
             result_row.incident_id = incident.incident_ref
+            if collision_assigned:
+                result_row.warnings.append(f"Uploaded Incident ID {source_incident_ref} was already registered; the system assigned {incident_ref}. The uploaded ID remains in import history.")
             if result_row.outcome == "incomplete":
                 incomplete_count += 1
             else:
@@ -306,10 +421,12 @@ async def import_historical_incidents(
                 "corrected_row_count": sum(1 for row in analysis.importable_rows if row["applied_corrections"]),
             },
         )
+        if draft is not None:
+            db.delete(draft)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "An incident ID was registered by another request. Preview the workbook again.") from exc
+        raise HTTPException(409, "The import could not be completed because a record changed during saving. Your saved import draft is still available; reopen it and review the affected rows.") from exc
     except Exception:
         db.rollback()
         raise

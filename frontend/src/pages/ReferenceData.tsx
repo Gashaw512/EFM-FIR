@@ -34,8 +34,8 @@ type ModalState =
   | { kind: "channel"; originalName?: string; value: string; isActive: boolean };
 
 const sections: { id: Section; label: string; icon: typeof Tags }[] = [
-  { id: "types", label: "Fraud Incident Types", icon: Tags },
-  { id: "subtypes", label: "Incident Subtypes", icon: GitBranch },
+  { id: "types", label: "Fraud Categories", icon: Tags },
+  { id: "subtypes", label: "Fraud Types", icon: GitBranch },
   { id: "channels", label: "Reporting Channels", icon: Radio },
   { id: "branches", label: "Responsible Branches", icon: ListChecks },
   { id: "workflow", label: "Controlled Workflow Values", icon: ShieldCheck },
@@ -145,7 +145,7 @@ export default function ReferenceData() {
       if (!modal.id) setModal({ ...modal, id: typeId, codeLocked: Boolean(result.data.code_locked) });
       if (modal.value.ownershipDirty && (modal.value.primaryDepartmentId || modal.id)) await api.put(`/organization/fraud-types/${typeId}/ownership`, { primary_department_id: modal.value.primaryDepartmentId || null, supporting_department_ids: [], effective_from: modal.value.ownershipEffectiveFrom, reason: modal.value.ownershipReason });
       return result;
-    }, [["ref-types", "admin"], ["ref-types"], ["organization-departments"], ["fraud-type-ownership"]], modal.id ? "Incident type and ownership updated." : "Incident type added.");
+    }, [["ref-types", "admin"], ["ref-types"], ["organization-departments"], ["fraud-type-ownership"]], modal.id ? "Fraud Category and ownership updated." : "Fraud Category added.");
   };
   const openTypeEditor = async (item: RefItem) => {
     setError("");
@@ -157,7 +157,7 @@ export default function ReferenceData() {
   const saveSubtype = () => {
     if (!modal || modal.kind !== "subtype") return;
     const request = modal.id ? api.patch(`/reference/fraud-subtypes/${modal.id}`, { name: modal.value.trim(), fraud_type_id: modal.parentId || null }) : api.post("/reference/fraud-subtypes", { fraud_type_id: modal.parentId || null, name: modal.value.trim() });
-    void save(() => request, [["ref-subtypes", "admin"], ["ref-subtypes"]], modal.id ? "Subtype updated." : "Subtype added.");
+    void save(() => request, [["ref-subtypes", "admin"], ["ref-subtypes"]], modal.id ? "Fraud Type updated." : "Fraud Type added.");
   };
   const saveBranch = () => {
     if (!modal || modal.kind !== "branch") return;
@@ -176,7 +176,7 @@ export default function ReferenceData() {
     void save(() => api.put("/reference/channels/manage", { values: next }), [["ref-channels", "admin"], ["ref-channels"], ["incident-channels"]], modal.originalName ? "Reporting channel updated." : "Reporting channel added.");
   };
   const toggleActive = async (item: RefItem, kind: "type" | "subtype" | "branch") => {
-    const label = kind === "type" ? "incident type" : kind === "subtype" ? "subtype" : "branch";
+    const label = kind === "type" ? "Fraud Category" : kind === "subtype" ? "Fraud Type" : "branch";
     const next = !item.is_active;
     if (!next && !window.confirm(`Deactivate “${item.name}”? It will no longer be offered for new incidents. Historical incident records remain unchanged.`)) return;
     const endpoint = kind === "type" ? `/reference/fraud-types/${item.id}` : kind === "subtype" ? `/reference/fraud-subtypes/${item.id}` : `/reference/branches/${item.id}`;
@@ -196,7 +196,7 @@ export default function ReferenceData() {
   const currentSection = availableSections.find((item) => item.id === section) ?? availableSections[0];
 
   return <div className="space-y-5">
-    <PageHeader title={can("reference.manage") ? "Reference Data" : "Departments"} description={can("reference.manage") ? "Maintain approved incident types, department ownership and other controlled values." : "Maintain departments and existing user memberships."} />
+    <PageHeader title={can("reference.manage") ? "Reference Data" : "Departments"} description={can("reference.manage") ? "Maintain Fraud Categories, Fraud Types, department ownership and other approved values." : "Maintain departments and existing user memberships."} />
     {error && <ErrorState message={error} />}
     {success && <p role="status" className="rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success">{success}</p>}
 
@@ -211,18 +211,18 @@ export default function ReferenceData() {
     <section role="tabpanel" aria-label={currentSection.label} className="space-y-4">
       {section === "departments" ? <OrganizationAdmin embedded /> : <>
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-        <div><h2 className="text-lg font-semibold text-ink-strong">{currentSection.label}</h2><p className="mt-1 max-w-3xl text-sm text-ink-muted">{section === "types" ? "Configure approved incident types and their ID prefixes. Codes cannot be changed after an ID has been issued." : section === "subtypes" ? "Manage subtypes independently. Linking an incident type is optional." : section === "channels" ? "Maintain the channel choices available during registration. Deactivated channels remain available for historical display." : section === "branches" ? "Maintain responsible branch choices. Historical incidents retain their original branch reference." : "Review application-controlled values. Severity and incident statuses are governed by the approved workflow."}</p></div>
+        <div><h2 className="text-lg font-semibold text-ink-strong">{currentSection.label}</h2><p className="mt-1 max-w-3xl text-sm text-ink-muted">{section === "types" ? "Manage fraud scenarios and their incident ID prefixes. Codes cannot be changed after an ID has been issued." : section === "subtypes" ? "Manage Fraud Types such as Internal or External. Associating a type with one Fraud Category is optional." : section === "channels" ? "Maintain the channel choices available during registration. Deactivated channels remain available for historical display." : section === "branches" ? "Maintain responsible branch choices. Historical incidents retain their original branch reference." : "Review application-controlled values. Severity and incident statuses are governed by the approved workflow."}</p></div>
         {section !== "workflow" && <button type="button" className={buttonPrimary} onClick={openCreate}><Plus size={16} aria-hidden /><AddLabel section={section} /></button>}
       </div>
 
-      {section !== "workflow" && <FilterControls query={query} setQuery={setQuery} status={statusFilter} setStatus={setStatusFilter} placeholder={`Search ${section === "types" ? "incident types or codes" : section === "subtypes" ? "subtypes" : section === "channels" ? "channels" : "branches"}`} />}
+      {section !== "workflow" && <FilterControls query={query} setQuery={setQuery} status={statusFilter} setStatus={setStatusFilter} placeholder={`Search ${section === "types" ? "Fraud Categories or codes" : section === "subtypes" ? "Fraud Types" : section === "channels" ? "channels" : "branches"}`} />}
 
       {section === "types" && <div className="overflow-hidden rounded-lg border border-line bg-white">
-        {visibleTypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Fraud incident type</th><th className="px-4 py-3">Approved ID code</th><th className="px-4 py-3 text-center">Subtypes</th><th className="px-4 py-3">Primary department</th><th className="px-4 py-3">Recorded supporting ownership / mapping status</th><th className="px-4 py-3">Type status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleTypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3"><div className="font-medium text-ink-strong">{item.name}</div>{item.description && <div className="mt-0.5 max-w-md truncate text-xs text-ink-muted" title={item.description}>{item.description}</div>}</td><td className="px-4 py-3">{item.code ? <code className="rounded bg-surface-alt px-2 py-1 text-xs font-semibold text-ink-strong">WEG-{item.code.replace(/^WEG-/, "")}</code> : <span className="font-medium text-warning">Not configured</span>}</td><td className="px-4 py-3 text-center tabular-nums">{item.subtype_count ?? 0}</td><td className="px-4 py-3"><OwnershipSummary typeId={item.id} view="primary" onEdit={() => setOwnershipType(item)} /></td><td className="px-4 py-3"><OwnershipSummary typeId={item.id} view="supporting" onEdit={() => setOwnershipType(item)} /></td><td className="px-4 py-3"><StatusBadge active={item.is_active} />{!item.code && item.is_active && <span className="ml-2 text-xs text-warning">Cannot register</span>}</td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => void openTypeEditor(item)}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "type")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No incident types match" description="Try another search or status filter, or add an approved incident type." />}
+        {visibleTypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Fraud Category</th><th className="px-4 py-3">Approved ID code</th><th className="px-4 py-3 text-center">Fraud Types</th><th className="px-4 py-3">Primary department</th><th className="px-4 py-3">Recorded supporting ownership / mapping status</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleTypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3"><div className="font-medium text-ink-strong">{item.name}</div>{item.description && <div className="mt-0.5 max-w-md truncate text-xs text-ink-muted" title={item.description}>{item.description}</div>}</td><td className="px-4 py-3">{item.code ? <code className="rounded bg-surface-alt px-2 py-1 text-xs font-semibold text-ink-strong">WEG-{item.code.replace(/^WEG-/, "")}</code> : <span className="font-medium text-warning">Not configured</span>}</td><td className="px-4 py-3 text-center tabular-nums">{item.subtype_count ?? 0}</td><td className="px-4 py-3"><OwnershipSummary typeId={item.id} view="primary" onEdit={() => setOwnershipType(item)} /></td><td className="px-4 py-3"><OwnershipSummary typeId={item.id} view="supporting" onEdit={() => setOwnershipType(item)} /></td><td className="px-4 py-3"><StatusBadge active={item.is_active} />{!item.code && item.is_active && <span className="ml-2 text-xs text-warning">Cannot register</span>}</td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => void openTypeEditor(item)}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "type")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No Fraud Categories match" description="Try another search or status filter, or add an approved Fraud Category." />}
       </div>}
       {section === "types" && ownershipType && <FraudTypeOwnershipPanel key={ownershipType.id} type={ownershipType} onClose={() => setOwnershipType(null)} />}
 
-      {section === "subtypes" && <div className="overflow-hidden rounded-lg border border-line bg-white">{subtypes.isLoading ? <LoadingState label="Loading subtypes" /> : visibleSubtypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Subtype</th><th className="px-4 py-3">Optional incident type</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleSubtypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3 text-ink-muted">{types.data?.find((type) => type.id === item.fraud_type_id)?.name ?? "Independent"}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "subtype", id: item.id, parentId: item.fraud_type_id ?? "", value: item.name })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "subtype")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No subtypes match" description="Add a subtype or adjust the search and status filter." />}</div>}
+      {section === "subtypes" && <div className="overflow-hidden rounded-lg border border-line bg-white">{subtypes.isLoading ? <LoadingState label="Loading Fraud Types" /> : visibleSubtypes.length ? <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Fraud Type</th><th className="px-4 py-3">Associated Fraud Category (optional)</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleSubtypes.map((item) => <tr key={item.id} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3 text-ink-muted">{types.data?.find((type) => type.id === item.fraud_type_id)?.name ?? "Independent type"}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "subtype", id: item.id, parentId: item.fraud_type_id ?? "", value: item.name })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleActive(item, "subtype")}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No Fraud Types match" description="Add a type or adjust the search and status filter." />}</div>}
 
       {section === "channels" && <div className="overflow-hidden rounded-lg border border-line bg-white">{visibleChannels.length ? <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-sm"><thead className="bg-surface-alt text-xs uppercase tracking-wide text-ink-muted"><tr><th className="px-4 py-3">Reporting channel</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead><tbody>{visibleChannels.map((item) => <tr key={item.name} className="border-t border-line"><td className="px-4 py-3 font-medium text-ink-strong">{item.name}</td><td className="px-4 py-3"><StatusBadge active={item.is_active} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" className="rounded border border-line p-2 hover:bg-surface-alt" aria-label={`Edit ${item.name}`} onClick={() => setModal({ kind: "channel", originalName: item.name, value: item.name, isActive: item.is_active })}><Pencil size={15} /></button><button type="button" className="rounded border border-line px-3 py-2 text-xs hover:bg-surface-alt" disabled={busy} onClick={() => void toggleChannel(item)}>{item.is_active ? "Deactivate" : "Reactivate"}</button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No reporting channels match" description="Add a channel or adjust the search and status filter." />}</div>}
 
@@ -237,7 +237,7 @@ export default function ReferenceData() {
 
     {modal && <Dialog title={dialogTitle(modal)} description={dialogDescription(modal)} onClose={() => { if (!busy) setModal(null); }}>
       {modal.kind === "type" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); saveType(); }}>
-        <label className="block text-sm font-medium text-ink-strong">Incident type name <span className="text-danger">*</span><input autoFocus className={`${inputClass} mt-1 font-normal`} maxLength={150} required value={modal.value.name} onChange={(event) => setModal({ ...modal, value: { ...modal.value, name: event.target.value } })} /></label>
+        <label className="block text-sm font-medium text-ink-strong">Fraud Category scenario name <span className="text-danger">*</span><input autoFocus className={`${inputClass} mt-1 font-normal`} maxLength={150} required value={modal.value.name} onChange={(event) => setModal({ ...modal, value: { ...modal.value, name: event.target.value } })} /></label>
         <label className="block text-sm font-medium text-ink-strong">Approved ID code {!modal.id && <span className="text-danger">*</span>}
           <input className={`${inputClass} mt-1 font-mono font-normal ${modal.codeLocked ? "bg-surface-alt text-ink-muted" : ""}`} maxLength={14} pattern="(WEG-)?[A-Za-z0-9]{2,10}" title="Enter the approved code, such as WEG-GC." required={!modal.id} disabled={modal.codeLocked} value={modal.value.code} onChange={(event) => setModal({ ...modal, value: { ...modal.value, code: event.target.value.toUpperCase() } })} placeholder="For example WEG-GC" />
           <span className="mt-1 block text-xs text-ink-muted">The code forms the Incident Registry ID prefix. Example: WEG-GC-001. The sequence is assigned permanently when an incident is saved; this field does not reserve a number.</span>
@@ -248,8 +248,8 @@ export default function ReferenceData() {
         <ModalActions busy={busy} onCancel={() => setModal(null)} />
       </form>}
       {modal.kind === "subtype" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); saveSubtype(); }}>
-        <label className="block text-sm font-medium text-ink-strong">Incident type <span className="font-normal text-ink-muted">(optional)</span><select className={`${inputClass} mt-1 font-normal`} value={modal.parentId} onChange={(event) => setModal({ ...modal, parentId: event.target.value })}><option value="">Independent subtype</option>{(types.data ?? []).filter((type) => type.is_active).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
-        <label className="block text-sm font-medium text-ink-strong">Subtype name <span className="text-danger">*</span><input autoFocus className={`${inputClass} mt-1 font-normal`} maxLength={150} required value={modal.value} onChange={(event) => setModal({ ...modal, value: event.target.value })} /></label>
+        <label className="block text-sm font-medium text-ink-strong">Associated Fraud Category <span className="font-normal text-ink-muted">(optional)</span><select className={`${inputClass} mt-1 font-normal`} value={modal.parentId} onChange={(event) => setModal({ ...modal, parentId: event.target.value })}><option value="">Independent type</option>{(types.data ?? []).filter((type) => type.is_active).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
+        <label className="block text-sm font-medium text-ink-strong">Fraud Type name <span className="text-danger">*</span><input autoFocus className={`${inputClass} mt-1 font-normal`} maxLength={150} required value={modal.value} onChange={(event) => setModal({ ...modal, value: event.target.value })} /></label>
         <ModalActions busy={busy} onCancel={() => setModal(null)} />
       </form>}
       {modal.kind === "branch" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); saveBranch(); }}>
@@ -268,8 +268,8 @@ export default function ReferenceData() {
 }
 
 function AddLabel({ section }: { section: Section }) {
-  if (section === "types") return <>Add incident type</>;
-  if (section === "subtypes") return <>Add subtype</>;
+  if (section === "types") return <>Add Fraud Category</>;
+  if (section === "subtypes") return <>Add Fraud Type</>;
   if (section === "channels") return <>Add channel</>;
   return <>Add branch</>;
 }
@@ -277,15 +277,15 @@ function AddLabel({ section }: { section: Section }) {
 function dialogTitle(modal: ModalState) {
   const isEdit = ("id" in modal && Boolean(modal.id)) || ("originalName" in modal && Boolean(modal.originalName));
   const action = isEdit ? "Edit" : "Add";
-  if (modal.kind === "type") return `${action} incident type`;
-  if (modal.kind === "subtype") return `${action} subtype`;
+  if (modal.kind === "type") return `${action} Fraud Category`;
+  if (modal.kind === "subtype") return `${action} Fraud Type`;
   if (modal.kind === "branch") return `${action} responsible branch`;
   return `${action} reporting channel`;
 }
 
 function dialogDescription(modal: ModalState) {
-  if (modal.kind === "type") return "Use the approved business name and registry code. Changes are recorded in the audit trail.";
-  if (modal.kind === "subtype") return "The incident type link is optional. Historical incident selections remain unchanged.";
+  if (modal.kind === "type") return "Use the approved Fraud Category scenario name and registry code. Changes are recorded in the audit trail.";
+  if (modal.kind === "subtype") return "A Fraud Type such as Internal or External may be shared or associated with one Fraud Category. Historical selections remain unchanged.";
   if (modal.kind === "branch") return "Branch code is optional. A branch referenced by historical incidents cannot be renamed.";
   return "Maintain one channel value. Existing incident records retain their saved channel.";
 }

@@ -65,7 +65,7 @@ PERMISSIONS: dict[str, str] = {
     INCIDENT_EDIT: "Edit incident information",
     INCIDENT_REVIEW: "Review incidents and update review/investigation status",
     USER_MANAGE: "Create, edit, activate and deactivate users and assign roles",
-    REFERENCE_MANAGE: "Manage fraud types, sources, statuses and other reference data",
+    REFERENCE_MANAGE: "Manage Fraud Categories, Fraud Types, sources, statuses and other reference data",
     REPORT_VIEW: "View reports and analytics",
     EXPORT_RECORDS: "Export records to Excel or PDF",
     AUDIT_VIEW: "View the audit trail",

@@ -99,7 +99,6 @@ _HEADER_NAMES = {
     "efmalidclari5": "external_reference",
     "efmalertidclari5": "external_reference",
     "efmalertid": "external_reference",
-    "efmalertid": "external_reference",
     "efmalertidentifier": "external_reference",
     "clari5alertid": "external_reference",
 }
@@ -116,8 +115,8 @@ _FIELD_DESCRIPTIONS = {
     "incident_ref": "Existing incident reference from the source register. Leave unmapped if the source has no ID; EFM-FIR can allocate one only from an approved type code.",
     "date_detected": "Date the incident was detected. A blank date remains unknown.",
     "channel": "How the incident was reported or detected, using the source wording.",
-    "category": "Fraud category. The value must match an existing EFM-FIR reference.",
-    "fraud_type": "Fraud type under the selected category. The value must match an existing EFM-FIR reference.",
+    "category": "Fraud scenario. Match an active EFM-FIR Fraud Category.",
+    "fraud_type": "Optional Fraud Type such as Internal or External. Independent types may be used across categories.",
     "severity": "Severity using the approved Low, Medium, High, or Critical values.",
     "brief_description": "Short incident summary. Missing text stays blank for authorized completion.",
     "financial_loss": "Recorded financial loss. Do not map unrelated amount columns here.",
@@ -507,7 +506,7 @@ def analyze_import(
     categories = _reference_index(category_rows)
     subtypes = list(db.scalars(select(FraudSubtype).where(FraudSubtype.is_active.is_(True))))
     subtype_indexes = {
-        category.id: _reference_index([item for item in subtypes if item.fraud_type_id == category.id])
+        category.id: _reference_index([item for item in subtypes if item.fraud_type_id is None or item.fraud_type_id == category.id])
         for category in category_rows
     }
     status_rows = list(db.scalars(select(IncidentStatus).where(IncidentStatus.is_active.is_(True))))
@@ -605,8 +604,8 @@ def analyze_import(
         subtype_ambiguous = False
         if subtype is None and category and "fraud_type" not in row_correction:
             subtype, subtype_ambiguous = _resolve_reference(type_name, subtype_indexes.get(category.id, ({}, {})))
-        if subtype is not None and (category is None or subtype.fraud_type_id != category.id):
-            row_errors.append("Fraud Type mapping does not belong to the selected Fraud Category")
+        if subtype is not None and subtype.fraud_type_id is not None and (category is None or subtype.fraud_type_id != category.id):
+            row_errors.append("The selected Fraud Type belongs to a different Fraud Category")
             subtype = None
         if subtype is not None and "fraud_type" in row_correction:
             type_name = subtype.name
@@ -715,8 +714,9 @@ def analyze_import(
             suggestion = _suggest_reference(category_name, category_rows)
             if suggestion:
                 suggested_references["category"] = suggestion
-        if type_name and subtype is None and category is not None:
-            suggestion = _suggest_reference(type_name, [item for item in subtypes if item.fraud_type_id == category.id])
+        if type_name and subtype is None:
+            eligible_categories = [item for item in subtypes if item.fraud_type_id is None or (category is not None and item.fraud_type_id == category.id)]
+            suggestion = _suggest_reference(type_name, eligible_categories)
             if suggestion:
                 suggested_references["fraud_type"] = suggestion
         if branch_name and branch is None:
@@ -725,7 +725,7 @@ def analyze_import(
                 suggested_references["branch"] = suggestion
 
         if not incident_ref and not (category and category.is_active and category.code):
-            row_errors.append("Incident ID is blank and no active fraud category with an approved ID code is available")
+            row_errors.append("Incident ID is blank and no active Fraud Category with an approved ID code is available")
 
         source_fields_present = set(indexes)
         tracked_source_fields = _EXCEL_FIELDS | (source_fields_present & {"branch", "external_reference", "currency"})

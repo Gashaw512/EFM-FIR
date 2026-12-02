@@ -27,8 +27,8 @@ TOOL_CATALOGUE: dict[str, dict[str, Any]] = {
     "incident_count": {"description": "Count recorded incidents", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated count only"},
     "status_distribution": {"description": "Group incidents by status", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
     "severity_distribution": {"description": "Group incidents by severity", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
-    "fraud_type_distribution": {"description": "Group incidents by Fraud Type", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
-    "fraud_subtype_distribution": {"description": "Group incidents by Fraud Subtype", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
+    "fraud_type_distribution": {"description": "Group incidents by Fraud Category", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
+    "fraud_subtype_distribution": {"description": "Group incidents by Fraud Type", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
     "branch_distribution": {"description": "Group incidents by branch", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
     "channel_distribution": {"description": "Group incidents by reporting channel", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Aggregated counts only"},
     "monthly_trend": {"description": "Show monthly incident counts", "permission": "incident.view or incident.oversight.view", "domain": "incident", "limit": "Bounded to five years"},
@@ -197,7 +197,7 @@ def _canonical_question(operation: ProposedOperation, original: str) -> str:
     when = f" from {period['start']} to {period['end']}" if period["start"] else ""
     labels = {
         "incident_count": "how many incidents", "status_distribution": "incident status distribution",
-        "severity_distribution": "incident severity distribution", "fraud_type_distribution": "incidents by fraud type",
+        "severity_distribution": "incident severity distribution", "fraud_type_distribution": "incidents by fraud category",
         "fraud_subtype_distribution": "incidents by fraud subtype", "branch_distribution": "incidents by branch",
         "channel_distribution": "incidents by reporting channel", "monthly_trend": "monthly incident trend",
         "financial_totals_by_currency": "financial totals by currency", "monthly_financial_by_currency": "monthly financial loss by currency",

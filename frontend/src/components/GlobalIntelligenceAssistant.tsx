@@ -209,9 +209,9 @@ export default function GlobalIntelligenceAssistant() {
   const suggestions = useMemo(() => {
     if (section === "Coordination" && coordinationAccess) return ["Summarize outstanding departmental requests", "Generate the departmental coordination report"];
     if (section === "Reports" && reportSuggestionsAllowed) return ["Generate an incident register for October 2026", "Prepare a monthly financial loss report"];
-    if (section === "Incident Details" && incidentAccess) return ["Summarize confirmed incident trends", "Generate a fraud category summary"];
+    if (section === "Incident Details" && incidentAccess) return ["Summarize recorded Fraud Types", "Generate an incident register"];
     if (incidentAccess) return ["How many incidents are recorded?", "Which fraud categories have the highest occurrence?", "Show the monthly incident trend"];
-    if (reportSuggestionsAllowed) return ["Prepare a fraud category summary", "Generate an incident register"];
+    if (reportSuggestionsAllowed) return ["Prepare a Fraud Type summary", "Generate an incident register"];
     return ["Summarize my authorized coordination requests"];
   }, [section, incidentAccess, coordinationAccess, reportSuggestionsAllowed]);
 

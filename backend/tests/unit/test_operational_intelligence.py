@@ -64,7 +64,8 @@ def test_synthetic_admin_model_status_is_separate_and_guarded():
 @pytest.mark.parametrize(("question", "expected"), [
     ("How many incidents were registered this month?", "incident_count"),
     ("What is the case volume for the current month?", "incident_count"),
-    ("Which Fraud Types have highest volume?", "fraud_type_distribution"),
+        ("Which Fraud Types have highest volume?", "fraud_subtype_distribution"),
+        ("Which Fraud Categories have highest volume?", "fraud_type_distribution"),
     ("Show incidents by branch", "branch_distribution"),
     ("Show status distribution", "status_distribution"),
     ("Compare this month with the previous month", "period_comparison"),

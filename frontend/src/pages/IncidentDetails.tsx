@@ -115,9 +115,12 @@ export default function IncidentDetails() {
     if (incident) setForm(initialEdit(incident));
   }, [incident]);
 
+  const selectedFraudTypeId = selectedCategory || form?.fraud_category_id || incident?.fraud_category_id || "";
   const types = useQuery({
-    queryKey: ["incident-subtypes"],
-    queryFn: () => incidentApi.types(),
+    queryKey: ["incident-subtypes", selectedFraudTypeId],
+    queryFn: async () => (await api.get<{ id: string; name: string; fraud_type_id?: string | null }[]>(
+      "/reference/fraud-subtypes", { params: selectedFraudTypeId ? { fraud_type_id: selectedFraudTypeId } : {} },
+    )).data,
     enabled: editing,
   });
   const invalidate = async () => {
@@ -353,8 +356,8 @@ export default function IncidentDetails() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {editField("Detection date", "date_detected", <input id="edit-date_detected" type="date" value={form.date_detected} onChange={setValue("date_detected")} className={inputClass} />)}
               {editField("Channel", "channel", <input id="edit-channel" maxLength={100} value={form.channel} onChange={setValue("channel")} className={inputClass} />)}
-              {editField("Fraud category", "fraud_category_id", <select id="edit-fraud_category_id" value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value }); }} className={inputClass}><option value="">Select category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
-              {editField("Fraud type", "fraud_type_id", <select id="edit-fraud_type_id" value={form.fraud_type_id} onChange={setValue("fraud_type_id")} className={inputClass}><option value="">{types.data?.length ? "Select type (optional)" : "No types configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
+              {editField("Fraud Category", "fraud_category_id", <select id="edit-fraud_category_id" value={selectedCategory || form.fraud_category_id} onChange={(event) => { setSelectedCategory(event.target.value); setForm({ ...form, fraud_category_id: event.target.value, fraud_type_id: "" }); }} className={inputClass}><option value="">Select Fraud Category</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
+              {editField("Fraud Type", "fraud_type_id", <select id="edit-fraud_type_id" value={form.fraud_type_id} onChange={setValue("fraud_type_id")} className={inputClass}><option value="">{types.data?.length ? "Select type (optional)" : "No types configured"}</option>{types.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Responsible branch (optional)", "branch_id", <select id="edit-branch_id" value={form.branch_id} onChange={setValue("branch_id")} className={inputClass}><option value="">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>)}
               {editField("Severity", "severity", <select id="edit-severity" value={form.severity} onChange={setValue("severity")} className={inputClass}><option value="">Select severity</option>{SEVERITIES.map((value) => <option key={value}>{value}</option>)}</select>)}
               {editField("Currency", "currency", <input id="edit-currency" minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.currency} onChange={setValue("currency")} className={inputClass} />)}
@@ -374,9 +377,9 @@ export default function IncidentDetails() {
           <dl className="grid gap-x-6 gap-y-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
             <Detail label="Detection date" value={incident.date_detected ? dateText(incident.date_detected) : importedValue("date_detected", null)} />
             <Detail label="Channel" value={importedValue("channel", incident.channel)} />
-            <Detail label="Fraud category" value={importedValue("category", incident.fraud_category)} />
-            <Detail label="Fraud type" value={importedValue("fraud_type", incident.fraud_type)} />
-            <Detail label="Primary department for incident type" value={incident.primary_department_name ?? "Not configured"} />
+            <Detail label="Fraud Category" value={importedValue("category", incident.fraud_category)} />
+            <Detail label="Fraud Type" value={importedValue("fraud_type", incident.fraud_type)} />
+            <Detail label="Primary department for Fraud Category" value={incident.primary_department_name ?? "Not configured"} />
             {incident.ownership_needs_review && <p role="status" className="text-sm text-warning">This incident type has conflicting preserved legacy department mappings. An administrator should review the ownership history; no department was selected automatically.</p>}
             <Detail label="Severity" value={importedValue("severity", incident.severity)} />
             <Detail label="Incident date" value={incident.incident_date ? dateText(incident.incident_date) : importedValue("date_detected", null)} />

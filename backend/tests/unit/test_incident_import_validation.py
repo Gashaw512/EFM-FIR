@@ -1,7 +1,7 @@
 import csv
 import io
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import Mock
 
@@ -117,7 +117,23 @@ def test_explicit_subtype_mapping_to_another_category_is_blocked():
     analysis = analyze_import(_session(category=category, subtype=subtype), "legacy.csv", _content(source), "ETB",
                               reference_mappings={"fraud_type": {"Card Cloning": str(subtype.id)}})
     assert analysis.preview.rejected_rows == 1
-    assert any("does not belong" in error.message for error in analysis.preview.issues)
+    assert any("different Fraud Category" in error.message for error in analysis.preview.issues)
+
+
+def test_independent_fraud_category_can_be_used_with_any_active_fraud_type():
+    fraud_type = FraudType(id=uuid.uuid4(), name="Guarantee Commission Discrepancy", code="GCD", is_active=True)
+    category = FraudSubtype(id=uuid.uuid4(), fraud_type_id=None, name="Internal", is_active=True)
+    source = _base_row(**{"Fraud Category": "Guarantee Commission Discrepancy", "Fraud Type": "Internal"})
+    analysis = analyze_import(
+        _session(category=fraud_type, subtype=category), "legacy.csv", _content(source), "ETB",
+        reference_mappings={
+            "category": {"Guarantee Commission Discrepancy": str(fraud_type.id)},
+            "fraud_type": {"Internal": str(category.id)},
+        },
+    )
+    assert analysis.preview.rejected_rows == 0
+    assert analysis.importable_rows[0]["category"] is fraud_type
+    assert analysis.importable_rows[0]["subtype"] is category
 
 
 def test_reference_suggestion_is_review_only_and_inactive_mapping_is_rejected():
@@ -177,6 +193,72 @@ def test_duplicate_source_ids_warn_and_receive_system_ids_without_losing_source_
     assert existing_analysis.preview.rejected_rows == 0
     assert existing_analysis.importable_rows[0]["incident_ref"] is None
     assert existing_analysis.importable_rows[0]["source_incident_ref"] == "ALREADY-REGISTERED"
+
+
+def test_import_rechecks_existing_source_id_and_allocates_from_selected_fraud_category(monkeypatch):
+    from app.api import incidents as incident_api
+
+    fraud_category = FraudType(id=uuid.uuid4(), name="Guarantee Commission Discrepancy", code="GC", is_active=True)
+    source_id = "WEG-GC-013"
+    db = Mock()
+    db.scalar.return_value = uuid.uuid4()
+    allocated = []
+    monkeypatch.setattr(incident_api.svc, "_allocate_reference", lambda session, category_id: allocated.append(category_id) or "WEG-GC-014")
+    assigned, was_collision = incident_api._import_reference(db, {
+        "incident_ref": source_id, "category": fraud_category,
+    })
+    assert assigned == "WEG-GC-014"
+    assert was_collision is True
+    assert allocated == [fraud_category.id]
+
+
+def test_import_draft_file_and_edits_persist_for_owner_and_are_hidden_from_other_users():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from app.api import incidents as incident_api
+    from app.api.deps import AuthContext, get_auth_context
+    from app.db.session import get_db
+    from app.models import IncidentImportDraft
+
+    owner_id = uuid.uuid4()
+    db = Mock()
+    rows = {}
+    db.scalar.side_effect = lambda statement: len(rows)
+    db.get.side_effect = lambda model, row_id: rows.get(row_id) if model is IncidentImportDraft else None
+    def add(row):
+        row.id = uuid.uuid4()
+        rows[row.id] = row
+    db.add.side_effect = add
+    db.commit.return_value = None
+    db.refresh.side_effect = lambda row: (
+        setattr(row, "created_at", datetime.now(UTC)),
+        setattr(row, "updated_at", datetime.now(UTC)),
+    )
+    db.scalars.return_value.all.return_value = []
+
+    app = FastAPI()
+    app.include_router(incident_api.router, prefix="/api")
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=owner_id), permissions={"incident.create"}, jti="synthetic-import-draft",
+        token_expires_at=datetime.now(UTC),
+    )
+    app.dependency_overrides[get_db] = lambda: db
+    client = TestClient(app)
+    content = b"Incident ID,Description\nSYN-001,Synthetic row\n"
+    response = client.post("/api/incidents/import/drafts", files={"file": ("synthetic.csv", content, "text/csv")},
+                           data={"state": '{"currencyOverride":"ETB"}'})
+    assert response.status_code == 201
+    draft = response.json()
+    assert draft["filename"] == "synthetic.csv"
+    assert draft["state"] == {"currencyOverride": "ETB"}
+    assert client.get(f"/api/incidents/import/drafts/{draft['id']}/file").content == content
+
+    app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user=SimpleNamespace(id=uuid.uuid4()), permissions={"incident.create"}, jti="other-synthetic-user",
+        token_expires_at=datetime.now(UTC),
+    )
+    assert client.get(f"/api/incidents/import/drafts/{draft['id']}/file").status_code == 404
 
 
 def test_invalid_date_is_incomplete_with_original_cell_preserved():
@@ -242,7 +324,7 @@ def test_row_correction_references_must_be_active_and_subtype_must_match_categor
     analysis = analyze_import(_session(category=category, subtype=subtype), "legacy.csv", _content(source),
                               row_corrections={2: {"fraud_type": str(subtype.id)}})
     assert analysis.preview.rejected_rows == 1
-    assert any("does not belong" in issue.message for issue in analysis.preview.issues)
+    assert any("different Fraud Category" in issue.message for issue in analysis.preview.issues)
     with pytest.raises(ImportFileError, match="active EFM-FIR reference"):
         analyze_import(_session(category=category), "legacy.csv", _content(source),
                        row_corrections={2: {"category": str(uuid.uuid4())}})

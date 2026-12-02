@@ -29,8 +29,8 @@ export default function Reports() {
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
   const categories = useQuery({ queryKey: ["report-categories"], queryFn: async () => (await api.get<Ref[]>("/reference/fraud-types")).data });
-  const subtypes = useQuery({ queryKey: ["report-subtypes", filters.categoryId], enabled: !!filters.categoryId,
-    queryFn: async () => (await api.get<Ref[]>("/reference/fraud-subtypes", { params: { fraud_type_id: filters.categoryId } })).data });
+  const subtypes = useQuery({ queryKey: ["report-categories"],
+    queryFn: async () => (await api.get<Ref[]>("/reference/fraud-subtypes")).data });
   const branches = useQuery({ queryKey: ["report-branches"], queryFn: async () => (await api.get<Ref[]>("/reference/branches")).data });
   const statuses = useQuery({ queryKey: ["report-statuses"], queryFn: async () => (await api.get<Ref[]>("/reference/statuses")).data });
   const channels = useQuery({ queryKey: ["report-channels"], queryFn: async () => (await api.get<string[]>("/reference/channels")).data });
@@ -134,8 +134,8 @@ export default function Reports() {
       <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
         <label className="text-sm font-medium text-ink">Detection date from<input type="date" className={`${inputClass} mt-1`} value={filters.from} onChange={update("from")} /></label>
         <label className="text-sm font-medium text-ink">Detection date to<input type="date" className={`${inputClass} mt-1`} value={filters.to} onChange={update("to")} /></label>
-        <label className="text-sm font-medium text-ink">Fraud incident type<select className={`${inputClass} mt-1`} value={filters.categoryId} onChange={(e) => setFilters((f) => ({ ...f, categoryId: e.target.value, subtypeId: "" }))}><option value="">All types</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className="text-sm font-medium text-ink">Fraud subtype<select className={`${inputClass} mt-1`} value={filters.subtypeId} onChange={update("subtypeId")} disabled={!filters.categoryId || subtypes.isLoading}><option value="">All subtypes</option>{subtypes.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="text-sm font-medium text-ink">Fraud Type<select className={`${inputClass} mt-1`} value={filters.categoryId} onChange={(e) => setFilters((f) => ({ ...f, categoryId: e.target.value, subtypeId: "" }))}><option value="">All Fraud Types</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="text-sm font-medium text-ink">Fraud Category<select className={`${inputClass} mt-1`} value={filters.subtypeId} onChange={update("subtypeId")} disabled={subtypes.isLoading}><option value="">All Fraud Categories</option>{subtypes.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="text-sm font-medium text-ink">Responsible branch<select className={`${inputClass} mt-1`} value={filters.branchId} onChange={update("branchId")}><option value="">All branches</option><option value="__unassigned">Not specified</option>{branches.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="text-sm font-medium text-ink">Incident status<select className={`${inputClass} mt-1`} value={filters.statusId} onChange={update("statusId")}><option value="">All statuses</option>{statuses.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="text-sm font-medium text-ink">Severity<select className={`${inputClass} mt-1`} value={filters.severity} onChange={update("severity")}><option value="">All levels</option>{["Low", "Medium", "High", "Critical"].map((value) => <option key={value}>{value}</option>)}</select></label>
@@ -146,7 +146,7 @@ export default function Reports() {
       {subtypes.error && <div className="px-5 pb-3"><ErrorState message={errorMessage(subtypes.error)} onRetry={() => void subtypes.refetch()} /></div>}
       <div className="flex flex-wrap items-end justify-between gap-4 border-t border-line px-5 py-4">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="text-sm font-medium text-ink">Summary report<select className={`${inputClass} mt-1 min-w-64`} value={report} onChange={(e) => setReport(e.target.value)}><option value="fraud_category">Fraud category</option><option value="fraud_type">Fraud subtype</option><option value="branch">Responsible branch</option><option value="severity">Severity</option><option value="status">Incident status</option><option value="financial">Financial impact by currency</option><option value="monthly_trend">Monthly incident trend</option><option value="monthly_financial">Monthly financial loss by currency</option><option value="monthly_recovery">Monthly recovery by currency</option></select></label>
+          <label className="text-sm font-medium text-ink">Summary report<select className={`${inputClass} mt-1 min-w-64`} value={report} onChange={(e) => setReport(e.target.value)}><option value="fraud_category">Fraud Type</option><option value="fraud_type">Fraud Category</option><option value="branch">Responsible branch</option><option value="severity">Severity</option><option value="status">Incident status</option><option value="financial">Financial impact by currency</option><option value="monthly_trend">Monthly incident trend</option><option value="monthly_financial">Monthly financial loss by currency</option><option value="monthly_recovery">Monthly recovery by currency</option></select></label>
           <button type="button" onClick={reset} className="rounded-md border border-line px-4 py-2 text-sm font-medium text-ink">Reset filters</button>
         </div>
         {canExport ? <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || invalidRange} onClick={() => void download()} className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"><Download size={16} />Incident register CSV</button><button type="button" disabled={busy || invalidRange} onClick={() => void download(report)} className="inline-flex items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-ink-strong disabled:opacity-50"><Download size={16} />{busy ? "Preparing export" : "Download summary"}</button></div> : <p className="text-sm text-ink-muted">Your role can view reports but does not include export permission.</p>}
@@ -171,7 +171,7 @@ export default function Reports() {
     </section>}
     <div className="mt-4 rounded-md bg-surface-alt p-4 text-sm text-ink-muted">
       <p className="font-medium text-ink-strong">Report coverage</p>
-      <p className="mt-1">Incident, category, subtype, branch, severity, status, financial, trend, victim history, people and organization history, indicator history, and shared-record reports are available to roles with the required report and export permissions.</p>
+      <p className="mt-1">Reports cover incidents, Fraud Types, Fraud Categories, branches, severity, status, financial trends, victim history, people and organizations, indicators, and shared records when your role permits access.</p>
     </div>
     {!canExport && !can("report.view") && <EmptyState title="Reports are unavailable" description="Your account does not have report access." />}
   </div>;

@@ -106,7 +106,7 @@ def test_membership_date_windows_detect_future_overlap_and_allow_sequential_assi
     assert not _windows_overlap(date(2026, 1, 1), date(2026, 6, 30), date(2026, 7, 1), None)
 
 
-def test_scenario_category_and_subtype_must_match_existing_active_reference():
+def test_scenario_fraud_type_accepts_independent_category_and_rejects_other_type_category():
     type_id, subtype_id = uuid4(), uuid4()
     fraud_type = SimpleNamespace(id=type_id, is_active=True)
     subtype = SimpleNamespace(id=subtype_id, is_active=True, fraud_type_id=type_id)
@@ -121,11 +121,15 @@ def test_scenario_category_and_subtype_must_match_existing_active_reference():
 
     resolved_type, resolved_subtype = _validate_type_pair(FakeDb(), type_id, subtype_id)
     assert resolved_type is fraud_type and resolved_subtype is subtype
+    subtype.fraud_type_id = None
+    resolved_type, resolved_subtype = _validate_type_pair(FakeDb(), type_id, subtype_id)
+    assert resolved_type is fraud_type and resolved_subtype is subtype
     subtype.fraud_type_id = uuid4()
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as error:
         _validate_type_pair(FakeDb(), type_id, subtype_id)
     assert error.value.status_code == 422
+    assert "different Fraud Category" in error.value.detail
 
 
 def test_incident_scenario_is_required_when_a_matching_active_scenario_exists(monkeypatch):

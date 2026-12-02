@@ -24,6 +24,7 @@ from app.models.coordination import (
     CoordinationAssignment, CoordinationAttachment, CoordinationEvent, CoordinationRequest, CoordinationResponse, CoordinationReview,
 )
 from app.models.notification import NotificationDelivery, NotificationEvent
+from app.models.incident_import_draft import IncidentImportDraft
 
 __all__ = [
     "AppUser", "Permission", "RevokedToken", "Role", "RolePermission", "UserRole",
@@ -38,4 +39,5 @@ __all__ = [
     "FraudTypeSupportingDepartment",
     "CoordinationRequest", "CoordinationAssignment", "CoordinationResponse", "CoordinationEvent", "CoordinationReview", "CoordinationAttachment",
     "NotificationEvent", "NotificationDelivery",
+    "IncidentImportDraft",
 ]

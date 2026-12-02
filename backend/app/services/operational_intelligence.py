@@ -32,7 +32,7 @@ ALLOWED_CAPABILITIES = {
 }
 CAPABILITY_LABELS = {
     "incident_count": "Incident counts", "status_distribution": "Incidents by status",
-    "fraud_type_distribution": "Incidents by Fraud Type", "fraud_subtype_distribution": "Incidents by Fraud Subtype",
+    "fraud_type_distribution": "Incidents by Fraud Category", "fraud_subtype_distribution": "Incidents by Fraud Type",
     "branch_distribution": "Incidents by branch", "channel_distribution": "Incidents by reporting channel",
     "severity_distribution": "Incidents by severity", "monthly_trend": "Monthly incident trend",
     "financial_totals_by_currency": "Financial totals by original currency",
@@ -98,7 +98,7 @@ def source_summary(db: Session) -> dict[str, Any]:
         "capability_labels": CAPABILITY_LABELS,
         "capability_access": CAPABILITY_ACCESS,
         "supported_data_domains": [
-            "Incident counts and statuses", "Fraud Types and Subtypes", "Branch and reporting channel",
+            "Incident counts and statuses", "Fraud Categories and Fraud Types", "Branch and reporting channel",
             "Severity and recorded financial fields by currency", "Permission-scoped coordination requests and responses",
         ],
         "enabled_capabilities": config["enabled_capabilities"],
@@ -164,7 +164,7 @@ def interpret_question(question: str) -> tuple[str, dict[str, Any]]:
     if any(term in text for term in ("coordination", "departmental request", "department request", "pending request", "overdue request", "outstanding request", "open request", "awaiting response", "request backlog", "departmental workload")):
         intent = "overdue_coordination" if "overdue" in text else "coordination_workload"
     elif "compare" in text or "comparison" in text or " versus " in f" {text} ":
-        requested_breakdown = ("fraud type", "category", "branch", "channel", "severity", "status", "currency")
+        requested_breakdown = ("fraud category", "fraud type", "branch", "channel", "severity", "status", "currency")
         intent = "unsupported" if any(dimension in text for dimension in requested_breakdown) else "period_comparison"
     elif any(term in text for term in ("monthly financial", "monthly loss", "monthly recovery", "monthly exposure", "monthly amount involved")):
         intent = "monthly_financial_by_currency"
@@ -172,9 +172,9 @@ def interpret_question(question: str) -> tuple[str, dict[str, Any]]:
         intent = "financial_totals_by_currency"
     elif any(term in text for term in ("monthly trend", "incident trend", "trend for", "trend over", "by month")):
         intent = "monthly_trend"
-    elif any(term in text for term in ("subtype", "subtypes", "sub-category", "sub category")):
+    elif any(term in text for term in ("subtype", "subtypes", "fraud type", "fraud types", "sub-category", "sub category")):
         intent = "fraud_subtype_distribution"
-    elif any(term in text for term in ("fraud type", "fraud types", "category", "categories", "fraud category")):
+    elif any(term in text for term in ("fraud category", "fraud categories", "category", "categories")):
         intent = "fraud_type_distribution"
     elif any(term in text for term in ("branch", "branches", "by location")):
         intent = "branch_distribution"
@@ -304,7 +304,7 @@ def execute_question(*, db: Session, question: str, user_id, permissions: set[st
             "monthly_trend": charts.monthly,
         }[intent]
         results = {"items": _rows(chart_points)}
-        label = {"fraud_type_distribution": "Fraud Type", "fraud_subtype_distribution": "Fraud Subtype", "branch_distribution": "Branch", "channel_distribution": "Reporting channel", "severity_distribution": "Severity", "status_distribution": "Incident status", "monthly_trend": "Month"}[intent]
+        label = {"fraud_type_distribution": "Fraud Category", "fraud_subtype_distribution": "Fraud Type", "branch_distribution": "Branch", "channel_distribution": "Reporting channel", "severity_distribution": "Severity", "status_distribution": "Incident status", "monthly_trend": "Month"}[intent]
         answer = f"{label} distribution for the selected reporting period." if intent != "monthly_trend" else "Monthly incident trend for the selected reporting period."
         kind = "analytics"
 
