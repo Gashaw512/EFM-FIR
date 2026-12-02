@@ -1,5 +1,13 @@
 # EFM-FIR Status
 
+## Navigation consolidation on merged master (2026-12-02)
+
+- The sidebar is grouped into Dashboard, Incident Registry, Departmental Coordination, Historical Intelligence, EFM Intelligence, Reports & Analytics, and Administration. Administration contains Reference Data, User and Role Management, Notifications, AI Intelligence Administration, and System Status & Audit. The combined status/audit link routes to the page allowed by the user's existing permission.
+- Historical Intelligence, People & Organizations, Victim Registry, and Indicator Search are linked through a contextual sub-navigation on their existing pages. Their original routes, direct URL guards, and independent permissions remain unchanged. System Status and Audit Trail are likewise linked contextually without merging their route guards.
+- Employee EFM Intelligence now presents the operational assistant only. The fictional workspace remains on a separately labelled, permission-guarded `/efm-intelligence/demo` route; ordinary operational assistant visits no longer query the demo status or synthetic analytics endpoints.
+- Notifications accurately reports the outbox/worker as implemented but workflow event hooks and recipient policies as not connected; editable templates are not implemented. Migration `0016` remains unapplied unless separately confirmed by deployment operations. See [Notification Engine](docs/NOTIFICATION_ENGINE.md) and [Email Delivery Configuration](docs/EMAIL_DELIVERY_CONFIGURATION.md). AI settings remain solely under Administration → AI Intelligence Administration.
+- This change alters navigation presentation only; it does not alter role grants, backend authorization, database records, or migrations. `npm run test:intelligence-chat` passed; `npm run build` passed TypeScript and Vite (2,318 modules); `git diff --check` passed. The integration script is source-level, not a browser permission test. No backend tests were needed because backend code did not change.
+
 ## Operational AI integration and administration separation (2026-12-01)
 
 - Employee EFM Intelligence is limited to the Assistant and the separately labeled fictional Demonstration workspace. AI configuration is on the canonical `/ai-governance` page under Administration, protected by the existing `system.health.manage` route and backend permission checks. Notifications remains separate.

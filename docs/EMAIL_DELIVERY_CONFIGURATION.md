@@ -1,6 +1,6 @@
 # EFM-FIR Email Delivery Configuration
 
-Email Delivery is available to users with the existing `system.health.manage` permission under **EFM Intelligence → Email Delivery**. It configures an SMTP or approved Exchange relay for explicit administrator testing. This increment does not send automatic incident or coordination notifications.
+Email settings are available to authorized administrators under **Administration → Notifications → Email Settings** (`system.health.manage`). They configure an SMTP or approved Exchange relay for explicit administrator testing. Business workflow email is not active: no incident, account, or coordination event hooks or approved recipient rules are connected.
 
 ## Stored settings and credentials
 

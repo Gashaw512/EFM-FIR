@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import Layout from "./components/Layout";
-import { NAV_ITEMS } from "./components/navigation";
+import { NAV_ITEMS, resolveNavPath } from "./components/navigation";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { useAuth } from "./lib/auth";
 import { LoadingState } from "./components/ui";
@@ -31,7 +31,7 @@ function Home() {
   const { can } = useAuth();
   if (can("incident.view") || can("incident.oversight.view")) return <Dashboard />;
   const first = NAV_ITEMS.find((n) => n.permission ? can(n.permission) : n.anyPermissions ? n.anyPermissions.some(can) : true);
-  return first ? <Navigate to={first.path} replace /> : <Unauthorized />;
+  return first ? <Navigate to={resolveNavPath(first, can)} replace /> : <Unauthorized />;
 }
 
 export default function App() {
@@ -51,6 +51,9 @@ export default function App() {
           </Route>
             <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view", "coordination.request.view"]} />}>
             <Route path="efm-intelligence" element={<EfmIntelligence />} />
+          </Route>
+          <Route element={<ProtectedRoute anyPermissions={["incident.view", "incident.oversight.view", "report.view"]} />}>
+            <Route path="efm-intelligence/demo" element={<EfmIntelligence demonstrationOnly />} />
           </Route>
           <Route element={<ProtectedRoute permission="entity.view" />}>
             <Route path="entities" element={<EntityRegistry />} />
