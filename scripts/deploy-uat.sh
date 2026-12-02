@@ -300,7 +300,6 @@ cd "$APP_DIR"
 sudo systemctl is-active --quiet "$SERVICE" || fail "Backend service became inactive before activation."
 curl --fail --silent --show-error "$HEALTH_URL" >/dev/null || fail "Backend health check failed before activation."
 sudo nginx -t
-sudo test -d "$FRONTEND" && sudo test -w "$FRONTEND" || fail "Frontend directory is not writable by deployment."
 
 STAGE="DATABASE REVISION CHECK"
 log "CHECK ALEMBIC HEADS AND DATABASE REVISION"
@@ -314,14 +313,62 @@ REVISION_OUTPUT="$(sudo bash -c '
     "$3" heads
     printf '%s\n' '__CURRENT__'
     "$3" current
+    printf '%s\n' '__HISTORY__'
+    "$3" history --verbose
 ' _ "$RELEASE/backend" "$MIGRATION_ENV" "$OLD_VENV/bin/alembic")"
-printf '%s\n' "$REVISION_OUTPUT" | sed -E 's/^__HEADS__$|^__CURRENT__$//' | sed '/^[[:space:]]*$/d'
+printf '%s\n' "$REVISION_OUTPUT" | sed -E 's/^__HEADS__$|^__CURRENT__$|^__HISTORY__$//' | sed '/^[[:space:]]*$/d'
 HEADS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__HEADS__$/ { section="heads"; next } /^__CURRENT__$/ { section="current"; next } section=="heads" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
-CURRENT_REVISIONS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__CURRENT__$/ { section="current"; next } section=="current" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
+CURRENT_REVISIONS="$(printf '%s\n' "$REVISION_OUTPUT" | awk '/^__CURRENT__$/ { section="current"; next } /^__HISTORY__$/ { section="history"; next } section=="current" && $1 ~ /^[[:alnum:]_]+$/ { print $1 }' | sort -u)"
 [[ -n "$HEADS" ]] || fail "Alembic did not report a migration head."
 [[ "$(printf '%s\n' "$HEADS" | wc -l)" -eq 1 ]] || fail "Expected exactly one Alembic head; resolve multiple heads before deployment."
+[[ -n "$CURRENT_REVISIONS" ]] || fail "The database must have exactly one current Alembic revision; no current revision was reported."
+[[ "$(printf '%s\n' "$CURRENT_REVISIONS" | wc -l)" -eq 1 ]] || fail "The database has multiple current Alembic revisions; resolve the migration state before deployment."
+
+TARGET_HEAD="$HEADS"
+CURRENT_REVISION="$CURRENT_REVISIONS"
+HISTORY_MAP="$(printf '%s\n' "$REVISION_OUTPUT" | awk '
+    /^__HISTORY__$/ { in_history=1; next }
+    !in_history { next }
+    /^Rev:/ { revision=$2; next }
+    /^Parent:/ {
+        parents=$2
+        for (i=3; i<=NF; i++) parents=parents " " $i
+        gsub(/,/, " ", parents)
+        print revision "|" parents
+    }
+')"
+declare -A ALEMBIC_PARENTS=()
+while IFS='|' read -r revision parents; do
+    [[ -n "$revision" ]] || continue
+    ALEMBIC_PARENTS["$revision"]="$parents"
+done <<< "$HISTORY_MAP"
+
+[[ -n "${ALEMBIC_PARENTS[$CURRENT_REVISION]+present}" ]] ||
+    fail "Database revision $CURRENT_REVISION is not present in this application's migration history."
+[[ -n "${ALEMBIC_PARENTS[$TARGET_HEAD]+present}" ]] ||
+    fail "Target migration head $TARGET_HEAD is not present in the application's migration history."
+
+declare -A VISITED_REVISIONS=()
+REVISION_QUEUE=("$TARGET_HEAD")
+CURRENT_IS_ANCESTOR=0
+while ((${#REVISION_QUEUE[@]} > 0)); do
+    revision="${REVISION_QUEUE[0]}"
+    REVISION_QUEUE=("${REVISION_QUEUE[@]:1}")
+    [[ -n "${VISITED_REVISIONS[$revision]+visited}" ]] && continue
+    VISITED_REVISIONS["$revision"]=1
+    if [[ "$revision" == "$CURRENT_REVISION" ]]; then
+        CURRENT_IS_ANCESTOR=1
+        break
+    fi
+    for parent in ${ALEMBIC_PARENTS[$revision]}; do
+        [[ -n "$parent" && "$parent" != "<base>" ]] && REVISION_QUEUE+=("$parent")
+    done
+done
+[[ "$CURRENT_IS_ANCESTOR" -eq 1 ]] ||
+    fail "Database revision $CURRENT_REVISION is not an ancestor of target head $TARGET_HEAD; the migration path is incompatible."
+
 DATABASE_BEHIND=0
-if [[ "$CURRENT_REVISIONS" != "$HEADS" ]]; then DATABASE_BEHIND=1; fi
+if [[ "$CURRENT_REVISION" != "$TARGET_HEAD" ]]; then DATABASE_BEHIND=1; fi
 if [[ "$RUN_MIGRATIONS" == "NO" && "$DATABASE_BEHIND" -eq 1 ]]; then
     fail "Database revision is behind the approved application's Alembic head. No activation occurred. Obtain migration approval and rerun with RUN_MIGRATIONS=YES."
 fi
