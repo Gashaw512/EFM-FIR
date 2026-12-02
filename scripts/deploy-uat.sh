@@ -16,7 +16,6 @@ SERVICE="efm-fir"
 SERVICE_USER="efmfir"
 SERVICE_GROUP="efmfir"
 NGINX_USER="www-data"
-NGINX_GROUP="www-data"
 DATABASE_NAME="efm_fir"
 HEALTH_URL="http://127.0.0.1:8000/api/health"
 DB_HEALTH_URL="http://127.0.0.1:8000/api/health/db"
@@ -54,6 +53,7 @@ verify_frontend_permissions() {
     sudo -u "$NGINX_USER" test -x /var
     sudo -u "$NGINX_USER" test -x /var/www
     sudo -u "$NGINX_USER" test -x "$FRONTEND"
+    sudo -u "$NGINX_USER" test -x "$FRONTEND/assets"
     sudo -u "$NGINX_USER" test -r "$FRONTEND/index.html"
     inaccessible="$(sudo -u "$NGINX_USER" find "$FRONTEND" -type d ! -executable -print -quit)"
     if [[ -n "$inaccessible" ]]; then
@@ -68,7 +68,7 @@ verify_frontend_permissions() {
 }
 
 set_frontend_permissions() {
-    sudo chown -R "fraud:$NGINX_GROUP" "$FRONTEND"
+    sudo chgrp -R www-data "$FRONTEND"
     sudo find "$FRONTEND" -type d -exec chmod 0750 {} +
     sudo find "$FRONTEND" -type f -exec chmod 0640 {} +
     verify_frontend_permissions
