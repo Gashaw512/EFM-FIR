@@ -20,6 +20,10 @@ DATABASE_NAME="efm_fir"
 HEALTH_URL="http://127.0.0.1:8000/api/health"
 DB_HEALTH_URL="http://127.0.0.1:8000/api/health/db"
 FRONTEND_URL="http://172.16.23.22:8081"
+BACKEND_READY_ATTEMPTS=30
+BACKEND_READY_INTERVAL=2
+HEALTH_REQUEST_TIMEOUT=4
+DATABASE_READY_ATTEMPTS=5
 
 RUN_MIGRATIONS="${RUN_MIGRATIONS:-NO}"
 
@@ -30,6 +34,7 @@ OLD_VENV=""
 BUILD_ROOT=""
 BUILD_DIST=""
 FRONTEND_BACKUP=""
+FRONTEND_BACKUP_CHECKSUM=""
 COMMIT=""
 STAGE="INITIAL VALIDATION"
 
@@ -74,9 +79,100 @@ set_frontend_permissions() {
     verify_frontend_permissions
 }
 
+# Validate the built/preserved frontend without depending on Nginx. This is used
+# before a backup is trusted and again before a backup is restored.
+verify_frontend_tree() {
+    local root="$1" html asset asset_path asset_file js_seen=0 css_seen=0
+    sudo test -s "$root/index.html" || { echo "ERROR: Frontend index is missing or empty: $root/index.html" >&2; return 1; }
+    html="$(sudo cat "$root/index.html")" || return 1
+
+    while IFS= read -r asset; do
+        [[ -n "$asset" ]] || continue
+        asset_path="${asset%%\?*}"
+        [[ "$asset_path" != *"://"* && "/$asset_path/" != *"/../"* ]] || {
+            echo "ERROR: Frontend index contains an unsafe asset path." >&2
+            return 1
+        }
+        asset_file="$root/${asset_path#/}"
+        sudo test -s "$asset_file" || {
+            echo "ERROR: Referenced frontend asset is missing or empty: $asset_path" >&2
+            return 1
+        }
+        case "$asset_path" in
+            *.js) js_seen=1 ;;
+            *.css) css_seen=1 ;;
+        esac
+    done < <(printf '%s' "$html" | grep -oE '(src|href)="[^"]+\.(js|css)(\?[^" ]*)?"' | cut -d '"' -f 2 || true)
+
+    [[ "$js_seen" -eq 1 ]] || { echo "ERROR: Frontend index does not reference a JavaScript asset: $root" >&2; return 1; }
+    [[ "$css_seen" -eq 1 ]] || { echo "ERROR: Frontend index does not reference a CSS asset: $root" >&2; return 1; }
+}
+
+frontend_tree_checksum() {
+    local root="$1"
+    sudo bash -c 'set -Eeuo pipefail; cd "$1"; find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum' _ "$root" | cut -d ' ' -f 1
+}
+
+create_frontend_backup() {
+    local source_checksum backup_checksum
+    sudo test -d "$FRONTEND" || { echo "ERROR: Current frontend directory is missing." >&2; return 1; }
+    verify_frontend_tree "$FRONTEND" || { echo "ERROR: Current frontend is incomplete; refusing to create a rollback backup." >&2; return 1; }
+    sudo test ! -e "$FRONTEND_BACKUP" || { echo "ERROR: Frontend backup destination already exists; refusing to overwrite it: $FRONTEND_BACKUP" >&2; return 1; }
+    sudo cp -a "$FRONTEND" "$FRONTEND_BACKUP" || { echo "ERROR: Could not copy the current frontend to its backup." >&2; return 1; }
+    verify_frontend_tree "$FRONTEND_BACKUP" || { echo "ERROR: Previous frontend backup is incomplete or references missing assets." >&2; return 1; }
+    sudo test -r "$FRONTEND_BACKUP/index.html" || { echo "ERROR: Privileged deployment process cannot read the frontend backup." >&2; return 1; }
+    source_checksum="$(frontend_tree_checksum "$FRONTEND")" || { echo "ERROR: Could not checksum the current frontend." >&2; return 1; }
+    backup_checksum="$(frontend_tree_checksum "$FRONTEND_BACKUP")" || { echo "ERROR: Could not checksum the frontend backup." >&2; return 1; }
+    [[ -n "$source_checksum" && "$source_checksum" == "$backup_checksum" ]] || {
+        echo "ERROR: Frontend backup checksum does not match the current frontend." >&2
+        return 1
+    }
+    FRONTEND_BACKUP_CHECKSUM="$backup_checksum"
+    FRONTEND_BACKUP_CREATED=1
+    echo "Verified frontend backup: $FRONTEND_BACKUP (SHA-256 manifest $FRONTEND_BACKUP_CHECKSUM)."
+}
+
+wait_for_backend_ready() {
+    local attempt service_state http_status="unavailable"
+    for ((attempt = 1; attempt <= BACKEND_READY_ATTEMPTS; attempt++)); do
+        service_state="$(sudo systemctl is-active "$SERVICE" 2>/dev/null || true)"
+        if [[ "$service_state" == "active" ]]; then
+            http_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                --connect-timeout "$HEALTH_REQUEST_TIMEOUT" --max-time "$HEALTH_REQUEST_TIMEOUT" \
+                "$HEALTH_URL" 2>/dev/null || true)"
+            if [[ "$http_status" == "200" ]]; then
+                echo "Backend is ready (HTTP 200; attempt $attempt/$BACKEND_READY_ATTEMPTS)."
+                return 0
+            fi
+        fi
+        if (( attempt < BACKEND_READY_ATTEMPTS )); then sleep "$BACKEND_READY_INTERVAL"; fi
+    done
+
+    service_state="$(sudo systemctl is-active "$SERVICE" 2>/dev/null || true)"
+    echo "ERROR: Backend did not become ready after $BACKEND_READY_ATTEMPTS checks (service=$service_state, health HTTP=${http_status:-unavailable})." >&2
+    sudo systemctl status "$SERVICE" --no-pager -l >&2 || true
+    return 1
+}
+
+check_database_health() {
+    local attempt http_status="unavailable"
+    for ((attempt = 1; attempt <= DATABASE_READY_ATTEMPTS; attempt++)); do
+        http_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout "$HEALTH_REQUEST_TIMEOUT" --max-time "$HEALTH_REQUEST_TIMEOUT" \
+            "$DB_HEALTH_URL" 2>/dev/null || true)"
+        if [[ "$http_status" == "200" ]]; then
+            echo "Database health check passed (HTTP 200)."
+            return 0
+        fi
+        if (( attempt < DATABASE_READY_ATTEMPTS )); then sleep "$BACKEND_READY_INTERVAL"; fi
+    done
+    echo "ERROR: Database health check failed after $DATABASE_READY_ATTEMPTS checks (HTTP=${http_status:-unavailable})." >&2
+    return 1
+}
+
 verify_frontend_http() {
     local html asset asset_url code js_seen=0 css_seen=0
-    html="$(curl --fail --silent --show-error "$FRONTEND_URL/")" || return 1
+    html="$(curl --fail --silent --show-error --connect-timeout "$HEALTH_REQUEST_TIMEOUT" --max-time "$HEALTH_REQUEST_TIMEOUT" "$FRONTEND_URL/")" || return 1
     [[ -n "$html" ]] || { echo "ERROR: Frontend returned an empty index.html." >&2; return 1; }
 
     while IFS= read -r asset; do
@@ -86,7 +182,7 @@ verify_frontend_http() {
         else
             asset_url="${FRONTEND_URL%/}/$asset"
         fi
-        code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$asset_url")" || return 1
+        code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout "$HEALTH_REQUEST_TIMEOUT" --max-time "$HEALTH_REQUEST_TIMEOUT" "$asset_url")" || return 1
         [[ "$code" == "200" ]] || { echo "ERROR: Frontend asset returned HTTP $code: $asset" >&2; return 1; }
         case "$asset" in
             *.js|*.js\?*) js_seen=1 ;;
@@ -99,7 +195,7 @@ verify_frontend_http() {
 }
 
 rollback() {
-    local original_status="$1"
+    local original_status="$1" backup_checksum=""
     echo
     echo "============================================================"
     echo "DEPLOYMENT FAILURE: ROLLBACK CHECK"
@@ -112,16 +208,29 @@ rollback() {
         echo "Inspect the database revision, active release, and preserved backup before recovery."
     else
         if [[ "$FRONTEND_PUBLISH_ATTEMPTED" -eq 1 ]]; then
-            if [[ "$FRONTEND_BACKUP_CREATED" -eq 1 && -d "$FRONTEND_BACKUP" ]]; then
-                echo "Restoring previous frontend..."
-                if sudo rsync -a --delete "$FRONTEND_BACKUP/" "$FRONTEND/"; then
-                    set_frontend_permissions && verify_frontend_http
-                    if [[ $? -eq 0 ]]; then echo "Previous frontend restored and verified."; else echo "ERROR: Restored frontend verification failed."; fi
+            echo "Frontend rollback state: backup_created=$FRONTEND_BACKUP_CREATED, backup_path=${FRONTEND_BACKUP:-NOT SET}, publish_attempted=$FRONTEND_PUBLISH_ATTEMPTED."
+            if [[ "$FRONTEND_BACKUP_CREATED" -eq 1 && -n "$FRONTEND_BACKUP" && -d "$FRONTEND_BACKUP" && -n "$FRONTEND_BACKUP_CHECKSUM" ]]; then
+                if verify_frontend_tree "$FRONTEND_BACKUP"; then
+                    backup_checksum="$(frontend_tree_checksum "$FRONTEND_BACKUP" 2>/dev/null || true)"
                 else
-                    echo "ERROR: Frontend restoration failed."
+                    backup_checksum=""
+                fi
+                if [[ -n "$backup_checksum" && "$backup_checksum" == "$FRONTEND_BACKUP_CHECKSUM" ]]; then
+                    echo "Restoring verified previous frontend..."
+                    if sudo rsync -a --delete "$FRONTEND_BACKUP/" "$FRONTEND/"; then
+                        if set_frontend_permissions && verify_frontend_permissions && verify_frontend_http; then
+                            echo "Previous frontend restored and verified."
+                        else
+                            echo "ERROR: Frontend files were restored but permission or HTTP verification failed."
+                        fi
+                    else
+                        echo "ERROR: Frontend restoration failed."
+                    fi
+                else
+                    echo "ERROR: Frontend backup checksum verification failed; it was not restored."
                 fi
             else
-                echo "ERROR: Frontend publication was attempted but no verified backup is available."
+                echo "ERROR: Frontend publication was attempted but this run has no complete, verified frontend backup (backup_created=$FRONTEND_BACKUP_CREATED, path_exists=$([[ -n "$FRONTEND_BACKUP" && -d "$FRONTEND_BACKUP" ]] && echo yes || echo no))."
             fi
         fi
 
@@ -129,7 +238,7 @@ rollback() {
             echo "Restoring previous backend release..."
             if sudo ln -sfn "$OLD" "$CURRENT.rollback" && sudo mv -Tf "$CURRENT.rollback" "$CURRENT"; then
                 if sudo systemctl restart "$SERVICE"; then
-                    if sudo systemctl is-active --quiet "$SERVICE" && curl --fail --silent --show-error "$HEALTH_URL" >/dev/null; then
+                    if wait_for_backend_ready && check_database_health; then
                         echo "Previous backend release restored and healthy."
                     else
                         echo "ERROR: Previous backend was restored but health verification failed."
@@ -297,8 +406,7 @@ grep -qE '(src|href)="[^"]+\.css"' "$BUILD_DIST/index.html" || fail "Built index
 STAGE="PRE-ACTIVATION VALIDATION"
 cd "$APP_DIR"
 [[ "$(sudo readlink -f "$CURRENT")" == "$OLD" ]] || fail "Active release changed during deployment."
-sudo systemctl is-active --quiet "$SERVICE" || fail "Backend service became inactive before activation."
-curl --fail --silent --show-error "$HEALTH_URL" >/dev/null || fail "Backend health check failed before activation."
+wait_for_backend_ready || fail "Existing backend did not pass its bounded readiness check before activation."
 sudo nginx -t
 
 STAGE="DATABASE REVISION CHECK"
@@ -425,9 +533,7 @@ fi
 STAGE="FRONTEND BACKUP"
 FRONTEND_BACKUP="$BACKUP_DIR/frontend_before_$RELEASE_ID"
 sudo install -d -m 0750 -o root -g "$SERVICE_GROUP" "$BACKUP_DIR"
-sudo cp -a "$FRONTEND" "$FRONTEND_BACKUP"
-sudo test -s "$FRONTEND_BACKUP/index.html" || fail "Previous frontend backup is incomplete."
-FRONTEND_BACKUP_CREATED=1
+create_frontend_backup || fail "Previous frontend could not be backed up and verified."
 
 # Migrations run only after build and non-database pre-activation checks.
 if [[ "$RUN_MIGRATIONS" == "YES" && "$DATABASE_BEHIND" -eq 1 ]]; then
@@ -477,12 +583,6 @@ sudo mv -Tf "$CURRENT.next" "$CURRENT"
 
 log "RESTART BACKEND SERVICE"
 sudo systemctl restart "$SERVICE"
-SERVICE_OK=0
-for attempt in {1..15}; do
-    if sudo systemctl is-active --quiet "$SERVICE"; then SERVICE_OK=1; break; fi
-    sleep 2
-done
-[[ "$SERVICE_OK" -eq 1 ]] || fail "Backend service did not become active."
 
 # ------------------------------------------------------------
 # POST-ACTIVATION VALIDATION
@@ -491,11 +591,8 @@ STAGE="POST-DEPLOYMENT HEALTH CHECKS"
 log "VERIFY NGINX AND BACKEND"
 sudo nginx -t
 sudo systemctl is-active --quiet nginx || fail "Nginx is not active."
-sudo systemctl is-active --quiet "$SERVICE" || fail "Backend service is not active."
-curl --fail --silent --show-error "$HEALTH_URL" || fail "Backend health endpoint failed."
-echo
-curl --fail --silent --show-error "$DB_HEALTH_URL" || fail "Database health endpoint failed."
-echo
+wait_for_backend_ready || fail "Backend did not become ready after activation."
+check_database_health || fail "Database health endpoint did not become ready after activation."
 
 log "VERIFY FRONTEND PERMISSIONS AND PAGE ASSETS"
 verify_frontend_permissions || fail "Nginx cannot read the deployed frontend."
