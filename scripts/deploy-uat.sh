@@ -308,7 +308,10 @@ run_alembic() {
     set -Eeuo pipefail
     cd "$1"
     set -a
-    source "$2"
+    if ! source "$2" >/dev/null 2>&1; then
+        echo "Could not load the protected migration environment." >&2
+        exit 1
+    fi
     set +a
     shift 2
     "$@"
@@ -316,7 +319,17 @@ run_alembic() {
 }
 
 extract_revision_ids() {
-    awk '$1 ~ /^[[:alnum:]_]+$/ && (NF == 1 || $2 ~ /^\(/) { print $1 }' | sort -u
+    awk '
+        {
+            line=$0
+            sub(/^[[:space:]]+/, "", line)
+            if (line !~ /^[[:alnum:]_.-]+([[:space:]]|$)/) next
+            revision=line
+            sub(/[[:space:]].*$/, "", revision)
+            suffix=substr(line, length(revision) + 1)
+            if (suffix == "" || suffix ~ /^[[:space:]]+(\([^)]*\))?[[:space:]]*$/) print revision
+        }
+    ' | sort -u
 }
 
 HEAD_OUTPUT="$(run_alembic heads)"
@@ -324,19 +337,37 @@ CURRENT_OUTPUT="$(run_alembic current)"
 HISTORY_OUTPUT="$(run_alembic history --verbose)"
 HEADS="$(printf '%s\n' "$HEAD_OUTPUT" | extract_revision_ids)"
 CURRENT_REVISIONS="$(printf '%s\n' "$CURRENT_OUTPUT" | extract_revision_ids)"
-[[ -n "$HEADS" ]] || fail "Alembic did not report a migration head."
+if [[ -z "$HEADS" ]]; then
+    if [[ -z "$HEAD_OUTPUT" ]]; then
+        fail "Alembic heads returned no output; no application migration head can be verified."
+    fi
+    fail "Alembic heads returned output but no valid revision ID was recognized. Check the deployment's Alembic output format."
+fi
 [[ "$(printf '%s\n' "$HEADS" | wc -l)" -eq 1 ]] || fail "Expected exactly one Alembic head; resolve multiple heads before deployment."
-[[ -n "$CURRENT_REVISIONS" ]] || fail "The database must have exactly one current Alembic revision; no current revision was reported."
+if [[ -z "$CURRENT_REVISIONS" ]]; then
+    if [[ -z "$CURRENT_OUTPUT" ]]; then
+        fail "Alembic current returned no output; exactly one database revision is required."
+    fi
+    fail "Alembic current returned output but no valid revision ID was recognized. Check the deployment's Alembic output format."
+fi
 [[ "$(printf '%s\n' "$CURRENT_REVISIONS" | wc -l)" -eq 1 ]] || fail "The database has multiple current Alembic revisions; resolve the migration state before deployment."
 
 TARGET_HEAD="$HEADS"
 CURRENT_REVISION="$CURRENT_REVISIONS"
+echo "Application migration head: $TARGET_HEAD"
+echo "Database current revision: $CURRENT_REVISION"
 HISTORY_MAP="$(printf '%s\n' "$HISTORY_OUTPUT" | awk '
-    /^[[:space:]]*Rev:/ { revision=$2; next }
+    /^[[:space:]]*Rev:/ {
+        revision=$2
+        if (revision !~ /^[[:alnum:]_.-]+$/) revision=""
+        next
+    }
     /^[[:space:]]*Parent:/ {
+        if (revision == "") next
         parents=$2
         for (i=3; i<=NF; i++) parents=parents " " $i
         gsub(/,/, " ", parents)
+        if (parents != "<base>" && parents !~ /^([[:alnum:]_.-]+[[:space:]]*)+$/) next
         print revision "|" parents
     }
 ')"
