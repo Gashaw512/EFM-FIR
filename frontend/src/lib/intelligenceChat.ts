@@ -72,8 +72,8 @@ export function parseReportRequest(question: string): ReportDefinition | null {
     [/\bmonthly recovery\b/, "monthly_recovery", "Monthly recovery by currency"],
     [/\bfinancial (?:loss|exposure|impact)\b/, "financial", "Financial impact by currency"],
     [/\bmonthly trend|incident trend\b/, "monthly_trend", "Monthly incident trend"],
-    [/\bfraud category|fraud categor(?:y|ies)\b/, "fraud_category", "Fraud category summary"],
-    [/\bfraud subtype|subtype\b/, "fraud_type", "Fraud subtype summary"],
+    [/\bfraud category|fraud categor(?:y|ies)\b/, "fraud_category", "Fraud Category summary"],
+    [/\bfraud type|fraud types|subtype\b/, "fraud_type", "Fraud Type summary"],
     [/\bbranch(?:es)?\b/, "branch", "Branch summary"],
     [/\bseverity\b/, "severity", "Severity summary"],
     [/\bstatus\b/, "status", "Incident status summary"],
@@ -101,7 +101,8 @@ export function operationalIntent(question: string): OperationalIntent | null {
   if (/\b(severit(?:y|ies))\b/.test(q)) return "severity";
   if (/\b(branch(?:es)?)\b/.test(q)) return "branch";
   if (/\b(subtype|subtypes)\b/.test(q)) return "subtype";
-  if (/\b(category|categories|fraud type|fraud types)\b/.test(q)) return "category";
+  if (/\b(category|categories|fraud categor(?:y|ies))\b/.test(q)) return "category";
+  if (/\b(fraud type|fraud types|subtype|subtypes)\b/.test(q)) return "subtype";
   if (/\b(status|statuses|open|closed|pending)\b/.test(q)) return "status";
   if (/\b(how many|count|number of|incident volume|total incidents|total cases)\b/.test(q)) return "count";
   if (/\b(incidents?|fraud|branches?|departments?|recovered|loss|requests?)\b/.test(q)) return "unsupported";

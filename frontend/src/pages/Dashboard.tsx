@@ -227,16 +227,16 @@ export default function Dashboard() {
           <input id="f-end" type="date" value={draft.end_date} onChange={set("end_date")} className={inputClass} />
         </div>
         <div>
-          <label htmlFor="f-type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud Type</label>
+          <label htmlFor="f-type" className="mb-1 block text-xs font-medium text-ink-muted">Fraud Category</label>
           <select id="f-type" value={draft.fraud_type_id} onChange={(e) => setDraft((d) => ({ ...d, fraud_type_id: e.target.value, subtype_id: "" }))} className={inputClass}>
-            <option value="">All Fraud Types</option>
+            <option value="">All Fraud Categories</option>
             {types.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
         <div>
-          <label htmlFor="f-subtype" className="mb-1 block text-xs font-medium text-ink-muted">Fraud Category</label>
+          <label htmlFor="f-subtype" className="mb-1 block text-xs font-medium text-ink-muted">Fraud Type</label>
           <select id="f-subtype" value={draft.subtype_id} onChange={set("subtype_id")} className={inputClass}>
-            <option value="">All Fraud Categories</option>{subtypes.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            <option value="">All Fraud Types</option>{subtypes.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
         <div>
@@ -326,14 +326,14 @@ export default function Dashboard() {
 
           {charts.isLoading ? <LoadingState label="Loading incident charts" /> : <Suspense fallback={<LoadingState label="Preparing incident charts" />}><div className="mt-5 grid gap-4 lg:grid-cols-2">
             <CountChart title="Incidents by month" data={charts.data?.monthly ?? []} onPointClick={(label) => drillDown("month", label)} />
-            <CountChart title="Incidents by Fraud Type" data={charts.data?.by_fraud_type ?? []} vertical onPointClick={(label) => drillDown("category", label)} />
+            <CountChart title="Incidents by Fraud Category" data={charts.data?.by_fraud_type ?? []} vertical onPointClick={(label) => drillDown("category", label)} />
             <CountChart title="Incidents by severity" data={charts.data?.by_severity ?? []} onPointClick={(label) => drillDown("severity", label)} />
           </div></Suspense>}
           <details className="mt-4 rounded-lg border border-line bg-white">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink-strong">Additional breakdowns and trends</summary>
             <div className="space-y-5 border-t border-line p-4">
               {charts.isLoading ? <LoadingState label="Loading incident breakdowns" /> : <Suspense fallback={<LoadingState label="Preparing incident breakdowns" />}><div className="grid gap-4 lg:grid-cols-2">
-                <CountChart title="Incidents by Fraud Category" data={charts.data?.by_fraud_subtype ?? []} vertical />
+                <CountChart title="Incidents by Fraud Type" data={charts.data?.by_fraud_subtype ?? []} vertical />
                 <CountChart title="Incidents by status" data={charts.data?.by_status ?? []} onPointClick={(label) => drillDown("status", label)} />
                 <CountChart title="Incidents by channel" data={charts.data?.by_channel ?? []} vertical onPointClick={(label) => drillDown("channel", label)} />
                 <CountChart title="Incidents by branch" data={charts.data?.by_branch ?? []} vertical onPointClick={(label) => drillDown("branch", label)} />
@@ -375,7 +375,7 @@ export default function Dashboard() {
                 <table className="w-full text-left text-sm">
                   <thead className="bg-surface-alt text-xs uppercase text-ink-muted">
                     <tr>
-                      {["Incident ID", "Detection date", "Fraud Type", "Description", "Financial loss", "Status", "Registered by"].map((h) => (
+                      {["Incident ID", "Detection date", "Fraud Category", "Description", "Financial loss", "Status", "Registered by"].map((h) => (
                         <th key={h} scope="col" className="px-4 py-2 font-medium">{h}</th>
                       ))}
                     </tr>
