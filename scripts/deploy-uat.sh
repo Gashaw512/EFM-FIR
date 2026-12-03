@@ -297,14 +297,25 @@ STAGE="INITIAL VALIDATION"
 [[ "$RUN_MIGRATIONS" == "YES" || "$RUN_MIGRATIONS" == "NO" ]] || fail "RUN_MIGRATIONS accepts only YES or NO."
 [[ -d "$APP_DIR" ]] || fail "Project directory not found: $APP_DIR"
 cd "$APP_DIR"
+SCRIPT_PATH="$APP_DIR/scripts/deploy-uat.sh"
+[[ -f "$SCRIPT_PATH" ]] || fail "Deployment script is missing from the repository."
+SCRIPT_SHA256_AT_START="$(sha256sum "$SCRIPT_PATH" | cut -d ' ' -f 1)" || fail "Could not identify the running deployment script."
 command -v git >/dev/null || fail "Git is not installed."
 command -v sudo >/dev/null || fail "sudo is not installed."
 command -v flock >/dev/null || fail "flock is required for deployment locking."
 
 LOCK_DIR="$HOME/.cache/efm-fir"
 install -d -m 0700 "$LOCK_DIR"
-exec 9>"$LOCK_DIR/deploy-uat.lock"
-flock -n 9 || fail "Another UAT deployment is already running."
+LOCK_FILE="$LOCK_DIR/deploy-uat.lock"
+if [[ "${EFM_UAT_REEXEC_WITH_LOCK:-0}" == "1" ]]; then
+    [[ -e "/proc/$$/fd/9" ]] || fail "The deployment lock was not preserved while reloading the updated script."
+    [[ "$(readlink -f "/proc/$$/fd/9")" == "$(readlink -f "$LOCK_FILE")" ]] ||
+        fail "The inherited deployment lock does not match this repository."
+    flock -n 9 || fail "Could not retain the existing deployment lock while reloading the updated script."
+else
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || fail "Another UAT deployment is already running."
+fi
 
 sudo -v
 [[ "$(git branch --show-current)" == "master" ]] || fail "Expected master branch."
@@ -321,12 +332,24 @@ git fetch origin
 git pull --ff-only origin master
 [[ "$(git branch --show-current)" == "master" ]] || fail "Branch changed unexpectedly."
 [[ -z "$(git status --porcelain)" ]] || fail "Working tree changed during source update."
+UPDATED_SCRIPT_SHA256="$(sha256sum "$SCRIPT_PATH" | cut -d ' ' -f 1)" || fail "Could not verify the updated deployment script."
+if [[ "$UPDATED_SCRIPT_SHA256" != "$SCRIPT_SHA256_AT_START" ]]; then
+    if [[ "${EFM_UAT_SCRIPT_REEXECUTED:-0}" == "1" ]]; then
+        fail "The deployment script changed again after its one allowed reload; refusing to continue."
+    fi
+    log "RELOAD UPDATED DEPLOYMENT SCRIPT"
+    echo "The source update changed this script; restarting from the updated file before deployment."
+    export EFM_UAT_SCRIPT_REEXECUTED=1
+    export EFM_UAT_REEXEC_WITH_LOCK=1
+    exec bash "$SCRIPT_PATH"
+fi
 COMMIT="$(git rev-parse HEAD)"
 RELEASE_ID="$(date -u +%Y%m%d-%H%M%S)-$$"
 RELEASE="$RELEASES_DIR/$RELEASE_ID"
 log "DEPLOYMENT SOURCE"
 git log -1 --oneline
 echo "Commit: $COMMIT"
+echo "Deployment script SHA-256: $UPDATED_SCRIPT_SHA256"
 echo "Release: $RELEASE"
 
 # ------------------------------------------------------------
